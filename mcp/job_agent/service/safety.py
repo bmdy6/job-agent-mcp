@@ -15,8 +15,12 @@ def telegram_alert(config,platform,reason,space_name=None):
     space=space_name or config.collect.task_space_name
     if reason in {'login_required','account_type','session_unknown'}:
         text=kv([('平台',LABELS[platform]),('问题',reason_label(reason)),('处理',f'在 Ego 空间「{space}」登录')])
-    else:
+    elif reason in {'risk_control','unexpected_redirect'}:
         text=kv([('平台',LABELS[platform]),('状态','已停止'),('原因',reason_label(reason))])+'\n处理：检查登录后手动解除风控暂停。'
+    else:
+        hint=('检查 Ego CLI 可执行路径和权限。' if reason=='ego_cli_unavailable' else
+              '检查 Ego Lite 是否可启动、连接及任务空间状态，再重试检查。')
+        text=kv([('平台',LABELS[platform]),('状态','已停止'),('原因',reason_label(reason))])+'\n处理：'+hint
     from job_agent.observability import notify_once
     from job_agent.monitor.receipts import digest
     key='platform-error:'+digest(platform,reason,space_name or config.collect.task_space_name)

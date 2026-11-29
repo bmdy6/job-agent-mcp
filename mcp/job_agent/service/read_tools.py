@@ -222,9 +222,11 @@ def funnel_from_store(store, config, group_by='platform', days=None):
 def setup_checks():
     from job_agent.browser.ego import EgoBrowser
     from shutil import which
+    from job_agent.platforms.spec import spec_for
     config = load_config()
+    browser=EgoBrowser(keepalive_seconds=0,human_input=config.browser.human_input)
     checks = {'engine': {'ok':True, 'backend':'own'},
-              'ego': {'ok':Path(EgoBrowser().executable).is_file() or bool(which(EgoBrowser().executable))}}
+              'ego': {'ok':bool(which(browser.executable)), 'executable':browser.executable}}
     try:
         with snapshot() as store:
             checks['database'] = {'ok':store.connection.execute('PRAGMA quick_check').fetchone()[0]=='ok'}
@@ -232,25 +234,39 @@ def setup_checks():
         checks['database'] = {'ok':False,'reason':type(exc).__name__}
     # Delivery/monitor spaces are checked when those engines start; session
     # checks below only open temporary pages in the configured collection space.
-    checks['ego_spaces'] = {'ok':False, 'verified':False,
+    checks['ego_spaces'] = {'ok':False, 'verified':False, 'required':False, 'status':'not_checked',
         'names':[config.engine.task_space_name,config.engine.monitor.task_space_name],
-        'reason':'投递/监听空间未启动，其所有权需相应引擎预检确认；登录预检使用采集空间'}
+        'reason':'本检查不验证投递/监听空间所有权，需相应引擎预检确认；登录预检使用采集空间'}
     from job_agent.platforms.session import check_session
     selected=[p for p in config.engine.platforms if config.engine.platforms[p].enabled
               or (p in config.collect.platforms and config.collect.platforms[p].enabled)]
-    if 'monitor' in config.engine.model_fields_set:
-        selected=list(dict.fromkeys(selected+config.engine.monitor.platforms))
-    browser=EgoBrowser(keepalive_seconds=0,human_input=config.browser.human_input)
+    monitoring=config.engine.monitor.platforms if 'monitor' in config.engine.model_fields_set else []
+    selected=list(dict.fromkeys(selected+monitoring))
+    login_required=[p for p in selected if spec_for(p).collection_requires_login
+                    or config.engine.platforms[p].enabled or p in monitoring]
+    checks['ego']['required']=bool(selected)
     sessions={}
     try:
         # Missing CLI is a normal offline setup state, not a reason to launch a browser.
-        for platform in (selected if checks['ego']['ok'] else []):
+        for platform in selected:
+            if platform not in login_required:
+                sessions[platform]={'platform':platform,'ok':False,'required':False,
+                    'verified':False,'status':'not_applicable','reason':'anonymous_public_collection'}
+                continue
+            if not checks['ego']['ok']:
+                sessions[platform]={'platform':platform,'ok':False,'required':True,
+                    'verified':False,'status':'not_checked','reason':'ego_cli_unavailable'}
+                continue
             try:
                 sessions[platform]=check_session(browser,platform,config.collect.task_space_name,expected_account_type=config.engine.platforms[platform].expected_account_type).as_dict()
             except Exception as exc:
                 sessions[platform]={'platform':platform,'ok':False,'reason':getattr(exc,'code','session_unknown')}
                 from job_agent.browser.base import SpaceUnavailable
-                if isinstance(exc,SpaceUnavailable): break
+                if isinstance(exc,SpaceUnavailable):
+                    for pending in login_required:
+                        sessions.setdefault(pending, {'platform':pending,'ok':False,'required':True,
+                            'verified':False,'status':'not_checked','reason':'task_space'})
+                    break
     finally:
         browser.shutdown(config.collect.task_space_name)
     from job_agent.platforms.spec import SAFE_DAILY_CAPS
@@ -259,18 +275,33 @@ def setup_checks():
         options=config.engine.platforms[platform]
         for field, value in [('daily_limit',options.daily_limit),('rate.daily_limit',options.rate_policy().daily_limit)]:
             if value is not None and value>cap:
-                warnings.append(f'{platform} {field}={value} 超过平台上限 {cap}')
-    checks['platform_limits']={'ok':not warnings,'warnings':warnings}
-    checks['platform_sessions']={'ok':bool(sessions) and all(s['ok'] for s in sessions.values()),
-                                 'platforms':sessions,'verified':bool(sessions)}
+                warnings.append(f'{platform} {field}={value} 超过项目参考值 {cap}，非平台官方额度')
+    checks['platform_limits']={'ok':not warnings,'required':False,'warnings':warnings}
+    for platform, result in sessions.items():
+        result.setdefault('required',platform in login_required)
+        result.setdefault('verified',result.get('reason') not in {
+            'session_unknown','ego_cli_unavailable','ego_connection_error','ego_startup_failed','browser_error','page_timeout','task_space'})
+        result.setdefault('status','passed' if result['ok'] else 'failed')
+    checks['platform_sessions']={'ok':bool(login_required) and all(sessions[p]['ok'] for p in login_required),
+                                 'required':bool(login_required),'platforms':sessions,
+                                 'verified':bool(login_required) and all(sessions[p]['verified'] for p in login_required)}
+    if not login_required:
+        checks['platform_sessions']['status']='not_applicable'
+    else:
+        checks['platform_sessions']['status']=('not_checked' if not checks['ego']['ok'] else
+            'passed' if checks['platform_sessions']['ok'] else 'failed')
     from job_agent.service.scoring import setup_checks as scoring_checks
     checks.update(scoring_checks())
     daily=daily_status()
-    checks['daily_last_run']={'ok':daily.get('status')!='failed',
+    checks['daily_last_run']={'ok':bool(daily) and daily.get('status')!='failed','required':False,
+        'verified':bool(daily),'status':daily.get('status') or 'not_checked',
         **{k:daily[k] for k in ('status','run_id','reason_code','error_type','error_message','platform','stage','frames','finished_at','last_failure') if k in daily}}
     from job_agent.store.state import read_run
     runtime = read_run('monitor') or {}
-    checks['monitor_diagnostics'] = {'ok': all(not s.get('count') for s in runtime.get('platforms', {}).values()),
+    checks['monitor_diagnostics'] = {'ok': bool(runtime) and all(not s.get('count') for s in runtime.get('platforms', {}).values()),
+                                     'required':False,'verified':bool(runtime),
+                                     'status':('not_checked' if not runtime else
+                                         'failed' if any(s.get('count') for s in runtime.get('platforms', {}).values()) else 'passed'),
                                      'platforms': runtime.get('platforms', {}),
                                      'last_poll_at': runtime.get('last_poll_at')}
     return checks
