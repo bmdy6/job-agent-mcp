@@ -52,7 +52,7 @@ New jobs written by collection appear automatically in the pending-score statist
 
 ## Tests
 
-From `mcp/`, run `uv run python -m unittest discover -s tests -v`. `uv build` builds the wheel and the sdist. [Deployment](deploy.md) includes the opt-in deployment rehearsal.
+From `mcp/`, run `JOB_AGENT_HOME=$(mktemp -d) uv run python -m unittest discover -s tests -t . -v`. `uv build` builds the wheel and the sdist. [Deployment](deploy.md) includes the opt-in deployment rehearsal.
 
 ### Login preflight, rate, and input
 
@@ -121,7 +121,7 @@ The monitor classifies only newly received complete original-site messages: inte
 
 `funnel_stats(group_by='greeting_version')` can group by version. The existing platform grouping also adds `interview_invited`, `invitation_rate`, and `reply_to_invitation_rate`. A confirmed interview is still listed on its own as `interview_scheduled`. An invitation is not treated as a confirmation. `observed_conversion` is the conversion rate attributed strictly to the first successful delivery. `greeting_stats` provides the per-version interval. `briefing()` includes invitation to-dos and copy suggestions based on sample size. The query tools above are read-only. They do not migrate the database, call a model, or visit the original site.
 
-Deployment and rollback still use `scripts/deploy.py`. The v5 → v6 migration runs in a transaction. Before returning to v5, the database backup taken before deployment must be restored. A development check can use `JOB_AGENT_DEPLOY_REHEARSE=1 uv run python -m unittest discover -s tests -p test_deploy.py -q`. That rehearsal runs FakeLaunchd and a fake browser only in a temporary directory. It does not operate real launchd or a production service.
+Deployment and rollback still use `scripts/deploy.py`. The v5 → v6 migration runs in a transaction. Before returning to v5, the database backup taken before deployment must be restored. A development check can use `JOB_AGENT_HOME=$(mktemp -d) JOB_AGENT_DEPLOY_REHEARSE=1 uv run python -m unittest discover -s tests -t . -p test_deploy.py -q`. That rehearsal runs FakeLaunchd and a fake browser only in a temporary directory. It does not operate real launchd or a production service.
 
 ## Local job-search data dashboard
 

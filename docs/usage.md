@@ -52,7 +52,7 @@ claude mcp add job-agent --transport stdio --scope user \
 
 ## 测试
 
-在 `mcp/` 执行 `uv run python -m unittest discover -s tests -v`；可用 `uv build` 构建 wheel 和 sdist。[部署说明](deploy.md) 包含 opt-in 部署演练。
+在 `mcp/` 执行 `JOB_AGENT_HOME=$(mktemp -d) uv run python -m unittest discover -s tests -t . -v`；可用 `uv build` 构建 wheel 和 sdist。[部署说明](deploy.md) 包含 opt-in 部署演练。
 
 ### 登录预检、频率和输入
 
@@ -123,7 +123,7 @@ schema v6 在自己的 jobs 库保存 `hr_activity`（now / today / three_days /
 
 `funnel_stats(group_by='greeting_version')` 支持按版本分组；原有平台分组也增加 `interview_invited`、`invitation_rate`、`reply_to_invitation_rate`。已确认约面仍单列 `interview_scheduled`，不把邀约当作确认。`observed_conversion` 提供严格按首次成功投递归因的转化率，`greeting_stats` 提供分版本区间。`briefing()` 包含邀约待办和基于样本量的文案建议。以上查询工具只读，不迁移数据库、不调用模型、不访问原站。
 
-部署/回滚仍使用 `scripts/deploy.py`：v5 → v6 迁移事务化；返回 v5 前必须恢复部署前数据库备份。开发验证可用 `JOB_AGENT_DEPLOY_REHEARSE=1 uv run python -m unittest discover -s tests -p test_deploy.py -q`，该演练只在临时目录运行 FakeLaunchd 和假浏览器，不操作真实 launchd 或生产服务。
+部署/回滚仍使用 `scripts/deploy.py`：v5 → v6 迁移事务化；返回 v5 前必须恢复部署前数据库备份。开发验证可用 `JOB_AGENT_HOME=$(mktemp -d) JOB_AGENT_DEPLOY_REHEARSE=1 uv run python -m unittest discover -s tests -t . -p test_deploy.py -q`，该演练只在临时目录运行 FakeLaunchd 和假浏览器，不操作真实 launchd 或生产服务。
 
 ## 本地求职数据看板
 
