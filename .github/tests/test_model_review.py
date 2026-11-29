@@ -76,7 +76,7 @@ class RunnerTests(unittest.TestCase):
             if url == review.MODEL_API:
                 if api_error:
                     raise TimeoutError('simulated unknown billing outcome')
-                return {'status':'completed','output':[{'type':'message','content':[{'type':'output_text','text':'safe result'}]}]}
+                return {'status':'completed','output':[{'type':'message','content':[{'type':'output_text','text':'{"findings":[]}'}]}]}
             return {'id':123}
         def git(*args):
             if 'merge-base' in args:

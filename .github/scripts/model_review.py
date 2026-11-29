@@ -11,6 +11,9 @@ import sys
 import urllib.request
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from review_contract import parse_findings, result_marker
+
 MAX_DIFF_BYTES = 120_000
 MAX_RESPONSE_BYTES = 1_000_000
 API = 'https://api.github.com'
@@ -32,13 +35,13 @@ def validate_diff(diff):
     return diff.decode('utf-8', errors='strict')
 
 
-def response_text(response):
+def response_text(response, max_chars=30000):
     if response.get('status') != 'completed':
         raise ValueError('model response was not completed; review unavailable')
     text = '\n'.join(part['text'] for item in response.get('output', [])
                      if item.get('type') == 'message' for part in item.get('content', [])
                      if part.get('type') == 'output_text')
-    if not text.strip() or len(text) > 30000:
+    if not text.strip() or len(text) > max_chars:
         raise ValueError('empty or oversized model output; review unavailable')
     return text
 
@@ -63,7 +66,7 @@ def http_json(url, token, body=None, limit=MAX_RESPONSE_BYTES, method=None):
         raw = response.read(limit + 1)
     if len(raw) > limit:
         raise ValueError('API response exceeds safety limit')
-    return json.loads(raw)
+    return json.loads(raw) if raw else {}
 
 
 def summary(message):
@@ -144,12 +147,20 @@ def main():
     reservation = http_json(comments_url, github_key, {'body': marker + f'\nModel review reserved for `{sha}`. A missing completed result means review is unavailable; check the workflow run. This is not approval.'})
     response = http_json(MODEL_API, os.environ['OPENAI_API_KEY'], request_body(diff))
     text = response_text(response)
+    changed_paths = set(git('diff', '--name-only', '-z', merge_base, sha, '--').decode().split('\0'))
+    findings = parse_findings(text, changed_paths)
+    rendered = '\n\n'.join(f'P{f["priority"]} {f["path"]}:{f["line"]} — {f["title"]}\n{f["detail"]}'
+                           for f in findings) or 'No actionable findings in the supplied diff. This is not approval.'
     if not current(http_json(endpoint, github_key), sha):
         raise ValueError('PR changed during model review; stale result was not published')
-    body = (marker + f'\n### Advisory model review\n\nHead: `{sha}` · model: `gpt-6.1-sol` · requested tier: `priority`\n\n'
-            + safe_comment(text) + '\n\nReview covers the complete text diff only; no tests or full repository context. Human review is required.')
+    body = (result_marker(sha, base, findings) + '\n' + marker + f'\n### Advisory model review\n\nHead: `{sha}` · model: `gpt-6.1-sol` · requested tier: `priority`\n\n'
+            + safe_comment(rendered) + '\n\nReview covers the complete text diff only; no tests or full repository context. Human review is required.')
     http_json(f"{API}/repos/{repo}/issues/comments/{int(reservation['id'])}", github_key, {'body': body}, method='PATCH')
     summary(f'Published advisory review for head {sha}; no merge or code modification performed.')
+    if os.environ.get('AUTOFIX_WORKFLOW') == 'autofix.yml':
+        default = event['repository']['default_branch']
+        http_json(f'{API}/repos/{repo}/actions/workflows/autofix.yml/dispatches', github_key,
+                  {'ref': default, 'inputs': {'pr_number': str(number)}}, method='POST')
 
 
 if __name__ == '__main__':
