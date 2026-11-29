@@ -23,9 +23,12 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     env:
-      JOB_AGENT_HOME: ${{ runner.temp }}/job-agent-ci
       JOB_AGENT_TESTING: '1'
     steps:
+      - name: Initialize isolated job data directory
+        run: |
+          job_agent_ci_home=$(mktemp -d "$RUNNER_TEMP/job-agent-ci.XXXXXX")
+          printf 'JOB_AGENT_HOME=%s\n' "$job_agent_ci_home" >> "$GITHUB_ENV"
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
