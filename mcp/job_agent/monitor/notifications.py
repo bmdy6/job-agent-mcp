@@ -68,17 +68,29 @@ def poll_replies(store, config, *, wait_for_classification=False):
                 if draft:
                     body += '\n\n建议回复（未发送）：\n' + draft['text']
             invitation = category == 'interview'
-            label = '51job 状态变化，没有正文' if is_status else '面试邀约（待确认）' if invitation else 'HR 回复'
+            label = ('📋 51job 状态：' + reply['message_id'].rsplit(':', 1)[-1]) if is_status else '🎯 面试邀约（待确认）' if invitation else '💬 HR 回复'
             title = f"{label} · {job['company']} · {job['title']}"
             link = reply.get('chat_url') or links.get(json.dumps(list(identity))) or job['url'] or ''
             from zoneinfo import ZoneInfo
             when = stamp.astimezone(ZoneInfo(config.engine.timezone)).strftime('%m-%d %H:%M')
-            text_prefix = (f"平台：{job['platform']}\n公司：{job['company'][:100]}\n"
-                           f"岗位：{job['title'][:100]}\n"
-                           + (f"观测时间：{when}\n状态记录：\n" if is_status else f"回复时间：{when}\nHR 回复：\n"))
+            from job_agent.textfmt import kv
+            from job_agent.platforms.spec import PLATFORM_LABELS
+            rows = [('平台', PLATFORM_LABELS.get(job['platform'], job['platform'])),
+                    ('公司', job['company'][:100]), ('岗位', job['title'][:100])]
+            if is_status:
+                rows += [('申请状态', reply['message_id'].rsplit(':', 1)[-1]), ('观测时间', when)]
+            else:
+                rows.append(('回复时间', when))
             if invitation:
                 item = invitation_rows.get(reply['id'], {})
-                text_prefix += f"时间原文：{item.get('time_text') or '未说明'}\n形式：{item.get('form','unknown')}\n需本人决定是否接受。\n"
+                rows += [('面试时间', item.get('time_text') or '未说明'), ('形式', item.get('form', 'unknown'))]
+            text_prefix = kv(rows) + '\n'
+            if is_status:
+                # Status rows carry no HR text; the stored body only repeats the table.
+                body = '原站没有正文；首次抓取可能是已有状态。'
+                text_prefix += '\n'
+            else:
+                text_prefix += ('需本人决定是否接受。\n' if invitation else '') + '\nHR 回复：\n'
             overhead = title[:100] + '\n\n' + text_prefix + ('\n\n' + link if link else '')
             budget = 4096 - len(overhead.encode('utf-16-le')) // 2
             chunks, chunk, units = [], [], 0

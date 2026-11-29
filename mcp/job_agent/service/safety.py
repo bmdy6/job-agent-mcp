@@ -10,10 +10,13 @@ from job_agent.platforms.spec import PLATFORM_LABELS as LABELS
 def telegram_alert(config,platform,reason,space_name=None):
     if not config.notify.enabled:
         return
+    from job_agent.textfmt import kv
+    from job_agent.service.delivery_report import reason_label
+    space=space_name or config.collect.task_space_name
     if reason in {'login_required','account_type','session_unknown'}:
-        text=f'请在 Ego 空间「{space_name or config.collect.task_space_name}」里登录 {LABELS[platform]}'
+        text=kv([('平台',LABELS[platform]),('问题',reason_label(reason)),('处理',f'在 Ego 空间「{space}」登录')])
     else:
-        text=f'{LABELS[platform]} 已停止，原因：{reason}。风控暂停需检查登录后手动解除。'
+        text=kv([('平台',LABELS[platform]),('状态','已停止'),('原因',reason_label(reason))])+'\n处理：检查登录后手动解除风控暂停。'
     from job_agent.observability import notify_once
     from job_agent.monitor.receipts import digest
     key='platform-error:'+digest(platform,reason,space_name or config.collect.task_space_name)

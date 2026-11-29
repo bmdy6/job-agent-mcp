@@ -376,7 +376,7 @@ class DailyRoundTest(DailyQueueTest):
             self.assertEqual(len(calls),1)
             self.assertEqual(r['status'],'deferred',r.get('errors') or r.get('reason_code'))
             self.assertEqual(r['delivery']['boss']['stop_reason'],'unverified_cooldown')
-            self.assertTrue(any('自动续投' in c.args[2] for c in send.call_args_list))
+            self.assertTrue(any('后续投' in c.args[2] for c in send.call_args_list))
             # Still cooling: the next periodic trigger plans nothing for boss and stays deferred.
             r=daily_once(config=self.cfg,confirm_fn=self._unverified_confirm(calls))
             self.assertEqual(len(calls),1)

@@ -109,7 +109,8 @@ def reserve(config,purpose,run_id, *, historical_calls=0):
             if config.notify.enabled:
                 for channel in config.notify.channels.values():
                     if channel.enabled and channel.type=='telegram':
-                        send_one(channel,'job-agent 模型预算告警','今日模型预算已耗尽、费用未知或币种配置不一致，相关调用已停止。',queue_only=True)
+                        from job_agent.textfmt import kv
+                        send_one(channel,'⚠️ job-agent 模型预算告警',kv([('状态','相关模型调用已停止'),('原因','今日预算用完、费用未知或币种配置不一致')]),queue_only=True)
         except Exception:
             pass  # The durable daily claim still prevents repeated alert dispatch.
     return ident,reason

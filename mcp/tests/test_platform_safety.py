@@ -95,7 +95,7 @@ class NotificationTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as home, patch.dict(os.environ,{'JOB_AGENT_HOME':home}), \
                 patch('job_agent.notify.send_one',return_value={'success':True}) as send:
             telegram_alert(config,'zhilian','login_required')
-        self.assertEqual(send.call_args.args[2],'请在 Ego 空间「job-agent 采集」里登录 智联')
+        self.assertIn('在 Ego 空间「job-agent 采集」登录',send.call_args.args[2]);self.assertIn('智联',send.call_args.args[2])
 
     def test_repeat_alert_in_same_home_suppresses_every_channel(self):
         import json

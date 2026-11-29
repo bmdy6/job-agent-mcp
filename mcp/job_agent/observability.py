@@ -181,8 +181,12 @@ def _alert(details, config):
     from job_agent.monitor.receipts import digest
     origin = details['frames'][-1:] if details['error_message'].startswith('异常内容') else []
     key = 'error:'+digest(*(details[k] for k in ('platform','stage','error_type','reason_code','error_message')),origin)
-    text = (f"{details['platform']} 平台在 {details['stage']} 阶段失败："
-            f"{details['error_type']}，{details['error_message']}；建议按运行编号检查该阶段日志和连接配置。")
+    from job_agent.textfmt import kv
+    from job_agent.platforms.spec import PLATFORM_LABELS
+    platform = '全部' if details['platform'] == 'all' else PLATFORM_LABELS.get(details['platform'], details['platform'])
+    text = kv([('平台', platform), ('阶段', details['stage']), ('错误', details['error_type']),
+               ('原因码', details['reason_code']), ('说明', details['error_message'])]) + \
+        '\n处理：按运行编号查看该阶段日志和连接配置。'
     return notify_once(config,key,'job-agent 运行告警',text,telegram_only=True,
                        platform=details['platform'])
 

@@ -203,7 +203,7 @@ class FollowupExecutionTests(FollowupFixture):
             notify_report(self.store,cfg,report);notify_report(self.store,cfg,report)
         sender.assert_called_once()
         self.assertEqual(sender.call_args.args[0].type,'telegram')
-        self.assertIn('测试公司｜工程师｜',sender.call_args.args[2])
+        self.assertRegex(sender.call_args.args[2],r'1 +测试公司 +工程师 ')
 
     def test_pending_followup_batch_resumes_without_replanning(self):
         from job_agent.service.followup import run

@@ -133,15 +133,24 @@ def run(store, config, *, blocked=(), confirm_fn=None):
 
 
 def render(report):
-    title = 'job-agent 跟进预览' if report['mode']=='preview' else 'job-agent 跟进结果'
+    title = '📝 job-agent 跟进预览' if report['mode']=='preview' else '📝 job-agent 跟进结果'
     lines = ['跟进（仅建议，未发送）' if report['mode']=='preview' else '自动跟进结果']
-    from job_agent.service.delivery_report import STATUS_LABELS, REASON_LABELS
-    for item in report['items']:
+    if not report['items']:
+        return title, '\n'.join(lines+['本日暂无符合条件的岗位。'])
+    from job_agent.service.delivery_report import STATUS_LABELS, short_reason
+    from job_agent.textfmt import table, clip
+    rows, drafts = [], []
+    for index, item in enumerate(report['items'], 1):
         status = STATUS_LABELS.get(item['status'],item['status'])
-        reason = REASON_LABELS.get(item.get('reason',''),'')
-        detail = item.get('message') or status + ('（'+reason+'）' if reason else '')
-        lines.append(f"{item['company']}｜{item['title']}｜{detail}")
-    return title, '\n'.join(lines if report['items'] else lines+['本日暂无符合条件的岗位。'])
+        if item.get('reason'):
+            status += '·' + short_reason(item['reason'])
+        rows.append([str(index), clip(item['company'],14), clip(item['title'],14), '建议见下' if item.get('message') else status])
+        if item.get('message'):
+            drafts.append(f"{index}. {item['message']}")
+    lines += table(['#','公司','岗位','状态'], rows)
+    if drafts:
+        lines += ['', '建议话术（未发送）：', *drafts]
+    return title, '\n'.join(lines)
 
 
 def notify_report(store, config, report):
@@ -212,12 +221,5 @@ def execute(store, config, token, confirm_fn):
 
 def notification_parts(text):
     """Leave room for title/run marker inside Telegram's UTF-16 limit."""
-    parts,chars,units = [],[],0
-    for character in text:
-        size = len(character.encode('utf-16-le'))//2
-        if units+size>3000:
-            parts.append(''.join(chars));chars=[];units=0
-        chars.append(character);units+=size
-    if chars:
-        parts.append(''.join(chars))
-    return parts
+    from job_agent.textfmt import split_parts
+    return split_parts(text, 3000)

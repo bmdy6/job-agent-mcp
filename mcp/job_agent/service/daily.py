@@ -361,11 +361,14 @@ def _daily_once(*, result, previous, config=None, max_per_platform=None, collect
                                     if not hard:
                                         cooling.setdefault(p,'unverified_cooldown')
                                         stats['stop_reason']='unverified_cooldown'
-                                    msg=(f'{p} 已停止；风控、登录或空间错误，请检查原站。' if hard else
-                                         f'{p} 有 1 条结果不明，暂停 {config.daily.unverified_cooldown_minutes} 分钟后自动续投其余岗位；'
-                                         f'当天累计 {config.daily.unverified_daily_stop} 条不明则停到明天。')
+                                    from job_agent.textfmt import kv
+                                    from job_agent.platforms.spec import PLATFORM_LABELS
+                                    label=PLATFORM_LABELS.get(p,p)
+                                    msg=(kv([('平台',label),('状态','已停止'),('原因','风控、登录或空间错误')])+'\n处理：检查原站。' if hard else
+                                         kv([('平台',label),('状态',f'暂停 {config.daily.unverified_cooldown_minutes} 分钟后续投'),
+                                             ('原因','1 条结果不明'),('今日上限',f'累计 {config.daily.unverified_daily_stop} 条不明则停到明天')]))
                                     try:
-                                        result['notifications'][p+'_alert']=send_summary(store,result,config,'job-agent 投递告警',msg+'不会自动重投未确认岗位。')
+                                        result['notifications'][p+'_alert']=send_summary(store,result,config,'⚠️ job-agent 投递告警',msg+'\n不会自动重投未确认的岗位。')
                                     except Exception as e:
                                         report_error(e,stage='notification',config=config,alert=False)
                                         result['notifications'][p+'_alert_error']=type(e).__name__

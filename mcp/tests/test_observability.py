@@ -46,7 +46,7 @@ class ObservabilityTest(unittest.TestCase):
                     try: raise RuntimeError('Daily round already running')
                     except RuntimeError as error: report_error(error,platform='boss',stage='collection',config=config)
             self.assertEqual(send.call_count,1)
-            self.assertIn('建议',send.call_args.args[2])
+            self.assertIn('处理：',send.call_args.args[2])
             self.assertEqual(len(json.loads(read_state_file(Path(tmp,'notified.jsonl')))),1)
 
     def test_early_daily_failure_is_persisted(self):

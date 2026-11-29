@@ -35,8 +35,20 @@ def _stamp(value):
 def detail(component, step, reason, last, tz='Asia/Shanghai'):
     from job_agent.monitor.diagnostics import local_stamp
     stamp = _stamp(last)
+    from job_agent.textfmt import kv
     rendered = local_stamp(stamp, tz) if stamp else '未知'
-    return f'环节：{component}；步骤：{step}；原因码：{reason}；最后成功时间：{rendered}'
+    return kv([('环节', component), ('步骤', step), ('原因码', reason), ('上次成功', rendered)])
+
+
+def issue_label(key):
+    """monitor_boss -> 监听/BOSS; unknown keys stay as they are."""
+    names = {'monitor_missing': '监听未启动', 'monitor_state': '监听状态', 'monitor_stale': '监听卡住',
+             'daily_missed': '每日任务没启动', 'daily_stale': '每日任务卡住'}
+    if key in names:
+        return names[key]
+    if key.startswith('monitor_'):
+        return '监听/' + PLATFORMS.get(key[len('monitor_'):], key[len('monitor_'):])
+    return key
 
 
 def daily_progress(home, report):
@@ -124,7 +136,7 @@ def run_once(config, home, *, send, now=None):
     alerted, recovered = [], []
     for key, message in current.items():
         entry = state.get(key) or {'since': now, 'alerted': False}
-        if (not entry.get('alerted') or now-entry.get('last_alert_at',entry.get('since',now)) >= config.observability.heartbeat_cooldown_minutes*60) and send('job-agent 心跳告警', f'⚠️ {message}'):
+        if (not entry.get('alerted') or now-entry.get('last_alert_at',entry.get('since',now)) >= config.observability.heartbeat_cooldown_minutes*60) and send('⚠️ job-agent 心跳告警', message):
             entry['alerted'] = True
             entry['last_alert_at'] = now
             alerted.append(key)
@@ -133,7 +145,8 @@ def run_once(config, home, *, send, now=None):
         entry = state.pop(key)
         if entry.get('alerted'):
             minutes = int((now - entry.get('since', now)) // 60)
-            send('job-agent 心跳恢复', f'✅ 已恢复：{key}（持续约 {minutes} 分钟）')
+            from job_agent.textfmt import kv
+            send('✅ job-agent 心跳恢复', kv([('已恢复', issue_label(key)), ('持续', f'约 {minutes} 分钟')]))
             recovered.append(key)
     with Store(Path(home)/'jobs.sqlite3') as store:
         store.save_run('heartbeat', state)

@@ -184,3 +184,21 @@ class TelegramTableTests(unittest.TestCase):
         self.assertIn('登录状态未知',text);self.assertIn('采集超时',text)
         self.assertNotIn('session_unknown',text)
         self.assertEqual(collection_lines({}),['本轮没有启用的采集平台'])
+
+
+class SplitPartsTests(unittest.TestCase):
+    def test_long_table_split_keeps_every_part_fenced(self):
+        from job_agent.textfmt import split_parts, table
+        text='\n'.join(['标题']+table(['公司'],[['某某科技有限公司'*3] for _ in range(200)]))
+        parts=split_parts(text,500)
+        self.assertGreater(len(parts),1)
+        for part in parts:
+            self.assertEqual(part.count('```')%2,0)
+            self.assertLessEqual(len(part.encode('utf-16-le'))//2,500)
+
+    def test_kv_drops_empty_values_and_aligns(self):
+        from job_agent.textfmt import kv, width
+        lines=kv([('平台','BOSS'),('原因',''),('上次成功','11-29 10:53')]).split('\n')[1:-1]
+        self.assertEqual(len(lines),2)
+        starts={width(lines[0][:lines[0].index('BOSS')]),width(lines[1][:lines[1].index('11-29')])}
+        self.assertEqual(len(starts),1)

@@ -128,4 +128,4 @@ class DraftFromExperienceTests(unittest.TestCase):
         with patch('job_agent.notify.send_one',return_value={'success':True}) as send:
             poll_replies(self.store,cfg)
         local = (at+timedelta(hours=8)).strftime('%m-%d %H:%M')
-        self.assertIn('回复时间：'+local,send.call_args.args[2])
+        self.assertRegex(send.call_args.args[2],'回复时间 +'+local)

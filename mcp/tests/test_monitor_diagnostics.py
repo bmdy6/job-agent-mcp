@@ -22,7 +22,7 @@ class DiagnosticTests(unittest.TestCase):
         self.assertEqual(row['consecutive_failures'],2)
         self.assertEqual(self.sender.call_count,1)
         body=self.sender.call_args.args[2]
-        for value in ['liepin','read_summary','summary_field_missing:latestMsgId','连续失败次数：2','上次成功时间','处理建议']:
+        for value in ['猎聘','read_summary','summary_field_missing:latestMsgId','连续失败  2','上次成功','处理：']:
             self.assertIn(value,body)
         source.error=self.error('page_timeout','click_conversation')
         self.monitor([source]).poll_once()
@@ -125,7 +125,7 @@ class DiagnosticTests(unittest.TestCase):
             self.assertEqual(row['consecutive_failures'],count)
         self.assertEqual(self.sender.call_count,1)
         body=self.sender.call_args.args[2]
-        for value in ['51job','阶段：fetch','原因码：receipt_unknown','处理建议：']:
+        for value in ['51job','阶段      fetch','原因码    receipt_unknown','处理：']:
             self.assertIn(value,body)
         state=json.loads(read_state_file(self.home/'monitor-state.json'))['51job']
         self.assertEqual(state['reason_notified'],{'fetch:receipt_unknown':['tg']})

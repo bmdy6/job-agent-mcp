@@ -107,7 +107,8 @@ class StatusTests(unittest.TestCase):
             self.assertEqual(Monitor(FakeBrowser(),[Source()],store,config).poll_once()['sent'],0)
             self.assertEqual(sender.call_count,1)
             title,text=sender.call_args.args[1:3]
-            self.assertIn('51job 状态变化，没有正文',title)
+            self.assertIn('51job 状态：已查阅',title)
+            self.assertIn('原站没有正文',text)
             self.assertNotIn('HR 回复',text)
             self.assertEqual(store.list_replies()[0]['id_origin'],'application_status')
             # A different status creates an independent record; unknown jobs never notify.

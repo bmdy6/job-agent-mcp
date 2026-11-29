@@ -36,7 +36,11 @@ def alert_body(platform, state, recovered=False):
     last = state.get('last_success_at')
     stamp = local_stamp(last) if last else '尚无成功记录'
     message=state.get('error_message','')
-    return (f"平台：{platform}；{'已恢复' if recovered else '监听失败'}；"
-            f"阶段：{state['stage']}；原因码：{state['reason_code']}；"
-            f"原因：{message or state['reason_code']}；连续失败次数：{state['count']}；上次成功时间：{stamp}；"
-            f"处理建议：{'已恢复正常轮询' if recovered else advice(state['kind'], state['reason_code'])}")
+    from job_agent.textfmt import kv
+    from job_agent.platforms.spec import PLATFORM_LABELS
+    rows = [('平台', PLATFORM_LABELS.get(platform, platform)), ('状态', '已恢复' if recovered else '监听失败'),
+            ('阶段', state['stage']), ('原因码', state['reason_code'])]
+    if message and message != state['reason_code']:
+        rows.append(('原因', message))
+    rows += [('连续失败', '0' if recovered else str(state['count'])), ('上次成功', stamp)]
+    return kv(rows) + '\n处理：' + ('已恢复正常轮询' if recovered else advice(state['kind'], state['reason_code']))

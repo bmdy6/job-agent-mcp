@@ -91,7 +91,7 @@ class ResumeHeartbeatTest(HeartbeatTest):
         for offset,expected in [(0,['monitor_stale']),(cooldown-1,[]),(cooldown,['monitor_stale'])]:
             self.assertEqual(heartbeat.run_once(self.config,self.home,send=self.send,now=now+offset)['alerted'],expected)
         self.assertIn('原因码',self.sent[0][1])
-        self.assertIn('最后成功时间',self.sent[0][1])
+        self.assertIn('上次成功',self.sent[0][1])
 
     def test_failed_polls_do_not_refresh_success(self):
         now=1800000000.

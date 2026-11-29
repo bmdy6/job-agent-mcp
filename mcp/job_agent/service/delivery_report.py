@@ -78,27 +78,7 @@ def bounded_details(title, lines, details):
     return text
 
 
-TABLE_FENCE = '```'
-
-
-def width(text):
-    """Monospace columns: CJK and other wide characters take two."""
-    import unicodedata
-    return sum(2 if unicodedata.east_asian_width(c) in 'WF' else 1 for c in text)
-
-
-def pad(text, size, right=False):
-    gap=' '*max(size-width(text),0)
-    return gap+text if right else text+gap
-
-
-def table(header, rows, numeric=()):
-    """Plain-text table inside a fence; Telegram renders it as monospace."""
-    sizes=[max(width(str(r[i])) for r in [header,*rows]) for i in range(len(header))]
-    def line(row):
-        cells=[pad(str(v),sizes[i],right=i in numeric) for i,v in enumerate(row)]
-        return ' '.join(cells).rstrip()
-    return [TABLE_FENCE, line(header), *[line(r) for r in rows], TABLE_FENCE]
+from job_agent.textfmt import FENCE as TABLE_FENCE, width, pad, table, kv, clip
 
 
 def short_reason(code):

@@ -47,9 +47,11 @@ def status(store, config, at):
             for p, _ in seen:
                 platforms.setdefault(p, {'sent': 0, 'replies': 0, 'interviews': 0})[key] += 1
     pauses = {p: REASONS.get(r, '平台安全暂停') for p, r in (store.paused_platforms().items() if store else []) if p in PLATFORM_LABELS}
-    lines = ['今日战报（按岗位去重）：', LABELS[mode(store)] if store else LABELS['running']]
-    for p, counts in platforms.items():
-        lines.append(f"{PLATFORM_LABELS.get(p, '平台')}：投递 {counts['sent']}，回复 {counts['replies']}，面试邀请 {counts['interviews']}" + ('；' + pauses[p] if p in pauses else ''))
+    from job_agent.textfmt import table
+    lines = ['📊 今日战报（按岗位去重）', '运行状态：' + (LABELS[mode(store)] if store else LABELS['running'])]
+    rows = [[PLATFORM_LABELS.get(p, '平台'), c['sent'], c['replies'], c['interviews'], pauses.get(p, '')]
+            for p, c in platforms.items()]
+    lines += table(['平台', '投递', '回复', '面试', '备注'], rows, numeric={1, 2, 3})
     return {'date': day.isoformat(), 'platforms': platforms, 'pauses': pauses, 'message': '\n'.join(lines)}
 
 
@@ -83,9 +85,12 @@ def today(store, config, at, current_mode):
     hr_names = sorted({r[0] for r in store.connection.execute("SELECT DISTINCT hr_name FROM jobs WHERE hr_name<>''")}, key=len, reverse=True) if store else []
     items = [dict(id=j['id'], platform=j['platform'], company=short_label(j['company'], hr_names),
                   title=short_label(j['title'], hr_names)) for j in selected[:20]]
-    lines = ['今日待办：', LABELS[current_mode], f'待投递 {len(ids)} 个岗位（当前岗位池计划）：']
-    for j in items:
-        lines.append(f"{PLATFORM_LABELS[j['platform']]} #{j['id']} {j['company']} · {j['title']}")
+    from job_agent.textfmt import table, clip
+    lines = ['📋 今日待办', '运行状态：' + LABELS[current_mode], f'待投递 {len(ids)} 个岗位（当前岗位池计划）']
+    if items:
+        lines += table(['平台', '编号', '公司', '岗位'],
+                       [[PLATFORM_LABELS[j['platform']], j['id'], clip(j['company'], 12), clip(j['title'], 12)] for j in items],
+                       numeric={1})
     if len(ids) > 20:
         lines.append(f'另有 {len(ids)-20} 个，请在本地查看。')
     if not enabled:
