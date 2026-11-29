@@ -52,6 +52,23 @@ def safe_comment(text):
     return re.sub(r'([\\`*_{}\[\]()!|])', r'\\\1', text)
 
 
+class ReviewOutputTooLarge(ValueError):
+    pass
+
+
+def format_comment(sha, base, findings):
+    rendered = '\n\n'.join(f'P{f["priority"]} {f["path"]}:{f["line"]} — {f["title"]}\n{f["detail"]}'
+                           for f in findings) or 'No actionable findings in the supplied diff. This is not approval.'
+    marker = f'<!-- job-agent-model-review:{sha} -->'
+    body = (result_marker(sha, base, findings) + '\n' + marker + f'\n### Advisory model review\n\nHead: `{sha}` · model: `gpt-6.1-sol` · requested tier: `priority`\n\n'
+            + safe_comment(rendered) + '\n\nReview covers the complete text diff only; no tests or full repository context. Human review is required.')
+    # Include encoding and escaping overhead. A byte ceiling is stricter than
+    # GitHub's character ceiling and avoids accepting valid-but-unpublishable JSON.
+    if len(body.encode('utf-8')) > 60000:
+        raise ReviewOutputTooLarge('complete review comment exceeds publication budget')
+    return body
+
+
 def current(pr, sha):
     return pr.get('state') == 'open' and pr['head']['sha'] == sha
 
@@ -149,12 +166,14 @@ def main():
     text = response_text(response)
     changed_paths = set(git('diff', '--name-only', '-z', merge_base, sha, '--').decode().split('\0'))
     findings = parse_findings(text, changed_paths)
-    rendered = '\n\n'.join(f'P{f["priority"]} {f["path"]}:{f["line"]} — {f["title"]}\n{f["detail"]}'
-                           for f in findings) or 'No actionable findings in the supplied diff. This is not approval.'
     if not current(http_json(endpoint, github_key), sha):
         raise ValueError('PR changed during model review; stale result was not published')
-    body = (result_marker(sha, base, findings) + '\n' + marker + f'\n### Advisory model review\n\nHead: `{sha}` · model: `gpt-6.1-sol` · requested tier: `priority`\n\n'
-            + safe_comment(rendered) + '\n\nReview covers the complete text diff only; no tests or full repository context. Human review is required.')
+    try:
+        body = format_comment(sha, base, findings)
+    except ReviewOutputTooLarge:
+        http_json(f"{API}/repos/{repo}/issues/comments/{int(reservation['id'])}", github_key,
+                  {'body': marker+f'\nReview unavailable for `{sha}`: the complete encoded result exceeds the comment budget. No findings were truncated or accepted; owner review is required. The paid reservation remains in place.'}, method='PATCH')
+        raise
     http_json(f"{API}/repos/{repo}/issues/comments/{int(reservation['id'])}", github_key, {'body': body}, method='PATCH')
     summary(f'Published advisory review for head {sha}; no merge or code modification performed.')
     if os.environ.get('AUTOFIX_WORKFLOW') == 'autofix.yml':

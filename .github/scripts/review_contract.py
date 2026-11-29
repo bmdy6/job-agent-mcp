@@ -37,7 +37,7 @@ def parse_findings(text, changed_paths):
 
 def result_marker(sha, base, findings):
     data = dict(version=1, head=sha, base=base, findings=findings)
-    encoded = base64.b64encode(json.dumps(data, ensure_ascii=True).encode()).decode()
+    encoded = base64.b64encode(json.dumps(data, ensure_ascii=False, separators=(',', ':')).encode()).decode()
     return f'<!-- job-agent-review-result:{encoded} -->'
 
 
