@@ -123,7 +123,7 @@ class IntegrationServiceTests(unittest.TestCase):
                 db.update(job,Status.SENT,Reason.NONE)
             with patch('job_agent.service.safety.PlatformSafety.require'), patch('job_agent.engine.rate.RateLimiter.acquire'), patch.object(DeliveryEngine,'_deliver',simulate), patch('job_agent.engine.spaces.TaskSpaces.shutdown') as shutdown, patch('job_agent.service.deliver.drain_notifications') as notify:
                 text=confirm(db,cfg,token,notify=True)
-                self.assertIn('成功 1',text)
+                self.assertRegex(text,r'BOSS +1 +0 +0 +0')
                 notify.assert_called_once()
                 shutdown.assert_called_once_with(cfg.engine.task_space_name)
             self.assertEqual(db.get_batch(token)['status'],'executed')

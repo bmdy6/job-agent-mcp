@@ -188,3 +188,14 @@ def summary_text(report):
     return '\n'.join(('当天' if window=='today' else '最近7天')+'模型：'+'；'.join(
         f'{labels[p]} {r["calls"]}次 / 输入{r["prompt_tokens"]} 缓存{r["cached_input_tokens"]} 输出{r["completion_tokens"]} token / {r["cost_text"]}'
         for p,r in values.items()) for window,values in report.items())
+
+
+def compact_text(report):
+    """One line, only non-zero calls; cost only when prices are configured."""
+    labels={'scoring':'评分','greetings':'招呼语','reply_classification':'回复分类','draft_reply':'回复建议'}
+    parts=[]
+    for window,values in report.items():
+        used=[f'{labels[p]} {r["calls"]} 次'+(f'（{r["cost_text"]}）' if r.get('costs') else '')
+              for p,r in values.items() if r.get('calls')]
+        parts.append(('今天' if window=='today' else '近 7 天')+' '+('、'.join(used) if used else '0 次'))
+    return '模型：'+'｜'.join(parts)

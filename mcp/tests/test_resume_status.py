@@ -121,7 +121,7 @@ class ResumeHoldTest(unittest.TestCase):
         message=delivery_message(r)[1]
         self.assertIn('正式简历流程尚未验收',message)
         self.assertIn('缺少明确配置附件',message)
-        self.assertIn('不等于简历送达',message)
+        self.assertNotIn('口径',message)
         self.assertIn('liepin',self.store.paused_platforms())
 
     def test_mcp_preview_reports_holds_without_consuming_confirmation(self):

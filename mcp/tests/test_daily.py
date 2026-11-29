@@ -245,7 +245,7 @@ class DailyRoundTest(DailyQueueTest):
             self.assertCountEqual(calls[1:3],['higher','old'])
             self.assertEqual(calls[3],'new')
             self.assertEqual(send.call_count,2)
-            self.assertIn('本轮完成',send.call_args_list[-1].args[1])
+            self.assertIn('🟢 完成',send.call_args_list[-1].args[1])
             self.assertEqual(sum(result['today_success'].values()),3)
             self.assertEqual(len(result['delivery_items']),3)
             self.assertIn('成功回执',result['delivery_details'])
@@ -273,7 +273,7 @@ class DailyRoundTest(DailyQueueTest):
         self.assertEqual(result['planning_exclusions']['boss'],{'known_cooldown':1})
         self.assertEqual(result['delivery']['boss']['skipped'],1)
         self.assertEqual(result['delivery']['boss']['sent'],0)
-        self.assertIn('跳过 1（岗位已关闭 1）',delivery_message(result)[1])
+        self.assertRegex(delivery_message(result)[1],r'BOSS +0 +0 +1 +0 岗位已关闭 1')
         self.assertNotIn('规划排除',delivery_message(result)[1])
 
     def test_independent_switches_never_send_or_collect_when_disabled(self):
@@ -333,7 +333,7 @@ class DailyRoundTest(DailyQueueTest):
         self.assertEqual(r['status'],'deferred')
         title,text=render(r['delivery'],state=r['status'])
         self.assertNotIn('出错',title)
-        self.assertIn('平台正忙，稍后继续',text)
+        self.assertRegex(text,r'BOSS +0 +0 +0 +0 平台正忙')
 
     def test_collection_daily_page_limit_does_not_block_delivery(self):
         import os

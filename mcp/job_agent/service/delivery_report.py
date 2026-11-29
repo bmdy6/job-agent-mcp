@@ -78,47 +78,104 @@ def bounded_details(title, lines, details):
     return text
 
 
-def render(stats, *, state='completed', today_success=None, next_resume_at=None, items=(), legacy_details=(), dry_run=False, extra_lines=()):
+TABLE_FENCE = '```'
+
+
+def width(text):
+    """Monospace columns: CJK and other wide characters take two."""
+    import unicodedata
+    return sum(2 if unicodedata.east_asian_width(c) in 'WF' else 1 for c in text)
+
+
+def pad(text, size, right=False):
+    gap=' '*max(size-width(text),0)
+    return gap+text if right else text+gap
+
+
+def table(header, rows, numeric=()):
+    """Plain-text table inside a fence; Telegram renders it as monospace."""
+    sizes=[max(width(str(r[i])) for r in [header,*rows]) for i in range(len(header))]
+    def line(row):
+        cells=[pad(str(v),sizes[i],right=i in numeric) for i,v in enumerate(row)]
+        return ' '.join(cells).rstrip()
+    return [TABLE_FENCE, line(header), *[line(r) for r in rows], TABLE_FENCE]
+
+
+def short_reason(code):
+    # Table cells keep the first clause: 平台正忙，稍后继续 -> 平台正忙.
+    return reason_label(code).split('，')[0]
+
+
+def status_title(state, errors, pending, next_resume_at, dry_run, today_success, kind='投递'):
+    # Title marks differ from the ✅/⚠️/❌ detail marks so rows stay countable.
+    if dry_run:
+        head='🧪 模拟（未投递）'
+    elif errors:
+        head='🔴 出错'
+    elif pending or state=='deferred':
+        head='🕒 推迟，等下次触发继续'
+        if next_resume_at:
+            when=datetime.fromisoformat(next_resume_at)
+            now=datetime.now(when.tzinfo)
+            head=f'🕒 推迟，{when:%H:%M} 自动继续' if when.date()==now.date() else f'🕒 推迟到 {when:%m-%d %H:%M} 继续'
+    else:
+        head='🟢 完成'
+    total='、'.join(f'{PLATFORM_LABELS.get(p,"其他平台")} {n}' for p,n in (today_success or {}).items())
+    return f'📮 {kind} {head}｜今日成功 '+(total or ('0' if today_success is not None else '未记录'))
+
+
+# What a success means differs per platform; shown only for platforms that had one.
+SUCCESS_MEANING = {'boss':'沟通回执，不等于简历送达', 'liepin':'正式简历回执', '51job':'指定附件回执已确认，未发送招呼语'}
+
+
+def render(stats, *, state='completed', today_success=None, next_resume_at=None, items=(), legacy_details=(), dry_run=False, extra_lines=(), kind='投递'):
     pending=sum(s.get('pending',0) for s in stats.values())
     errors=state in {'failed','interrupted'} or any(s.get('execution_error') or s.get('failed') for s in stats.values())
-    label='出错' if errors else '推迟，等待下次触发继续' if pending or state=='deferred' else '完成'
-    if not errors and (pending or state=='deferred') and next_resume_at:
-        when=datetime.fromisoformat(next_resume_at)
-        label=f'推迟到 {when:%m-%d %H:%M} 继续'
-    total='、'.join(f'{PLATFORM_LABELS.get(p,"其他平台")} {n}' for p,n in (today_success or {}).items())
-    title=('DRY-RUN 模拟（未投递）' if dry_run else f'📮 本轮{label}')+'｜今日累计成功：'+(total or ('0' if today_success is not None else '未记录'))
-    lines=[];empty=[]
+    title=status_title(state, errors, pending, next_resume_at, dry_run, today_success, kind)
+    rows=[];empty=[]
     for p,s in stats.items():
-        if not any(s.get(k,0) for k in STATUS_LABELS) and not s.get('execution_error'):
-            holds=list(dict.fromkeys(reason_label(s[k]) for k in ('stop_reason','resume_block_reason') if s.get(k)))
-            label=PLATFORM_LABELS.get(p,'其他平台')
-            empty.append(label+('（'+'；'.join(holds)+'）' if holds else ''))
+        label=PLATFORM_LABELS.get(p,'其他平台')
+        holds=list(dict.fromkeys(s[k] for k in ('stop_reason','resume_block_reason') if s.get(k)))
+        active=any(s.get(k,0) for k in STATUS_LABELS) or s.get('execution_error')
+        if not active and not holds:
+            empty.append(label)
             continue
-        parts=[]
-        for status in ('sent','unverified','skipped','pending','failed'):
+        notes=[short_reason(h) for h in holds]
+        if s.get('failed'):
+            notes.append(f"失败 {s['failed']}")
+        for status in ('unverified','pending','skipped'):
             n=s.get(status,0)
-            if status=='failed' and not n:continue
-            text=f'{STATUS_LABELS[status]} {n}'
             reasons=s.get('reasons_by_status',{}).get(status)
             if reasons is None:
                 reasons={k:v for k,v in s.get('reasons',{}).items() if
-                         LEGACY_REASONS.get(k,k) in (PENDING_REASONS if status=='pending' else SKIP_REASONS if status=='skipped' else set())}
+                         (LEGACY_REASONS.get(k,k) in PENDING_REASONS if status=='pending' else LEGACY_REASONS.get(k,k) in SKIP_REASONS
+                          if status=='skipped' else LEGACY_REASONS.get(k,k) not in PENDING_REASONS|SKIP_REASONS)}
             if n and reasons:
-                top=sorted(reasons.items(),key=lambda kv:-kv[1])[:2]
-                text+='（'+'、'.join(f'{reason_label(k)} {v}' for k,v in top)+'）'
-            parts.append(text)
-        holds=list(dict.fromkeys(reason_label(s[k]) for k in ('stop_reason','resume_block_reason') if s.get(k)))
-        if holds:parts.append('暂停：'+'、'.join(holds))
-        lines.append(PLATFORM_LABELS.get(p,'其他平台')+'：'+'、'.join(parts))
+                notes.extend(f'{short_reason(k)} {v}' for k,v in sorted(reasons.items(),key=lambda kv:-kv[1])[:2])
+        notes=list(dict.fromkeys(notes))[:2]
+        rows.append([label,s.get('sent',0),s.get('unverified',0),s.get('skipped',0),s.get('pending',0),'、'.join(notes)])
+    lines=[]
+    if rows:
+        lines.extend(table(['平台','成功','不明','跳过','待续','说明'],rows,numeric={1,2,3,4}))
     if empty:lines.append('本轮无动作：'+'、'.join(empty))
-    if not dry_run:
-        lines.append('口径：BOSS 成功指沟通回执，不等于简历送达；猎聘指正式简历回执；51job 指定附件回执已确认，未发送招呼语。')
+    meaning=[f'{PLATFORM_LABELS[p]} 成功＝{SUCCESS_MEANING[p]}' for p,s in stats.items() if s.get('sent') and p in SUCCESS_MEANING]
+    if meaning:lines.append('口径：'+'；'.join(meaning))
     lines.extend(extra_lines)
     lines.append(DETAIL_MARK)
     details=[line for item in items if (line:=job_line(item))]
     if not items:
         details=[line for line in legacy_details if line.startswith(('✅ ','⚠️ ','❌ '))]
     return title,bounded_details(title,lines,details)
+
+
+def collection_lines(platforms):
+    """Collection round as one table; stop reasons in Chinese."""
+    if not platforms:
+        return ['本轮没有启用的采集平台']
+    rows=[[PLATFORM_LABELS.get(p,'其他平台'),s.get('new',0),s.get('refreshed',0),s.get('filtered',0),s.get('pages',0),
+           short_reason(s['error']) if s.get('error') else '']
+          for p,s in platforms.items()]
+    return table(['平台','新增','刷新','过滤','页面','停止'],rows,numeric={1,2,3,4})
 
 
 def next_resume(config, stats, now, *, hourly_times=None):

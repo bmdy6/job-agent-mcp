@@ -127,6 +127,23 @@ def bounded(title: str, text: str, url: str | None, limit: int, encoding: str) -
     return prefix + content + suffix
 
 
+FENCE = '```'
+
+
+def strip_fences(text):
+    return '\n'.join(line for line in text.split('\n') if line.strip() != FENCE)
+
+
+def telegram_html(text):
+    """Escape everything; fenced blocks become <pre>. A fence cut by truncation is closed."""
+    import html
+    parts = text.split(FENCE)
+    if len(parts) % 2 == 0:
+        parts.append('')
+    return ''.join(f'<pre>{html.escape(part.strip(chr(10)), quote=False)}</pre>' if index % 2
+                   else html.escape(part, quote=False) for index, part in enumerate(parts))
+
+
 class TelegramAdapter:
     def __init__(self, config):
         self.config = config
@@ -135,11 +152,23 @@ class TelegramAdapter:
         if not self.config.chat_id:
             raise SendError('invalid_config')
         token = quote(secret(self.config.bot_token_env), safe=':')
-        result = post(f'https://api.telegram.org/bot{token}/sendMessage', {
-            'chat_id': self.config.chat_id,
-            'text': bounded(title, text, url, 4096, 'utf-16-le'),
-            'link_preview_options': {'is_disabled': True},
-        })
+        body = bounded(title, text, url, 4096, 'utf-16-le')
+        payload = {'chat_id': self.config.chat_id, 'link_preview_options': {'is_disabled': True}}
+        if FENCE in body:
+            try:
+                result = post(f'https://api.telegram.org/bot{token}/sendMessage',
+                              {**payload, 'text': telegram_html(body), 'parse_mode': 'HTML'})
+            except SendError as error:
+                # 400 means Telegram rejected the markup, so nothing was delivered.
+                # Any other failure may have delivered it; never risk a duplicate.
+                if error.code != '400':
+                    raise
+                result = {}
+            if result.get('ok') is True:
+                return
+            # Formatting must never cost a message: resend as plain text.
+            body = strip_fences(body)
+        result = post(f'https://api.telegram.org/bot{token}/sendMessage', {**payload, 'text': body})
         if result.get('ok') is not True:
             raise SendError(result.get('error_code', 'api_error'))
 
@@ -160,7 +189,7 @@ class WebhookAdapter:
             endpoint = secret(self.config.url_env)
             if fmt == 'wecom':
                 payload = {'msgtype': 'markdown', 'markdown': {
-                    'content': bounded(title, text, url, 4096, 'utf-8')}}
+                    'content': bounded(title, strip_fences(text), url, 4096, 'utf-8')}}
                 code_field = 'errcode'
             else:
                 payload = {'title': title[:100], 'text': text[:20000], 'url': url}

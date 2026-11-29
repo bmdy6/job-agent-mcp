@@ -207,7 +207,7 @@ class RiskAndCleanupTest(unittest.TestCase):
             self.assertEqual(records['zhilian'].status,Status.PENDING)
             self.assertIsNone(records['zhilian'].attempted_at)
             self.assertEqual(records['boss'].status,Status.SENT)
-            self.assertIn('待续 1（未登录 1）',text)
+            self.assertRegex(text,r'智联 +0 +0 +0 +1 未登录 1')
 
 class EntryPointTest(unittest.IsolatedAsyncioTestCase):
     async def test_setup_check_mcp_exposes_login_results_without_modifying_database(self):

@@ -188,7 +188,7 @@ class ConfigLLMTests(unittest.TestCase):
         with read_tools.snapshot() as store:data=dashboard.collect(store,Settings(),Path(self.tmp.name))
         self.assertIn(llm_usage.UNKNOWN,render(data))
         title,text=daily.delivery_message({'today_success':{},'next_resume_at':None})
-        self.assertIn('当天模型',text);self.assertIn('最近7天模型',text);self.assertIn(llm_usage.UNKNOWN,text)
+        self.assertIn('模型：今天',text);self.assertIn('近 7 天',text);self.assertNotIn(llm_usage.UNKNOWN,text)
 
     def test_old_tokens_are_visible_without_repricing_and_new_calls_deduplicate(self):
         from datetime import datetime

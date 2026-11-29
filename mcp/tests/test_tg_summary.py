@@ -24,8 +24,11 @@ class TelegramSummaryTests(unittest.TestCase):
                               '⚠️ 某公司｜开发｜15K｜苏州 — 不明：回执未知','❌ 某公司｜开发｜15K｜苏州 — 失败：未登录'])
         title,text=delivery_message(report)
         self.assertIn('推迟到 11-28 09:00',title)
-        self.assertIn('今日累计成功：BOSS 25、智联 7',title)
-        self.assertIn('BOSS：成功 15、不明 0、跳过 15（岗位已关闭 15）、待续 52（本小时额度已用完 32、不在投递时段 20）',text)
+        self.assertIn('今日成功 BOSS 25、智联 7',title)
+        self.assertRegex(text,r'BOSS +15 +0 +15 +52 本小时额度已用完 32、不在投递时段 20')
+        self.assertRegex(text,r'智联 +0 +1 +0 +48 今日额度已用完 48')
+        self.assertIn('口径：BOSS 成功＝沟通回执',text)
+        self.assertNotIn('智联 成功＝',text)
         self.assertIn('本轮无动作：猎聘、脉脉',text)
         self.assertNotIn('不应列出',text)
         self.assertNotIn('hourly_limit',title+text)
@@ -122,11 +125,62 @@ class TelegramSummaryTests(unittest.TestCase):
                 return db
             with patch.dict(os.environ,JOB_AGENT_HOME=tmp),patch('job_agent.store.reporting.sqlite3.connect',side_effect=readonly):
                 title,text=delivery_message(report)
-            self.assertIn('今日累计成功：BOSS 1',title)
+            self.assertIn('今日成功 BOSS 1',title)
             self.assertEqual(json.dumps(report),before)
 
     def test_zero_platform_holds_stay_in_the_single_collapsed_line(self):
         title,text=delivery_message(dict(today_success={},next_resume_at=None,
             delivery={'boss':stats(), 'liepin':stats(stop_reason='risk_control_paused'), 'maimai':stats()}))
-        self.assertIn('本轮无动作：BOSS、猎聘（原站风控暂停，需本人处理）、脉脉',text)
-        self.assertNotIn('猎聘：成功 0',text)
+        self.assertIn('本轮无动作：BOSS、脉脉',text)
+        self.assertRegex(text,r'猎聘 +0 +0 +0 +0 原站风控暂停')
+
+
+class TelegramTableTests(unittest.TestCase):
+    def test_fenced_table_becomes_pre_and_everything_is_escaped(self):
+        from job_agent.notify import telegram_html
+        html=telegram_html('标题 <a>\n\n```\n平台 成功\nBOSS    1\n```\n公司 & <岗位>')
+        self.assertIn('<pre>平台 成功\nBOSS    1</pre>',html)
+        self.assertIn('标题 &lt;a&gt;',html)
+        self.assertIn('公司 &amp; &lt;岗位&gt;',html)
+        # A fence cut off by truncation is still closed.
+        self.assertTrue(telegram_html('```\nBOSS 1').endswith('</pre>'))
+
+    def test_rejected_markup_is_resent_as_plain_text_once(self):
+        from unittest.mock import patch
+        from job_agent.config import TelegramSettings
+        from job_agent.notify import TelegramAdapter, SendError
+        calls=[]
+        def post(url,body,headers=None):
+            calls.append(body)
+            if body.get('parse_mode'):raise SendError(400)
+            return {'ok':True}
+        adapter=TelegramAdapter(TelegramSettings(enabled=True,chat_id='1',bot_token_env='TG'))
+        with patch('job_agent.notify.secret',return_value='t'),patch('job_agent.notify.post',side_effect=post):
+            adapter.send('标题','```\nBOSS 1\n```')
+        self.assertEqual(len(calls),2)
+        self.assertNotIn('```',calls[1]['text'])
+        self.assertNotIn('parse_mode',calls[1])
+
+    def test_transport_failure_in_html_mode_is_not_resent(self):
+        from unittest.mock import patch
+        from job_agent.config import TelegramSettings
+        from job_agent.notify import TelegramAdapter, SendError
+        calls=[]
+        def post(url,body,headers=None):
+            calls.append(body); raise SendError('transport')
+        adapter=TelegramAdapter(TelegramSettings(enabled=True,chat_id='1',bot_token_env='TG'))
+        with patch('job_agent.notify.secret',return_value='t'),patch('job_agent.notify.post',side_effect=post):
+            with self.assertRaises(SendError):adapter.send('标题','```\nBOSS 1\n```')
+        self.assertEqual(len(calls),1)
+
+    def test_table_columns_align_with_chinese_names(self):
+        from job_agent.service.delivery_report import table, width
+        rows=table(['平台','成功'],[['BOSS',15],['智联',2],['51job',0]],numeric={1})[1:-1]
+        self.assertEqual(len({width(r) for r in rows}),1)
+
+    def test_collection_table_uses_chinese_stop_reasons(self):
+        from job_agent.service.delivery_report import collection_lines
+        text='\n'.join(collection_lines({'boss':{'error':'session_unknown'},'zhilian':{'new':23,'pages':2,'error':'collection_timeout'}}))
+        self.assertIn('登录状态未知',text);self.assertIn('采集超时',text)
+        self.assertNotIn('session_unknown',text)
+        self.assertEqual(collection_lines({}),['本轮没有启用的采集平台'])

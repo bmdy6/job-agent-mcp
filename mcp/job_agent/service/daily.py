@@ -137,13 +137,13 @@ def delivery_message(report):
             if 'next_resume_at' not in report:
                 report['next_resume_at']=next_resume(load_config(),report.get('delivery',{}),context['when'],
                                                    hourly_times=context['hourly_times'])
-    from job_agent.service.llm_usage import summary, summary_text
-    extra_lines=summary_text(summary(load_config())).splitlines()
+    from job_agent.service.llm_usage import summary, compact_text
+    extra_lines=[compact_text(summary(load_config()))]
     if report.get('greeting_generation'):
         extra_lines.append('招呼语生成：' + '、'.join(f'{k} {v}' for k, v in sorted(report['greeting_generation'].items())))
     title, text = render(report.get('delivery', {}), state='failed' if report.get('errors') else report.get('status', 'completed'),
                   today_success=report.get('today_success'), next_resume_at=report.get('next_resume_at'),
-                  items=report.get('delivery_items', []), legacy_details=report.get('delivery_details', []),extra_lines=extra_lines)
+                  items=report.get('delivery_items', []), legacy_details=report.get('delivery_details', []),extra_lines=extra_lines,kind='每日投递')
     if report.get('followup'):
         section=report['followup']
         text += '\n\n跟进：' + ('仅预览，未发送' if section['mode']=='preview' else '已关闭' if section['mode']=='disabled' else '自动跟进')
@@ -232,12 +232,10 @@ def _daily_once(*, result, previous, config=None, max_per_platform=None, collect
                         s.get('error') and s['error'] not in NON_BLOCKING_COLLECTION_ERRORS for s in result['collection'].get('platforms',{}).values()))
                     if not result['collection'].get('failed') and not result['collection'].get('busy'):
                         result['last_progress_at']=datetime.now().astimezone().isoformat()
-                    lines=[]
-                    for p,s in result['collection'].get('platforms',{}).items():
-                        lines.append(f"{p}：新增 {s.get('new',0)} / 刷新 {s.get('refreshed',0)} / 过滤 {s.get('filtered',0)} / JD {s.get('details',0)} / 页面 {s.get('pages',0)}" +
-                                     (f" / 停止：{s['error']}" if s.get('error') else ''))
+                    from job_agent.service.delivery_report import collection_lines
+                    lines=collection_lines(result['collection'].get('platforms',{}))
                     try:
-                        result['notifications']['collection']=send_summary(store,result,config,'job-agent 采集结果','\n'.join(lines) or '本轮没有启用的采集平台')
+                        result['notifications']['collection']=send_summary(store,result,config,'🔎 采集结果','\n'.join(lines))
                     except Exception as e:
                         report_error(e,stage='notification',config=config,alert=False)
                         result['notifications']['collection_error']=type(e).__name__
