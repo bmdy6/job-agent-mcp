@@ -192,6 +192,29 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(fix.read_ledger(self.comments), [])
         self.assertTrue(any('verified' in c['body'] for c in self.comments))
 
+    def test_approval_blocked_duplicate_does_not_mask_dispatched_ci(self):
+        original = self.api
+        for status, conclusion in [('in_progress', None), ('completed', 'success'), ('completed', 'failure')]:
+            with self.subTest(status=status, conclusion=conclusion):
+                def api(url, token, body=None, **kwargs):
+                    if '/ci.yml/runs?' in url:
+                        return {'workflow_runs': [
+                            dict(id=4, head_sha=self.sha, path='.github/workflows/ci.yml',
+                                 event='workflow_dispatch', status=status, conclusion=conclusion),
+                            dict(id=5, head_sha=self.sha, path='.github/workflows/ci.yml',
+                                 event='pull_request', status='completed', conclusion='action_required')]}
+                    return original(url, token, body, **kwargs)
+                controller = self.controller(); controller.api = api
+                chosen = controller.latest_ci(self.sha)
+                self.assertEqual(chosen['id'], 4)
+                self.assertEqual(chosen['conclusion'], conclusion)
+
+    def test_approval_required_without_an_executed_alternative_never_passes(self):
+        self.ci_status = 'action_required'
+        self.controller().run()
+        self.assertEqual(self.model_calls(), [])
+        self.assertTrue(any('stopped' in c['body'] for c in self.comments))
+
     def test_important_finding_repairs_with_green_ci_but_nit_does_not(self):
         finding = dict(priority=3, path=self.path, line=1, title='Optional nit', detail='Optional only')
         self.ci_status = 'success'
