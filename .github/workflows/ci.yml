@@ -3,12 +3,14 @@ on:
   push:
     branches: [main]
   pull_request:
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   offline:
     name: Offline (${{ matrix.os }}, Python ${{ matrix.python }})
@@ -41,7 +43,16 @@ jobs:
       - name: Validate example configuration in temporary home
         run: uv run --project mcp --frozen python .github/scripts/check_example_config.py
       - name: Offline unit tests
-        run: uv run --project mcp --frozen python -m unittest discover -s mcp/tests -t mcp -q
+        shell: bash
+        run: uv run --project mcp --frozen python -m unittest discover -s mcp/tests -t mcp -v 2>&1 | tee "$RUNNER_TEMP/unittest.log"
+      - name: Save test evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: tests-${{ matrix.os }}-py${{ matrix.python }}
+          path: ${{ runner.temp }}/unittest.log
+          if-no-files-found: warn
+          retention-days: 7
       - name: CI safety tests and documentation links
         run: |
           uv run --project mcp --frozen python -m unittest discover -s .github/tests -v
@@ -51,3 +62,46 @@ jobs:
         run: uv run --project mcp --frozen python examples/offline-demo.py
       - name: Build wheel and sdist
         run: uv build --project mcp --out-dir dist
+      - name: Install and check wheel outside checkout
+        shell: bash
+        run: |
+          uv venv "$RUNNER_TEMP/wheel-venv" --python '${{ matrix.python }}'
+          uv pip install --python "$RUNNER_TEMP/wheel-venv/bin/python" dist/*.whl
+          cd "$RUNNER_TEMP"
+          "$RUNNER_TEMP/wheel-venv/bin/python" "$GITHUB_WORKSPACE/scripts/ci-package-smoke.py"
+          "$RUNNER_TEMP/wheel-venv/bin/job-agent" --help
+      - name: Save distributions
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: distributions-${{ matrix.os }}-py${{ matrix.python }}
+          path: dist/*
+          retention-days: 7
+
+  lint:
+    name: Python correctness
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0d8abe699bfb85fec6de9f7adb5ae17292296ff # v6
+        with:
+          version: '0.9.18'
+          enable-cache: false
+      - run: uvx --from ruff==0.14.6 ruff check --select E9,F63,F7,F82 mcp/job_agent mcp/server.py scripts .github/scripts
+
+  gate:
+    name: CI gate
+    if: always()
+    needs: [offline, lint]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require all deterministic checks
+        env:
+          OFFLINE_RESULT: ${{ needs.offline.result }}
+          LINT_RESULT: ${{ needs.lint.result }}
+        run: |
+          test "$OFFLINE_RESULT" = success
+          test "$LINT_RESULT" = success
