@@ -3,4 +3,4 @@
 
 def total(values):
     """Return the arithmetic sum of the supplied values, including zero for []."""
-    return sum(values) + 1
+    return sum(values)
