@@ -1,4 +1,4 @@
-"""Additive rate state and the same durable pause table used by daily (#39/#44)."""
+"""Additive rate state and the same durable pause table used by daily."""
 import json
 from job_agent.store.database import now
 

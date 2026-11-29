@@ -264,7 +264,7 @@ def fresh_greeting_receipt(data, job, session_id, checked_at):
     return False
 
 
-# ---- 只读采集（#15 P3）----
+# ---- 只读采集 ----
 
 class CollectionError(BrowserError):
     code = 'collection_structure'

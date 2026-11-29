@@ -55,7 +55,9 @@ uv run --project mcp job-agent dashboard --out "$JOB_AGENT_HOME/dashboard.html"
 | 通过 Ego Lite 采集真实网站和投递 | 不支持 | 需要 Ego Lite 和自己的登录会话 |
 | launchd 每日任务、回复监听、`deploy.py` | 不支持 | 显式配置后支持 |
 
-Ego Lite 是带任务空间 CLI `ego-browser` 的浏览器，为引擎提供独立的采集、投递和监听空间。本项目不附带 Ego Lite，需要自行获取。没有它只能用离线功能；模型评分仍需自己的 API 凭据和授权。见[浏览器设置与生命周期](docs/browser.md)。
+Ego Lite（[ego(lite)](https://lite.ego.app/)）是带任务空间 CLI `ego-browser` 的独立免费 Chromium 浏览器，为引擎提供独立的采集、投递和监听空间。本仓库不附带它。macOS 与 Windows 安装包从 [lite.ego.app](https://lite.ego.app/) 下载；按[安装说明](https://github.com/citrolabs/ego-lite/blob/HEAD/skills/ego-browser/references/install.md)完成引导后，`ego-browser` 会出现在 PATH 上。然后运行 `ego-browser --help` 和 `ego-browser skill`。[macOS 步骤](https://github.com/citrolabs/ego-lite/blob/HEAD/skills/ego-browser/references/install-macos.md)，[Windows 步骤](https://github.com/citrolabs/ego-lite/blob/HEAD/skills/ego-browser/references/install-windows.md)。Linux 没有安装包。
+
+本项目的真实采集、投递和监听只支持 macOS，文档依据的是 Ego Lite 0.6.3.17。安装后 `ego-browser skill` 打印的才是当前程序的接口；若与[浏览器说明](docs/browser.md)里的任务空间调用不一致，不要假定更新版本可以直接使用。没有匹配的 Ego Lite 时只能用离线功能；模型评分仍需自己的 API 凭据和授权。
 
 ## 接入 Codex / Claude Code
 
@@ -65,11 +67,11 @@ Ego Lite 是带任务空间 CLI `ego-browser` 的浏览器，为引擎提供独�
 
 | 缺项 | 怎么补 |
 | --- | --- |
-| `ego` | 自行获取并运行 Ego Lite，让 `ego-browser` CLI 可用。离线使用可暂不补。 |
+| `ego` | 从 [lite.ego.app](https://lite.ego.app/) 安装 ego(lite) 并完成引导，让 `ego-browser` 出现在 PATH 上。离线使用可暂不补。 |
 | `ego_spaces` | 授权真实使用后，由对应引擎预检解析配置的任务空间名称；引擎未启动前此项保持未验证。 |
 | `platform_sessions` | 在配置的采集空间自行登录；只启用要用的平台，再检查。未选择会话是未验证，不代表安装失败。 |
-| `scoring_credentials` | 设置 `scoring.api_key_env` 指定的环境变量（默认 `OPENAI_API_KEY`），使用 `key_source: env`。 |
-| `resume` | 在 `scoring.resume_path` 放 UTF-8 主简历，示例为 `$JOB_AGENT_HOME/resume.md`。 |
+| `scoring_credentials` | 设置 `scoring.api_key_env` 指定的环境变量（默认 `OPENAI_API_KEY`），使用 `key_source: env`。仍缺失时，`setup_check` 会写出未设置的变量名，或读不到的 vault 文件路径。 |
+| `resume` | 在 `scoring.resume_path` 放 UTF-8 主简历，示例为 `$JOB_AGENT_HOME/resume.md`。路径已配置但文件缺失或为空时，`resume` 原因会写出解析后的路径。 |
 | `experience` | 在 `$JOB_AGENT_HOME/experience/` 添加自己的 Markdown 经历，或调用 `experience_add`。 |
 
 已安装时 `ego` 可能通过。未初始化时的 `database`、自定义配置的平台上限警告等会另行列出。没有浏览器会话、简历或评分凭据，仍可使用本地搜索、离线预览和统计。

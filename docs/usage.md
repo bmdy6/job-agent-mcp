@@ -1,5 +1,7 @@
 # 使用与工具参考
 
+[English](en/usage.md)
+
 唯一后端为 `engine.backend: own`，所有业务数据在 `~/.job-agent/jobs.sqlite3`。MCP、CLI 共用 service；平台页面只由适配器和 Ego Lite 驱动访问。TG 当前是通知出口，指令入口计划中。
 
 ## 注册到 Codex / Claude Code

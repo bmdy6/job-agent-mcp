@@ -1,1 +1,1 @@
-"""boss platform adapter (#15)."""
+"""boss platform adapter."""

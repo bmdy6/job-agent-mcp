@@ -88,7 +88,7 @@ def chat_link(boss_id):
 
 JOB_READY = ".job-banner .btn-startchat"
 START = ".job-banner .btn-startchat"
-GREETING_NEWLINE = 'shift_enter'  # #59: live keyboard handler + input/readback only.
+GREETING_NEWLINE = 'shift_enter'  # Live keyboard handler plus input/readback only.
 CONTACT_NEWLINE = 'insert_text'  # Native textarea; no Enter key event.
 INPUT = "#chat-input[contenteditable=true]"
 SEND = "Enter"
@@ -293,7 +293,7 @@ def session_ready(row):
     return f'.message-item[data-mid="{mid}"]'
 
 
-# ---- 只读采集（#15 P3）----
+# ---- 只读采集 ----
 
 class CollectionError(BrowserError):
     code = 'collection_structure'

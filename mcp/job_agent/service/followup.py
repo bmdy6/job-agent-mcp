@@ -73,7 +73,7 @@ def run(store, config, *, blocked=(), confirm_fn=None):
     if not config.followup.enabled:
         return {'mode':'disabled','items':[]}
     from job_agent.service.automation import hold
-    # TG /jobpause and /jobonlyreply stop followups before planning or sending (#118).
+    # TG /jobpause and /jobonlyreply stop followups before planning or sending.
     if deferred := hold('followup'):
         return {'mode':'held','items':[], **deferred}
     at = time.time()

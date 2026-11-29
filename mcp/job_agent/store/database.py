@@ -213,7 +213,7 @@ class Store(RuntimeState, Notifications):
                         if version == 0:
                             self.connection.execute('UPDATE store_mode SET dry_run=? WHERE id=1', (int(dry_run),))
                     # Additive extension: preserve v3 compatibility with the independently
-                    # deployed monitor (#38), which rejects future core schema versions.
+                    # deployed monitor, which rejects future core schema versions.
                     if self._daily_extension_version() < 2:
                         self.connection.execute('CREATE TABLE IF NOT EXISTS schema_extensions(name TEXT PRIMARY KEY, version INTEGER NOT NULL)')
                     if self._daily_extension_version() < 1:

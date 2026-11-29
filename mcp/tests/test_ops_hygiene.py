@@ -3,6 +3,7 @@ import fcntl
 import importlib.util
 import os
 from pathlib import Path
+import re
 import subprocess
 import shutil
 import sys
@@ -56,3 +57,30 @@ class OpsTests(unittest.TestCase):
         for name in ('README.md', 'docs/settings.md', 'docs/deploy.md', 'config.example.yaml'):
             run = subprocess.run(['git', '-C', str(ROOT), 'check-ignore', '--no-index', name], capture_output=True)
             self.assertEqual(run.returncode, 1, name)
+
+    def test_readme_quick_start_does_not_imply_a_paid_api(self):
+        readme = (ROOT/'README.md').read_text(encoding='utf-8')
+        chinese = (ROOT/'README.zh-CN.md').read_text(encoding='utf-8')
+        self.assertNotIn('They use synthetic data, no browser, paid API or notifications.', readme)
+        self.assertIn('These commands use synthetic data. They do not start a browser, call a paid API, or send notifications.', readme)
+        self.assertIn('不调用付费 API', chinese)
+        self.assertIn('https://lite.ego.app/', readme)
+        self.assertIn('https://lite.ego.app/', chinese)
+        self.assertIn('docs/en/usage.md#register-with-codex--claude-code', readme)
+        self.assertNotIn('docs/usage.md#注册到', readme)
+        usage = (ROOT/'docs/en/usage.md').read_text(encoding='utf-8')
+        self.assertIn('## Register with Codex / Claude Code', usage)
+
+    def test_public_tree_has_no_private_ticket_ids(self):
+        ticket = re.compile('(?:' + '#' + r'\d+|BTY-' + r'\d+)\b')
+        skip = {'.git', '.venv', '__pycache__'}
+        bad = []
+        for path in ROOT.rglob('*'):
+            if not path.is_file() or any(part in skip for part in path.parts):
+                continue
+            if path.suffix.lower() not in {'.md', '.py', '.yaml', '.yml', '.txt', '.sh'}:
+                continue
+            for number, line in enumerate(path.read_text(encoding='utf-8', errors='replace').splitlines(), 1):
+                if ticket.search(line):
+                    bad.append(f'{path.relative_to(ROOT)}:{number}:{line.strip()}')
+        self.assertEqual(bad, [])

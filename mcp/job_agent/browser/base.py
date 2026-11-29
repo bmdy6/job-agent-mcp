@@ -1,4 +1,4 @@
-"""浏览器驱动接口（#15 架构，见 docs/ARCHITECTURE.md）。
+"""浏览器驱动接口（见 docs/ARCHITECTURE.md）。
 
 只有 mcp/browser/ego.py 可以调用 ego-browser。适配器和监听只依赖这里的 Protocol，
 单测用 FakeBrowser + mcp/tests/fixtures/platforms/ 的离线夹具。

@@ -1,8 +1,10 @@
 # 浏览器与任务空间
 
-Ego Lite 是带任务空间 CLI `ego-browser` 的浏览器。自研引擎通过它在独立的采集、投递和监听空间读取招聘网站，并复用你自行登录的会话；普通 Chrome 或 CDP 地址不能代替此 CLI。
+[English](en/browser.md)
 
-需要自行获取 Ego Lite；没有它只能用离线功能（包括本地库、离线采集预览、评分、漏斗和看板）。本项目不附带 Ego Lite。获得后运行 `ego-browser --help` 和 `ego-browser skill` 检查版本及任务空间接口。网页自动化和 launchd 流程仅支持 macOS；Linux/Windows 支持范围见 [README](../README.md)。
+Ego Lite（[ego(lite)](https://lite.ego.app/)）是带任务空间 CLI `ego-browser` 的独立免费 Chromium 浏览器，本仓库不附带它。macOS 与 Windows 安装包从 [lite.ego.app](https://lite.ego.app/) 下载；按[安装说明](https://github.com/citrolabs/ego-lite/blob/HEAD/skills/ego-browser/references/install.md)完成引导后，`ego-browser` 会出现在 PATH 上。然后运行 `ego-browser --help` 和 `ego-browser skill` 核对版本和任务空间接口。[macOS 步骤](https://github.com/citrolabs/ego-lite/blob/HEAD/skills/ego-browser/references/install-macos.md)，[Windows 步骤](https://github.com/citrolabs/ego-lite/blob/HEAD/skills/ego-browser/references/install-windows.md)。Linux 没有安装包。
+
+自研引擎通过正在运行的 Ego Lite 在独立的采集、投递和监听空间读取招聘网站，并复用你自行登录的会话；普通 Chrome 或 CDP 地址不能代替此 CLI。网页自动化和 launchd 流程仅支持 macOS，且本文依据的是 Ego Lite 0.6.3.17。安装后的 `ego-browser skill` 才是当前程序的接口；若与下文的任务空间调用不一致，不要假定更新版本可以直接使用。没有匹配的 Ego Lite 时只能用离线功能（包括本地库、离线采集预览、评分、漏斗和看板）。Linux/Windows 支持范围见 [README](../README.zh-CN.md)。
 
 
 ## 当前连接方式与任务空间生命周期（2026-11-24）

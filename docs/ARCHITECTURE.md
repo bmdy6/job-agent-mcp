@@ -1,5 +1,7 @@
 # job-agent 自建引擎架构
 
+[English](en/architecture.md)
+
 负责人：Claude（架构与审查）。Codex 按本文开发，改动本文需要先在 PR 里说明理由。
 
 ## 一句话

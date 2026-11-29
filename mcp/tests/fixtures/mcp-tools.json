@@ -1249,7 +1249,7 @@
   {
     "name": "greeting_stats",
     "title": null,
-    "description": "Unique first-successful-delivery cohorts, reply/invitation rates and Wilson 95% intervals.\n\nReuses #59 content hashes; absent historic text is unknown. Small samples\nnever imply a winning version. No model, network, writes or sending.\n",
+    "description": "Unique first-successful-delivery cohorts, reply/invitation rates and Wilson 95% intervals.\n\nUses the greeting-version content hash; absent historic text is unknown. Small samples\nnever imply a winning version. No model, network, writes or sending.\n",
     "inputSchema": {
       "properties": {},
       "title": "greeting_statsArguments",

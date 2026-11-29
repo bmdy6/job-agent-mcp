@@ -204,7 +204,7 @@ engine:
         hourly_limit: 20
       attachment_name: "示例候选人_简历"
 
-# Read-only collection (#15). Daily limits count search requests, including failed/empty pages.
+# Read-only collection. Daily limits count search requests, including failed/empty pages.
 # Detail visits are optional, paced by the same interval, and do not consume search quota.
 # City codes below are reference data; JobSource maps SearchQuery.city in its pages.py.
 collect:
@@ -299,7 +299,7 @@ daily:
 # 日常配置还需 collect.fetch_jd: true、collect.refresh_daily: true；四个平台 enabled: true。
 # engine.cooldown 默认 days: 30，规范化正则可按 README 的配置覆盖。
 
-# #46: conservative rates for the own backend. Optional rate blocks belong under
+# Conservative rates for the own backend. Optional rate blocks belong under
 # engine.platforms.<platform> or collect.platforms.<platform>, for example:
 # rate:
 #   interval_seconds: [45, 120]
@@ -310,9 +310,9 @@ daily:
 #   timezone: Asia/Shanghai
 # Missing rate.daily_limit inherits delivery daily_limit / collection daily_page_limit.
 # collect.platform_timeout_seconds defaults to null (pace-based budget, includes rest waits).
-# browser.human_input defaults and compatibility/release notes: README section #46.
+# browser.human_input defaults are documented in docs/en/usage.md.
 
-# #50 可选项（添加到上面的同名节点，不要重复定义 YAML 节点）：
+# 可选项（添加到上面的同名节点，不要重复定义 YAML 节点）：
 # engine.minimum_hr_activity: null  # null 不过滤；now / today / three_days / week
 # engine.experience_priority: [应届, 经验不限, 1-3年]  # 默认 []；活跃度之后、分数之前
 # engine.monitor.classification_enabled: true

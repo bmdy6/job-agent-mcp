@@ -1,4 +1,4 @@
-"""Reply classification and invitation persistence; all SQL for #50 lives here."""
+"""Reply classification and invitation persistence."""
 from job_agent.store.database import now
 
 
@@ -115,4 +115,4 @@ def greeting_statistics(store,*,min_samples=20):
         platform_groups=[dict(platform=p,greeting_version=k,**summarize(v,min_samples)) for (p,k),v in sorted(platform_groups.items())],
         min_samples=min_samples,interval_method='Wilson 95%',
         advice='样本不足，继续积累；暂不判断招呼语版本优劣。' if not groups or any(len(v)<min_samples for v in groups.values()) else '结合平台、岗位和观察时长比较区间；当前数据不能证明招呼语的因果效果。',
-        semantics='每个岗位归于首次成功投递的正文哈希（复用 #59）；缺失正文为 unknown。只计投递后完整原站 HR 回复；邀约不代表已接受。全时段观察，未校正平台、岗位、观察时长或重复投递。')
+        semantics='每个岗位归于首次成功投递的正文哈希（与招呼语版本哈希相同）；缺失正文为 unknown。只计投递后完整原站 HR 回复；邀约不代表已接受。全时段观察，未校正平台、岗位、观察时长或重复投递。')

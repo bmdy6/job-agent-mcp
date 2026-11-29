@@ -1,1 +1,1 @@
-"""zhilian platform adapter (#15)."""
+"""zhilian platform adapter."""
