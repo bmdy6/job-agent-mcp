@@ -61,6 +61,7 @@ class ControllerTests(unittest.TestCase):
         self.fail_model = False
         self.change_head = False
         self.ref_error = False
+        self.rewind_at_publish = False
         self.output = {'changes': [{'path': self.path, 'content': 'fixed\n'}]}
         self.result([])
 
@@ -89,18 +90,14 @@ class ControllerTests(unittest.TestCase):
                 self.pr['head']['sha'] = 'd'*40
             return {'status': 'completed', 'output': [{'type': 'message', 'content': [
                 {'type': 'output_text', 'text': json.dumps(self.output)}]}]}
-        if '/git/commits/' in url:
-            return {'tree': {'sha': 'e'*40}}
-        if url.endswith('/git/blobs'):
-            return {'sha': 'f'*40}
-        if url.endswith('/git/trees'):
-            return {'sha': 'e'*40}
-        if url.endswith('/git/commits'):
-            return {'sha': 'c'*40}
-        if '/git/refs/' in url:
+        if url.endswith('/graphql'):
             if self.ref_error:
-                raise RuntimeError('concurrent branch update')
-            return {}
+                raise RuntimeError('atomic publication unavailable')
+            if self.rewind_at_publish:
+                self.pr['head']['sha'] = self.base
+            if body['variables']['input']['expectedHeadOid'] != self.pr['head']['sha']:
+                return {'errors': [{'type': 'STALE_DATA', 'message': 'head changed'}]}
+            return {'data': {'createCommitOnBranch': {'commit': {'oid': 'c'*40}}}}
         if '/comments/' in url:
             comment = next(c for c in self.comments if c['id'] == int(url.rsplit('/', 1)[1]))
             comment['body'] = body['body']
@@ -140,8 +137,10 @@ class ControllerTests(unittest.TestCase):
         ledger = fix.read_ledger(self.comments)
         self.assertEqual(ledger[0][1]['state'], 'pushed')
         self.assertEqual(ledger[0][1]['output'], 'c'*40)
-        refs = [c for c in self.calls if '/git/refs/' in c[0]]
-        self.assertEqual(refs[0][1], {'sha': 'c'*40, 'force': False})
+        commits = [c for c in self.calls if c[0].endswith('/graphql')]
+        self.assertEqual(commits[0][1]['variables']['input']['expectedHeadOid'], self.sha)
+        self.assertEqual(commits[0][1]['variables']['input']['branch'],
+                         {'repositoryNameWithOwner': 'owner/repo', 'branchName': 'feature'})
         dispatches = [c for c in self.calls if '/dispatches' in c[0]]
         self.assertEqual(len(dispatches), 2)
         self.assertEqual(dispatches[0][1]['ref'], 'feature')
@@ -210,13 +209,13 @@ class ControllerTests(unittest.TestCase):
             self.controller().run()
         self.controller().run()
         self.assertEqual(len(self.model_calls()), 1)
-        self.assertFalse(any('/git/blobs' in c[0] for c in self.calls))
+        self.assertFalse(any(c[0].endswith('/graphql') for c in self.calls))
 
     def test_new_regression_path_cannot_overwrite_an_unseen_existing_test(self):
         self.output = {'changes': [{'path': 'mcp/tests/test_existing_regression.py', 'content': 'replacement'}]}
         with self.assertRaises(ValueError):
             self.controller().run()
-        self.assertFalse(any('/git/blobs' in c[0] for c in self.calls))
+        self.assertFalse(any(c[0].endswith('/graphql') for c in self.calls))
 
     def test_incomplete_older_attempt_blocks_a_new_head(self):
         self.comments.append(dict(id=20, user={'login': 'github-actions[bot]'},
@@ -259,14 +258,21 @@ class ControllerTests(unittest.TestCase):
         self.change_head = True
         with self.assertRaises(ValueError):
             self.controller().run()
-        self.assertFalse(any('/git/refs/' in c[0] for c in self.calls))
+        self.assertFalse(any(c[0].endswith('/graphql') for c in self.calls))
 
-    def test_nonforce_failure_never_dispatches_or_retries(self):
+    def test_atomic_publication_failure_never_dispatches_or_retries(self):
         self.ref_error = True
         with self.assertRaises(RuntimeError):
             self.controller().run()
         self.controller().run()
         self.assertEqual(len(self.model_calls()), 1)
+        self.assertFalse(any('/dispatches' in c[0] for c in self.calls))
+
+    def test_concurrent_owner_rewind_is_not_restored_by_repair_publication(self):
+        self.rewind_at_publish = True
+        with self.assertRaises(ValueError):
+            self.controller().run()
+        self.assertEqual(self.pr['head']['sha'], self.base)
         self.assertFalse(any('/dispatches' in c[0] for c in self.calls))
 
 

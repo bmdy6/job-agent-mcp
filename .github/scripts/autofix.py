@@ -246,30 +246,32 @@ class Controller:
                 raise ValueError('new regression test would overwrite an unseen file')
         if not review.current(self.call(self.endpoint), sha):
             raise ValueError('head changed during repair; no commit published')
-        commit = self.call(f'{self.root}/git/commits/{sha}')
-        tree = []
-        for change in changes:
-            blob = self.call(f'{self.root}/git/blobs', {'content': change['content'], 'encoding': 'utf-8'})
-            tree.append({'path': change['path'], 'mode': '100644', 'type': 'blob', 'sha': blob['sha']})
-        new_tree = self.call(f'{self.root}/git/trees', {'base_tree': commit['tree']['sha'], 'tree': tree})
-        new_commit = self.call(f'{self.root}/git/commits', {'message': f'fix: automatic PR repair round {value["round"]}',
-                                'tree': new_tree['sha'], 'parents': [sha],
-                                'author': {'name': 'github-actions[bot]',
-                                           'email': '41898282+github-actions[bot]@users.noreply.github.com'}})
-        # Non-force update is a compare-by-ancestry boundary: a new unrelated
-        # branch head cannot be overwritten by this child of the old SHA.
         if not review.current(self.call(self.endpoint), sha):
             raise ValueError('head changed before publication')
-        branch = urllib.parse.quote(pr['head']['ref'], safe='')
-        self.call(f'{self.root}/git/refs/heads/{branch}', {'sha': new_commit['sha'], 'force': False}, method='PATCH')
-        value.update(state='pushed', output=new_commit['sha'])
+        # Unlike a non-force REST ref update, expectedHeadOid also rejects an
+        # owner rewind to an ancestor between the last read and publication.
+        mutation = 'mutation CreateRepairCommit($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid } } }'
+        response = self.call(review.API+'/graphql', {'query': mutation, 'variables': {'input': {
+            'branch': {'repositoryNameWithOwner': self.repo, 'branchName': pr['head']['ref']},
+            'expectedHeadOid': sha,
+            'message': {'headline': f'fix: automatic PR repair round {value["round"]}'},
+            'fileChanges': {'additions': [{'path': change['path'],
+                'contents': base64.b64encode(change['content'].encode('utf-8')).decode()} for change in changes]},
+        }}}, method='POST')
+        if response.get('errors'):
+            raise ValueError('atomic commit publication rejected; inspect head and reservation')
+        output = ((response.get('data') or {}).get('createCommitOnBranch') or {}).get('commit') or {}
+        output_sha = output.get('oid', '')
+        if not SHA.fullmatch(output_sha):
+            raise ValueError('atomic commit result unavailable; inspect branch before any retry')
+        value.update(state='pushed', output=output_sha)
         self.call(f'{self.root}/issues/comments/{reservation["id"]}', {'body': ledger_body(value)}, method='PATCH')
         # GITHUB_TOKEN pushes do not trigger ordinary push/PR workflows. Explicit
         # dispatch is required, and each workflow must validate its trusted ref.
         self.call(f'{self.root}/actions/workflows/ci.yml/dispatches', {'ref': pr['head']['ref']}, method='POST')
         self.call(f'{self.root}/actions/workflows/model-review.yml/dispatches',
                   {'ref': self.default, 'inputs': {'pr_number': str(self.number)}}, method='POST')
-        review.summary(f'Repair round {value["round"]} pushed {new_commit["sha"]}; CI and review dispatched. Not verified yet.')
+        review.summary(f'Repair round {value["round"]} pushed {output_sha}; CI and review dispatched. Not verified yet.')
 
 
 def route_ci(event, repo, token):
