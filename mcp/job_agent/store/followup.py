@@ -95,7 +95,8 @@ def candidates(store, config, *, clock=None, blocked=()):
         policy = delivery_policy(config.engine,p,at)
         used = max(daily_usage(history,at,config.engine.timezone),
                    daily_usage(operation_times(operations,history),at,policy.timezone))
-        remaining[p] = max(0,effective_limit(config.engine,p,at)-used)
+        limit = effective_limit(config.engine,p,at)
+        remaining[p] = None if limit is None else max(0,limit-used)
     cap = max(0,options.daily_limit-used_today(store,config.engine,at))
     result = []
     with store.transaction():
@@ -103,11 +104,13 @@ def candidates(store, config, *, clock=None, blocked=()):
             if len(result)>=cap:
                 break
             p = row['platform']
-            if p in blocked or remaining.get(p,0)<=0:
+            if p in blocked or (remaining.get(p,0) is not None and remaining.get(p,0)<=0):
                 continue
             found = eligible(store,row['id'],options,config.engine,at)
             if found:
-                result.append(found); remaining[p]-=1
+                result.append(found)
+                if remaining[p] is not None:
+                    remaining[p]-=1
     return result
 
 

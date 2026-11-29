@@ -1,0 +1,206 @@
+{
+  "schemaVersion": 1,
+  "accent": "#2f6f4e",
+  "files": [
+    {
+      "file": "hero-light.png",
+      "template": "hero-code",
+      "theme": "light",
+      "language": "en",
+      "kind": "fixture",
+      "captureId": "offline-shortlist",
+      "inputFile": null,
+      "labels": {
+        "result": "Output"
+      },
+      "sha256": "0ba9abe55462982d1816877902aea2479307d87ad461ae789d5a968e4afbdb8e",
+      "bytes": 66433,
+      "cssWidth": 900,
+      "cssHeight": 305.5625,
+      "contentBounds": {
+        "left": 29,
+        "top": 41,
+        "right": 871,
+        "bottom": 264.5625
+      },
+      "contentRatio": 0.6434817958682757,
+      "contentArea": 176961.515625,
+      "balanceRatio": 1,
+      "minMainFontSize": 24,
+      "endpoints": [],
+      "checks": {
+        "overflow": "pass",
+        "fontSize": "pass",
+        "contrast": "pass",
+        "fields": "pass",
+        "mainText": "pass",
+        "density": "pass",
+        "balance": "pass",
+        "links": "pass",
+        "size": "pass"
+      },
+      "problems": {
+        "overflow": [],
+        "fontSize": [],
+        "contrast": [],
+        "fields": [],
+        "mainText": [],
+        "density": [],
+        "balance": [],
+        "links": []
+      },
+      "width": 900,
+      "height": 305.5625
+    },
+    {
+      "file": "hero-dark.png",
+      "template": "hero-code",
+      "theme": "dark",
+      "language": "en",
+      "kind": "fixture",
+      "captureId": "offline-shortlist",
+      "inputFile": null,
+      "labels": {
+        "result": "Output"
+      },
+      "sha256": "05554982fd3c59e31bfd875749d0b7f6f5f8e8fe61dd0d3c1b9cc7c190f1397a",
+      "bytes": 66421,
+      "cssWidth": 900,
+      "cssHeight": 305.5625,
+      "contentBounds": {
+        "left": 29,
+        "top": 41,
+        "right": 871,
+        "bottom": 264.5625
+      },
+      "contentRatio": 0.6434817958682757,
+      "contentArea": 176961.515625,
+      "balanceRatio": 1,
+      "minMainFontSize": 24,
+      "endpoints": [],
+      "checks": {
+        "overflow": "pass",
+        "fontSize": "pass",
+        "contrast": "pass",
+        "fields": "pass",
+        "mainText": "pass",
+        "density": "pass",
+        "balance": "pass",
+        "links": "pass",
+        "size": "pass"
+      },
+      "problems": {
+        "overflow": [],
+        "fontSize": [],
+        "contrast": [],
+        "fields": [],
+        "mainText": [],
+        "density": [],
+        "balance": [],
+        "links": []
+      },
+      "width": 900,
+      "height": 305.5625
+    },
+    {
+      "file": "hero-light.zh-CN.png",
+      "template": "hero-code",
+      "theme": "light",
+      "language": "zh-CN",
+      "kind": "fixture",
+      "captureId": "offline-shortlist",
+      "inputFile": null,
+      "labels": {
+        "result": "输出"
+      },
+      "sha256": "0432090c8f2d2d8628a66dac61b061b1dd6ebee7ffde0a702506e130204ef52c",
+      "bytes": 67532,
+      "cssWidth": 900,
+      "cssHeight": 305.5625,
+      "contentBounds": {
+        "left": 29,
+        "top": 41,
+        "right": 871,
+        "bottom": 264.5625
+      },
+      "contentRatio": 0.6434817958682757,
+      "contentArea": 176961.515625,
+      "balanceRatio": 1,
+      "minMainFontSize": 24,
+      "endpoints": [],
+      "checks": {
+        "overflow": "pass",
+        "fontSize": "pass",
+        "contrast": "pass",
+        "fields": "pass",
+        "mainText": "pass",
+        "density": "pass",
+        "balance": "pass",
+        "links": "pass",
+        "size": "pass"
+      },
+      "problems": {
+        "overflow": [],
+        "fontSize": [],
+        "contrast": [],
+        "fields": [],
+        "mainText": [],
+        "density": [],
+        "balance": [],
+        "links": []
+      },
+      "width": 900,
+      "height": 305.5625
+    },
+    {
+      "file": "hero-dark.zh-CN.png",
+      "template": "hero-code",
+      "theme": "dark",
+      "language": "zh-CN",
+      "kind": "fixture",
+      "captureId": "offline-shortlist",
+      "inputFile": null,
+      "labels": {
+        "result": "输出"
+      },
+      "sha256": "d6e193ba9198bfe09e4efd41cec8ba2c0d81a6912fe380e10a1f71deb3fbaa30",
+      "bytes": 67557,
+      "cssWidth": 900,
+      "cssHeight": 305.5625,
+      "contentBounds": {
+        "left": 29,
+        "top": 41,
+        "right": 871,
+        "bottom": 264.5625
+      },
+      "contentRatio": 0.6434817958682757,
+      "contentArea": 176961.515625,
+      "balanceRatio": 1,
+      "minMainFontSize": 24,
+      "endpoints": [],
+      "checks": {
+        "overflow": "pass",
+        "fontSize": "pass",
+        "contrast": "pass",
+        "fields": "pass",
+        "mainText": "pass",
+        "density": "pass",
+        "balance": "pass",
+        "links": "pass",
+        "size": "pass"
+      },
+      "problems": {
+        "overflow": [],
+        "fontSize": [],
+        "contrast": [],
+        "fields": [],
+        "mainText": [],
+        "density": [],
+        "balance": [],
+        "links": []
+      },
+      "width": 900,
+      "height": 305.5625
+    }
+  ]
+}

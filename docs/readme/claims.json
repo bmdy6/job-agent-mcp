@@ -1,20 +1,38 @@
 [
   {
-    "claim": "投递回执状态机保留原因码，结果不明记为 `unverified`，停止该平台剩余投递，不自动重投。",
+    "claim": "A local job shortlist.",
     "factIds": [
-      "risk"
+      "demo-search"
     ]
   },
   {
-    "claim": "拟人输入结合频率控制，遇到验证码或风控暂停平台，由用户处理后显式恢复。",
+    "claim": "本地岗位候选列表。",
     "factIds": [
-      "gesture"
+      "demo-search"
     ]
   },
   {
-    "claim": "每日任务与监听统一部署到 `runtime/current`，支持回滚，数据库变更通过 `schema_migrations`。",
+    "claim": "A reviewed application batch.",
     "factIds": [
-      "deploy"
+      "batch-confirmation"
+    ]
+  },
+  {
+    "claim": "完整待确认投递批次。",
+    "factIds": [
+      "batch-confirmation"
+    ]
+  },
+  {
+    "claim": "Original-site receipt tracking.",
+    "factIds": [
+      "uncertain-history"
+    ]
+  },
+  {
+    "claim": "原站回执记录。",
+    "factIds": [
+      "uncertain-history"
     ]
   }
 ]

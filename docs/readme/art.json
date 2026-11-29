@@ -1,0 +1,20 @@
+{
+  "accent": "#2f6f4e",
+  "images": [
+    {
+      "id": "hero",
+      "template": "hero-code",
+      "title": {
+        "en": "Saved jobs → local shortlist",
+        "zh-CN": "已存岗位 → 本地候选列表"
+      },
+      "subtitle": {
+        "en": "Synthetic offline run; real service and dashboard output",
+        "zh-CN": "合成数据离线演示，复用真实查询与看板服务"
+      },
+      "captureId": "offline-shortlist",
+      "fixture": true,
+      "compact": true
+    }
+  ]
+}

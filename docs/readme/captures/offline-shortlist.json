@@ -1,0 +1,23 @@
+{
+  "id": "offline-shortlist",
+  "kind": "command-run",
+  "role": "core",
+  "command": "uv run --quiet --project mcp python examples/offline-demo.py --summary",
+  "stdout": "Jobs: 1\nAgent developer\nDemo company · 上海\nDashboard: ready\n",
+  "stderr": "",
+  "exitCode": 0,
+  "signal": null,
+  "durationMs": 5943,
+  "timeoutMs": 60000,
+  "timedOut": false,
+  "requiresTTY": false,
+  "environment": {
+    "node": "v26.8.1",
+    "platform": "darwin",
+    "arch": "arm64",
+    "ci": true,
+    "sharedGitHubAuth": false,
+    "stdin": "closed",
+    "isolation": "disposable copy; not an OS sandbox"
+  }
+}

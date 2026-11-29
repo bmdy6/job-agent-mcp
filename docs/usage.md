@@ -56,6 +56,8 @@ claude mcp add job-agent --transport stdio --scope user \
 
 ### 登录预检、频率和输入
 
+`engine.platforms.<平台>.daily_limit` 支持 `null`，表示不设该平台每日业务配额；`0` 表示不投。显式星期、周末和 `rate.daily_limit` 仍可约束实际额度，全部不设上限才没有每日配额；任务单次 `max_per_platform` 仍有效。取消日配额不取消间隔、小时节奏、原站风控或不明回执防重。先统一升级运行时与 MCP 配置读取进程，再使用 `null`，不要把旧进程的配置校验失败当作平台故障。
+
 自研后端每次采集、投递、监听前，在配置的采集空间只读检查账号。没有正向登录证据时跳过该平台，TG 提示在「job-agent 采集」登录；账号类型仅作只读记录。`engine.platforms.<platform>.expected_account_type` 默认 `any`，只有显式设置 `student` / `professional` 且与检测结果不符才跳过；猎聘学生版通过默认预检。`setup_check` 的 `platform_sessions` 返回登录结果、账号类型和原因码。检查会打开并关闭临时页面，不操作登录或账号切换。
 
 每个平台可以分别配置 `engine.platforms.<平台>.rate`（投递）和 `collect.platforms.<平台>.rate`（采集），字段如下：

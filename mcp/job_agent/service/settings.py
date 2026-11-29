@@ -133,7 +133,7 @@ def today(config):
             used = max(attempts, reserved)
         platforms[platform] = dict(enabled=options.enabled, limit=limit, used=used,
             attempts_used=attempts, rate_used=reserved,
-            remaining=None if used is None else max(0, limit-used),
+            remaining=None if used is None or limit is None else max(0, limit-used),
             allowed_hours=list(policy.allowed_hours), hours_timezone=policy.timezone)
     return dict(date=day.isoformat(), timezone=config.engine.timezone, usage_status=usage_status, platforms=platforms)
 

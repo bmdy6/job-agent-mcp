@@ -2,24 +2,113 @@
   "moves": [
     {
       "file": "README.md",
-      "heading": "安装与启动",
-      "to": "README.md#安装与启动"
+      "heading": "Quick start: offline first",
+      "to": "docs/en/offline.md"
     },
     {
       "file": "README.md",
-      "heading": "注册到 Codex / Claude Code",
-      "to": "docs/usage.md#注册到-codex--claude-code"
+      "heading": "Supported platforms",
+      "to": "docs/mac-quickstart.md"
     },
     {
       "file": "README.md",
-      "heading": "工具",
-      "to": "docs/usage.md#工具"
+      "heading": "Connect Codex / Claude Code",
+      "to": "docs/en/usage.md"
     },
     {
       "file": "README.md",
+      "heading": "Configuration and workflow",
+      "to": "docs/en/usage.md"
+    },
+    {
+      "file": "README.md",
+      "heading": "macOS deployment",
+      "to": "docs/en/deploy.md"
+    },
+    {
+      "file": "README.md",
+      "heading": "Tests",
+      "to": "docs/en/usage.md"
+    },
+    {
+      "file": "README.zh-CN.md",
+      "heading": "快速开始：先离线试用",
+      "to": "docs/offline.md"
+    },
+    {
+      "file": "README.zh-CN.md",
+      "heading": "操作系统支持范围",
+      "to": "docs/mac-quickstart.md"
+    },
+    {
+      "file": "README.zh-CN.md",
+      "heading": "接入 Codex / Claude Code",
+      "to": "docs/usage.md"
+    },
+    {
+      "file": "README.zh-CN.md",
+      "heading": "配置与使用流程",
+      "to": "docs/usage.md"
+    },
+    {
+      "file": "README.zh-CN.md",
+      "heading": "macOS 部署",
+      "to": "docs/deploy.md"
+    },
+    {
+      "file": "README.zh-CN.md",
       "heading": "测试",
-      "to": "README.md#测试"
+      "to": "docs/usage.md"
     }
   ],
-  "intentionalDeletions": []
+  "intentionalDeletions": [
+    {
+      "id": "heading:README.md:Quick start: offline first",
+      "reason": "Replaced this long README section with a concise AI-agent workflow; retained its detailed instructions at docs/en/offline.md"
+    },
+    {
+      "id": "heading:README.md:Supported platforms",
+      "reason": "Replaced this long README section with a concise AI-agent workflow; retained its detailed instructions at docs/mac-quickstart.md"
+    },
+    {
+      "id": "heading:README.md:Connect Codex / Claude Code",
+      "reason": "Replaced this long README section with a concise AI-agent workflow; retained its detailed instructions at docs/en/usage.md"
+    },
+    {
+      "id": "heading:README.md:Configuration and workflow",
+      "reason": "Replaced this long README section with a concise AI-agent workflow; retained its detailed instructions at docs/en/usage.md"
+    },
+    {
+      "id": "heading:README.md:macOS deployment",
+      "reason": "Replaced this long README section with a concise AI-agent workflow; retained its detailed instructions at docs/en/deploy.md"
+    },
+    {
+      "id": "heading:README.md:Tests",
+      "reason": "Replaced this long README section with a concise AI-agent workflow; retained its detailed instructions at docs/en/usage.md"
+    },
+    {
+      "id": "heading:README.zh-CN.md:快速开始：先离线试用",
+      "reason": "Replaced this long README section with a concise AI-agent workflow; retained its detailed instructions at docs/offline.md"
+    },
+    {
+      "id": "heading:README.zh-CN.md:操作系统支持范围",
+      "reason": "Replaced this long README section with a concise AI-agent workflow; retained its detailed instructions at docs/mac-quickstart.md"
+    },
+    {
+      "id": "heading:README.zh-CN.md:接入 Codex / Claude Code",
+      "reason": "Replaced this long README section with a concise AI-agent workflow; retained its detailed instructions at docs/usage.md"
+    },
+    {
+      "id": "heading:README.zh-CN.md:配置与使用流程",
+      "reason": "Replaced this long README section with a concise AI-agent workflow; retained its detailed instructions at docs/usage.md"
+    },
+    {
+      "id": "heading:README.zh-CN.md:macOS 部署",
+      "reason": "Replaced this long README section with a concise AI-agent workflow; retained its detailed instructions at docs/deploy.md"
+    },
+    {
+      "id": "heading:README.zh-CN.md:测试",
+      "reason": "Replaced this long README section with a concise AI-agent workflow; retained its detailed instructions at docs/usage.md"
+    }
+  ]
 }

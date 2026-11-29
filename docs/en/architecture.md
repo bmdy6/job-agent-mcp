@@ -2,13 +2,23 @@
 
 # job-agent self-built engine architecture
 
-Owner: Claude (architecture and review). Codex implements against this document. A change to this document has to state the reason in the PR first.
+Agents maintain this project against actual call paths and the boundaries below. Architecture documentation changes should explain their evidence in the delivery record.
 
 ## In one sentence
 
-job-agent is a local Python process. It operates the web pages of four recruiting platforms through Ego Lite. All data lives in `~/.job-agent/jobs.sqlite3`. The only external surfaces are MCP tools and Telegram pushes. It uses the owned backend.
+job-agent consists of Python processes sharing local data. MCP, CLI, daily automation and monitoring reuse the owned service and platform adapters through Ego Lite. Main business state lives in `~/.job-agent/jobs.sqlite3`; notifications support Telegram and webhooks. Personal Weixin needs an external gateway and separate verification. See the source-backed diagram in the [Chinese architecture guide](../ARCHITECTURE.md).
 
 ## Layers
+
+Ego Lite provides dedicated Chromium task spaces. A normal Chrome login or CDP port does not replace the project's `ego-browser` driver contract.
+
+## Agent, API and task ownership
+
+Codex / Claude Code interprets the goal, selects jobs, calls MCP and reviews results. MCP is a structured tool interface; Python workers execute collection, scoring and delivery with durable status and receipts. Model APIs perform authorized scoring, text generation or classification. Ego Lite adapters perform website actions through the existing state machine. Daily mode is launchd-driven service orchestration and does not need a continuously connected interactive Agent.
+
+Use existing status/scoring/delivery interfaces for staged tasks rather than introducing another task store. A task does not authorize new platforms, a larger recipient batch or bypassing confirmation.
+
+Daily business quotas are optional: a platform `daily_limit: null` removes that cap; `0` means no daily deliveries. Explicit weekday, weekend and `rate.daily_limit` caps still take the minimum. Hourly pacing, active hours, risk pauses, cooldown and uncertain-result protection remain independent. Upgrade every runtime and MCP configuration reader before using nullable limits; older versions reject them.
 
 ```
 MCP tools (server.py)          ← Agent calls: preview / send / status / stop / monitor
@@ -86,8 +96,8 @@ Per [browser.md](browser.md), “Task-space lifecycle”:
 | --- | --- | --- | --- |
 | BOSS | The platform default greeting is off. We send the full text in the chat box | 1000 | not required |
 | Zhilian | On apply, the platform automatically sends the default greeting (already set to our full text, with a cap of 500). The engine **does not send a second message** | settings 500, chat box 2000+ | pending P1 confirmation |
-| Liepin | The platform first sends one preset sentence. The engine then sends the full text in the chat box | 800 | pending P1 confirmation |
-| 51job | There is no greeting setting. If a first message can be sent, send it. Otherwise only submit the resume | not measured | **Apply first, then select the attachment with cvLogId**, read it back after the selection. A failed read-back is recorded as `unverified`, and TG reminds the user to fill it in by hand |
+| Liepin | Formal resume delivery is blocked by `resume_flow_unverified`; do not bypass the hold | historical 800; recheck current UI | unverified |
+| 51job | `greeting_mode: none`; no greeting is sent. Verify application and selected attachment | empty-copy config sentinel; not a site limit | **Apply first, then select the attachment with cvLogId**, read it back after the selection. A failed read-back is recorded as `unverified`, and TG reminds the user to fill it in by hand |
 
 Each platform has `greeting_mode` in the configuration: `send_message` (the engine sends) / `platform_default` (rely on the platform default and do not send) / `none`.
 
@@ -106,8 +116,8 @@ Engine run:
 End → TG summary (success / failure reason / link)
 ```
 
-- An unclear result is always `unverified`, and the remaining jobs of that platform in this batch stop. There is no automatic redelivery.
-- The daily cap and the interval follow the per-platform configuration. The defaults are 200 per platform per day, with a random interval of 20–40 seconds.
+- An unclear result is always `unverified` and never automatically retried. Stopping the remaining platform batch follows `engine.stop_on_unverified`.
+- Daily caps, pacing and active windows follow each platform configuration. New pacing defaults to 45–120 seconds; weekday limits, hourly reservations and durable pauses also constrain remaining capacity.
 - A captcha or a risk-control prompt → stop that platform and notify by TG.
 
 ## Reply monitoring

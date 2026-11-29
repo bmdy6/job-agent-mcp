@@ -12,6 +12,50 @@ def stamp(day, hour=12):
 
 
 class CalendarTests(unittest.TestCase):
+    def test_unlimited_daily_quota_still_honors_explicit_calendar_and_rate_caps(self):
+        cfg = Settings(engine={'platforms': {'boss': {'daily_limit': None}}})
+        self.assertIsNone(effective_limit(cfg.engine, 'boss', stamp(29)))
+        self.assertIsNone(delivery_policy(cfg.engine, 'boss', stamp(29)).daily_limit)
+        cfg.engine.day_limits = {'sun': 0}
+        self.assertEqual(effective_limit(cfg.engine, 'boss', stamp(29)), 0)
+        cfg.engine.day_limits = {}
+        cfg.engine.platforms['boss'].rate.daily_limit = 3
+        self.assertEqual(effective_limit(cfg.engine, 'boss', stamp(29)), 3)
+
+    def test_unlimited_daily_quota_planning_execution_and_reporting(self):
+        import tempfile
+        import os
+        from pathlib import Path
+        from unittest.mock import patch
+        from job_agent.store import SQLiteDeliveryStore
+        from job_agent.engine.models import Job, Status
+        from job_agent.engine.queue import DeliveryEngine
+        from job_agent.engine.adapters import FakeAdapter
+        from job_agent.engine.preflight import FakePreflight
+        from job_agent.engine.spaces import FakeTaskSpaces
+        from job_agent.service.settings import today
+        from job_agent.store.reporting import daily_trends
+        cfg = Settings(engine={'platforms': {'boss': {
+            'daily_limit': None, 'enabled': True, 'greeting': '你好',
+            'greeting_max_length': 100, 'attachment_name': 'resume',
+            'interval_seconds': 0, 'rate': {'interval_seconds': [0, 0]}}}})
+        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, JOB_AGENT_HOME=home):
+            with SQLiteDeliveryStore(Path(home)/'jobs.sqlite3') as db:
+                engine = DeliveryEngine(db, cfg.engine, {'boss': FakeAdapter()}, FakePreflight(), FakeTaskSpaces(),
+                                        clock=lambda: stamp(29), sleep=lambda _: None)
+                engine.enqueue([Job('boss', str(i), 'https://example.invalid/'+str(i)) for i in range(3)])
+                self.assertEqual(len(db.daily_candidates(cfg.engine, cutoff=100, clock=stamp(29))), 3)
+                self.assertEqual(len(db.daily_candidates(cfg.engine, cutoff=100, clock=stamp(29), max_per_platform=1)), 1)
+                engine.run()
+                self.assertEqual(sum(r.status == Status.SENT for r in db.records()), 3)
+                self.assertIsNone(today(cfg)['platforms']['boss']['remaining'])
+                rows = daily_trends(db.connection, cfg)['rows']
+                self.assertTrue(rows)
+                self.assertTrue(all(r['quota_limit'] is None and r['quota_remaining'] is None for r in rows if r['platform']=='boss'))
+                from job_agent.store.followup import candidates
+                cfg.followup.enabled = True
+                self.assertIsInstance(candidates(db, cfg, clock=stamp(29)), list)
+
     def config(self, **rules):
         return Settings(engine={**rules, 'platforms': {'boss': {
             'daily_limit': 10, 'enabled': True, 'greeting_max_length': 100,

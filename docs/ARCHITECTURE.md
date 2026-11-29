@@ -2,11 +2,43 @@
 
 [English](en/architecture.md)
 
-负责人：Claude（架构与审查）。Codex 按本文开发，改动本文需要先在 PR 里说明理由。
+Agent 以实际调用路径和以下边界维护本项目；架构文档变更需要在交付说明中写清依据。
 
 ## 一句话
 
-job-agent 是一个本机 Python 进程。它通过 Ego Lite 操作四个招聘平台的网页，数据全部存在 `~/.job-agent/jobs.sqlite3`，对外只暴露 MCP 工具和 Telegram 推送。使用自研后端。
+job-agent 是一组共享本地数据的 Python 进程。MCP、CLI、每日任务和监听复用自研服务与平台适配器，通过 Ego Lite 操作招聘网页；主要业务状态在 `~/.job-agent/jobs.sqlite3`。通知支持 Telegram 和 Webhook，个人微信需独立网关验收。
+
+```mermaid
+flowchart TD
+    Agent[Codex / Claude Code] --> MCP[stdio MCP]
+    CLI[CLI / launchd] --> Service[service 编排与授权]
+    MCP --> Service
+    Service --> Collect[collect 采集]
+    Service --> Engine[engine 队列与回执]
+    Service --> Monitor[monitor 回复监听]
+    Service --> Scoring[scoring 模型评分]
+    Collect --> Platforms[platforms 平台适配]
+    Engine --> Platforms
+    Monitor --> Platforms
+    Platforms --> Browser[browser / Ego Lite]
+    Service --> Store[store / SQLite]
+    Collect --> Store
+    Engine --> Store
+    Monitor --> Store
+    Service --> Notify[notify / Telegram 与 Webhook]
+```
+
+Agent 从 MCP 入口操作，不直接写 SQL、调用平台私有接口或重放不明投递。模型评分、文案生成、对外发送分别受配置与授权控制；图中通知出口不代表已接入个人微信。
+
+Ego Lite 提供独立 Chromium 任务空间；普通 Chrome 的登录或 CDP 端口不能替代项目的 `ego-browser` 驱动契约。
+
+## Agent、API 与执行任务
+
+交互模式中，Codex / Claude Code 是决策层：接收自然语言目标、挑选岗位、调用 MCP、解释结果并等待需要的本人确认。MCP 是结构化工具接口，不是另一个自主 Agent；采集、评分和投递 worker 是可跟踪的 Python 后台任务。模型 API 只负责已授权的评分、生成或分类步骤，浏览器适配器按确定的状态机执行原站动作；任务状态和回执由本项目持久化。
+
+每日模式由 launchd 启动同一套服务编排，不依赖交互 Agent 持续在线。新建任务不意味着可以自动扩大岗位名单、开启新平台或绕过发送确认；长期每日投递需要明确开启对应配置。现有 `status`、`scoring_runs`、`delivery_status` 返回任务和逐项结果，复杂任务由 Agent 分阶段调用这些接口，不再叠加第二套任务存储。
+
+每日业务配额是可选策略：`engine.platforms.<平台>.daily_limit: null` 表示该项不设上限，`0` 表示当天不投。显式 weekday、weekend 或 `rate.daily_limit` 仍按最小值生效，全部未设上限才得到无日配额；小时节奏、活跃时段、风控暂停、冷却和不明回执防重继续独立生效。新增 nullable 配置需先升级所有读取该配置的运行时和 MCP 客户端，再写入，旧版本不会识别 `null`。
 
 ## 分层
 
@@ -86,8 +118,8 @@ daily 复用已有的 `run_id`，完整保留 `last_failure`、中断状态和�
 | --- | --- | --- | --- |
 | BOSS | 平台默认招呼已关，我们在聊天框发全文 | 1000 | 不需要 |
 | 智联 | 申请时平台自动发默认招呼语（已设成我们的全文，500 上限）；引擎**不再发第二条** | 设置 500、聊天框 2000+ | 待 P1 确认 |
-| 猎聘 | 平台先发一句预设，引擎随后在聊天框发全文 | 800 | 待 P1 确认 |
-| 51job | 没有招呼语设置；能发首条消息就发，不能就只投简历 | 未测 | **先申请，再用 cvLogId 选附件**，选完读回；读回失败记 `unverified` 并 TG 提醒手动补 |
+| 猎聘 | 当前正式简历投递受 `resume_flow_unverified` 限制；不绕过能力检查 | 旧观察 800，当前需复核 | 尚未验收 |
+| 51job | `greeting_mode: none`，不发送招呼语；核验申请和指定附件 | 空文案使用配置哨兵，不声称平台上限 | **先申请，再用 cvLogId 选附件**，选完读回；读回失败记 `unverified` 并 TG 提醒手动补 |
 
 配置里每个平台有 `greeting_mode`：`send_message`（引擎发）/ `platform_default`（靠平台默认，不发）/ `none`。
 
@@ -106,8 +138,8 @@ preview_greetings → batches（待确认）
 结束 → TG 汇总（成功 / 失败原因 / 链接）
 ```
 
-- 结果不明一律 `unverified`，并停该平台本批剩余岗位。不自动重投。
-- 每日上限、间隔按平台配置。默认：每平台每天 200，间隔 20–40 秒随机。
+- 结果不明一律记 `unverified`，不自动重投；是否停止该平台本批剩余岗位取决于 `engine.stop_on_unverified`。
+- 每日上限、间隔和活跃窗口按平台配置。新配置的默认间隔为 45–120 秒；实际余量同时受星期限额、小时额度、历史预留和持久暂停约束。
 - 出现验证码、风控提示 → 停该平台，TG 通知。
 
 ## 回复监听

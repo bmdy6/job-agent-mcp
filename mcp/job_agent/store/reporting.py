@@ -92,7 +92,7 @@ def daily_trends(connection, config, *, cutoff=None):
         if platform in config.engine.platforms:
             at=datetime.fromisoformat(day+'T12:00:00').replace(tzinfo=tz).timestamp()
             limit=effective_limit(config.engine,platform,at)
-            item.update(quota_limit=limit,quota_remaining=max(0,limit-item['quota_used']))
+            item.update(quota_limit=limit,quota_remaining=None if limit is None else max(0,limit-item['quota_used']))
         rows.append(item)
     return dict(timezone=config.engine.timezone,rows=rows,
         semantics='Final recorded outcome per job per local day, excluding legacy snapshots and pending markers; quota_used merges delivery reservations with earlier attempt history, including uncertain effects. Limits use current configuration; collection pages use collection_usage.day.')

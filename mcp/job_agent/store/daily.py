@@ -68,9 +68,9 @@ class DailyQueue:
             used = sum(datetime.fromtimestamp(ts,ZoneInfo(settings.timezone)).date()==day
                        for ts in self.attempt_times(p))
             limit = effective_limit(settings, p, at)
-            remaining[p] = max(0,limit-used)
+            remaining[p] = None if limit is None else max(0,limit-used)
             if max_per_platform is not None:
-                remaining[p] = min(remaining[p], max_per_platform)
+                remaining[p] = max_per_platform if remaining[p] is None else min(remaining[p], max_per_platform)
         sent_today={r['job_id'] for r in self.connection.execute(
             "SELECT job_id,created_at FROM deliveries WHERE status='sent'")
             if datetime.fromisoformat(r['created_at'].replace('Z','+00:00')).astimezone(ZoneInfo(settings.timezone)).date()==day}
@@ -149,8 +149,10 @@ class DailyQueue:
         chosen=[]
         for group in (rank_jobs(old,settings,native),rank_jobs(new,settings,native)):
             for j in group:
-                if j['platform'] not in blocked and remaining[j['platform']]>0:
-                    chosen.append(j); remaining[j['platform']]-=1
+                if j['platform'] not in blocked and (remaining[j['platform']] is None or remaining[j['platform']]>0):
+                    chosen.append(j)
+                    if remaining[j['platform']] is not None:
+                        remaining[j['platform']]-=1
             if any(j not in chosen for j in old):
                 break
         return chosen

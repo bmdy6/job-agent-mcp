@@ -3,9 +3,22 @@
     {
       "file": "README.md",
       "headings": [
-        "安装与启动",
-        "注册到 Codex / Claude Code",
-        "工具",
+        "Quick start: offline first",
+        "Supported platforms",
+        "Connect Codex / Claude Code",
+        "Configuration and workflow",
+        "macOS deployment",
+        "Tests"
+      ]
+    },
+    {
+      "file": "README.zh-CN.md",
+      "headings": [
+        "快速开始：先离线试用",
+        "操作系统支持范围",
+        "接入 Codex / Claude Code",
+        "配置与使用流程",
+        "macOS 部署",
         "测试"
       ]
     }
@@ -15,7 +28,7 @@
       "id": "integration-en-claude-code",
       "claim": "Tool, platform or runtime mentioned in the README",
       "value": "Claude Code",
-      "source": "README.md:51",
+      "source": "README.md:5",
       "kind": "integration",
       "readme": "README.md"
     },
@@ -23,7 +36,7 @@
       "id": "integration-en-codex",
       "claim": "Tool, platform or runtime mentioned in the README",
       "value": "Codex",
-      "source": "README.md:51",
+      "source": "README.md:5",
       "kind": "integration",
       "readme": "README.md"
     },
@@ -31,15 +44,15 @@
       "id": "integration-en-python",
       "claim": "Tool, platform or runtime mentioned in the README",
       "value": "Python",
-      "source": "README.md:9",
+      "source": "README.md:15",
       "kind": "integration",
       "readme": "README.md"
     },
     {
-      "id": "integration-en-jsonl",
+      "id": "integration-en-chromium",
       "claim": "Tool, platform or runtime mentioned in the README",
-      "value": "JSONL",
-      "source": "README.md:40",
+      "value": "Chromium",
+      "source": "README.md:60",
       "kind": "integration",
       "readme": "README.md"
     },
@@ -47,9 +60,49 @@
       "id": "integration-en-json",
       "claim": "Tool, platform or runtime mentioned in the README",
       "value": "JSON",
-      "source": "README.md:44",
+      "source": "README.md:32",
       "kind": "integration",
       "readme": "README.md"
+    },
+    {
+      "id": "integration-zh-claude-code",
+      "claim": "Tool, platform or runtime mentioned in the README",
+      "value": "Claude Code",
+      "source": "README.zh-CN.md:5",
+      "kind": "integration",
+      "readme": "README.zh-CN.md"
+    },
+    {
+      "id": "integration-zh-codex",
+      "claim": "Tool, platform or runtime mentioned in the README",
+      "value": "Codex",
+      "source": "README.zh-CN.md:5",
+      "kind": "integration",
+      "readme": "README.zh-CN.md"
+    },
+    {
+      "id": "integration-zh-python",
+      "claim": "Tool, platform or runtime mentioned in the README",
+      "value": "Python",
+      "source": "README.zh-CN.md:15",
+      "kind": "integration",
+      "readme": "README.zh-CN.md"
+    },
+    {
+      "id": "integration-zh-chromium",
+      "claim": "Tool, platform or runtime mentioned in the README",
+      "value": "Chromium",
+      "source": "README.zh-CN.md:60",
+      "kind": "integration",
+      "readme": "README.zh-CN.md"
+    },
+    {
+      "id": "integration-zh-json",
+      "claim": "Tool, platform or runtime mentioned in the README",
+      "value": "JSON",
+      "source": "README.zh-CN.md:32",
+      "kind": "integration",
+      "readme": "README.zh-CN.md"
     }
   ],
   "badges": []

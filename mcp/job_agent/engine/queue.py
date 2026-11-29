@@ -154,7 +154,8 @@ class DeliveryEngine:
                 if not check_freshness(self, job, cfg.task_space_name):
                     continue
                 day = lambda ts: datetime.fromtimestamp(ts, ZoneInfo(cfg.timezone)).date()
-                if sum(day(at) == day(self.clock()) for at in attempted) >= effective_limit(cfg, job.platform, self.clock()):
+                limit = effective_limit(cfg, job.platform, self.clock())
+                if limit is not None and sum(day(at) == day(self.clock()) for at in attempted) >= limit:
                     self.store.update(job, Status.PENDING, Reason.DAILY_LIMIT)
                     continue
                 if live:

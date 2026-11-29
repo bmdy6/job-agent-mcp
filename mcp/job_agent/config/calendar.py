@@ -25,7 +25,7 @@ def weekday(engine, now):
 def effective_limit(engine, platform, now):
     options = engine.platforms[platform]
     day = weekday(engine, now)
-    limits = [options.daily_limit]
+    limits = [] if options.daily_limit is None else [options.daily_limit]
     rule = options.day_limits.get(day, engine.day_limits.get(day))
     if rule is not None:
         limits.append(rule)
@@ -34,7 +34,7 @@ def effective_limit(engine, platform, now):
     rate = RatePolicy.model_validate(options.rate or {})
     if rate.daily_limit is not None:
         limits.append(rate.daily_limit)
-    return min(limits)
+    return min(limits) if limits else None
 
 
 def delivery_policy(engine, platform, now):

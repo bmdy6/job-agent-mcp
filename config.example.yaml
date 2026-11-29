@@ -164,7 +164,7 @@ engine:
       greeting_mode: send_message
       greeting_newline_separator: "；" # unsupported/unverified platform newline fallback; also accepts " "
       greeting_max_length: 0 # unknown pending P0; set verified value before enabling
-      daily_limit: 140
+      daily_limit: 140 # null removes this business cap; 0 disables daily deliveries.
       rate:
         interval_seconds: [45, 120]
         hourly_limit: 20

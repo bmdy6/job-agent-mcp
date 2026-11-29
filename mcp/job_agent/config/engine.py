@@ -17,7 +17,7 @@ class PlatformSettings(BaseModel):
     greeting_newline_separator: Literal['；', ' '] = '；'
     greeting_paragraph_separator: Literal['\n\n', ''] = '\n\n'
     greeting_max_length: int = Field(default=0, ge=0, strict=True)
-    daily_limit: int = Field(default=1, ge=0, strict=True)
+    daily_limit: int | None = Field(default=1, ge=0, strict=True)
     day_limits: dict[Weekday, DayLimit] = Field(default_factory=dict)
     day_allowed_hours: dict[Weekday, DayHours] = Field(default_factory=dict)
     rate: RatePolicy | None = None
