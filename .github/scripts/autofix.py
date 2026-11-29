@@ -147,6 +147,10 @@ class Controller:
         data = self.call(f'{self.root}/actions/workflows/ci.yml/runs?head_sha={sha}&per_page=100')
         runs = [run for run in data['workflow_runs'] if run.get('head_sha') == sha
                 and run.get('path') == '.github/workflows/ci.yml']
+        # Token-created commits can also produce an approval-blocked PR run.
+        # Prefer an executed/dispatched alternative, retaining real failures.
+        available = [run for run in runs if run.get('conclusion') != 'action_required']
+        runs = available or runs
         return max(runs, key=lambda run: run['id']) if runs else None
 
     def source_context(self, sha, base):
