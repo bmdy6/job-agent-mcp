@@ -188,7 +188,7 @@ def _alert(details, config):
 
 
 # Incomplete-but-healthy outcomes: the round stops early and resumes later.
-# They are logged as warnings and never alert (collection keeps saved jobs, #67).
+# They are logged as warnings and never alert (collection keeps saved jobs).
 NON_ALERT_CODES = frozenset({'collection_timeout', 'daily_limit'})
 
 

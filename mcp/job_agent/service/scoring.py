@@ -23,32 +23,60 @@ def digest(value):
 
 
 def resolve_key(settings):
-    try:
-        if settings.key_source=='env':
-            value=os.environ.get(settings.api_key_env)
-        else:
-            vault=json.loads(Path(settings.vault_path).expanduser().read_text(encoding='utf-8'))
-            value=vault[settings.vault_group][settings.vault_service][settings.vault_key]
-            if isinstance(value,dict): value=value.get('value')
-        if not isinstance(value,str) or not value.strip(): raise ValueError('empty credential')
+    if settings.key_source=='env':
+        value=os.environ.get(settings.api_key_env)
+        if not isinstance(value,str) or not value.strip():
+            raise ValueError('Scoring credential unavailable: environment variable '
+                             f'{settings.api_key_env} is unset or empty')
         return value.strip()
-    except (OSError,KeyError,TypeError,ValueError):
-        raise ValueError('Scoring credential unavailable; check configured key source') from None
+    path=Path(settings.vault_path).expanduser()
+    if not path.is_file():
+        raise ValueError(f'Scoring credential unavailable: vault file {path} does not exist')
+    try:
+        vault=json.loads(path.read_text(encoding='utf-8'))
+    except (OSError,UnicodeError,json.JSONDecodeError):
+        # Parser text can quote the file. Keep the secret out of the error.
+        raise ValueError(f'Scoring credential unavailable: vault file {path} is not valid JSON') from None
+    locator=f'{settings.vault_group}/{settings.vault_service}/{settings.vault_key}'
+    try:
+        value=vault[settings.vault_group][settings.vault_service][settings.vault_key]
+    except (KeyError,TypeError):
+        raise ValueError(f'Scoring credential unavailable: vault entry {locator} was not found in {path}') from None
+    if isinstance(value,dict): value=value.get('value')
+    if not isinstance(value,str) or not value.strip():
+        raise ValueError(f'Scoring credential unavailable: vault entry {locator} is empty')
+    return value.strip()
+
+
+def resume_file(settings):
+    from job_agent.config import job_agent_home
+    raw=settings.resume_path or ''
+    if not str(raw).strip():
+        raise ValueError('Resume file missing: scoring.resume_path is empty')
+    return Path(str(raw).replace('$JOB_AGENT_HOME',str(job_agent_home()))).expanduser()
 
 
 def materials(settings):
+    # Scoring uses an explicit UTF-8 main resume; no implicit newest-file selection.
+    path=resume_file(settings)
+    if not path.is_file():
+        raise ValueError(f'Resume file missing: {path} does not exist')
     try:
-        # Scoring uses an explicit UTF-8 main resume; no implicit newest-file selection.
-        from job_agent.config import job_agent_home
-        resume=Path(settings.resume_path.replace('$JOB_AGENT_HOME',str(job_agent_home()))).expanduser().read_text(encoding='utf-8')
-        if not resume.strip(): raise ValueError('empty resume')
+        resume=path.read_text(encoding='utf-8')
+    except UnicodeError:
+        raise ValueError(f'Resume file is not valid UTF-8: {path}') from None
+    except OSError as exc:
+        raise ValueError(f'Resume file unreadable: {path} ({exc.strerror or "os error"})') from None
+    if not resume.strip():
+        raise ValueError(f'Resume file is empty: {path}')
+    try:
         experiences=[user_data.experience_get(i['id']) for i in user_data.experience_list()]
-        result={'resume':resume,'experiences':experiences}
-        if len(json.dumps(result,ensure_ascii=False))>settings.max_input_chars:
-            raise ValueError('oversize materials')
-        return result
-    except (OSError,ValueError):
-        raise ValueError('Scoring materials missing, empty or too large; configure scoring.resume_path and experience/') from None
+    except (OSError,UnicodeError,ValueError):
+        raise ValueError('Experience files under experience/ are unreadable') from None
+    result={'resume':resume,'experiences':experiences}
+    if len(json.dumps(result,ensure_ascii=False))>settings.max_input_chars:
+        raise ValueError(f'Scoring materials exceed scoring.max_input_chars ({settings.max_input_chars})')
+    return result
 
 
 def build_request(job, material, settings):
@@ -253,8 +281,8 @@ def setup_checks():
     for name,check in [('scoring_credentials',lambda:resolve_key(settings)),('resume',lambda:materials(settings))]:
         try:
             check(); checks[name]={'ok':True}
-        except ValueError:
-            checks[name]={'ok':False,'reason':'Configure scoring key source or scoring.resume_path'}
+        except ValueError as exc:
+            checks[name]={'ok':False,'reason':str(exc)}
     return checks
 
 

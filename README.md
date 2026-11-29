@@ -6,11 +6,11 @@ An MCP system for Claude Code / Codex to collect jobs, score saved JDs, prepare 
 
 <img src="docs/images/architecture.zh-CN.svg" alt="MCP and CLI route through services, engine, platforms, browser and SQLite storage" width="838">
 
-The [architecture guide](docs/ARCHITECTURE.md) describes the current layers. The diagram is a schematic, not a runtime screenshot; dashed routing is planned.
+The [architecture guide](docs/en/architecture.md) describes the current layers. The diagram is a schematic, not a runtime screenshot; dashed routing is planned.
 
 ## Quick start: offline first
 
-Python 3.10+ and [uv](https://docs.astral.sh/uv/) are required. Start with an independent `JOB_AGENT_HOME`; use a POSIX shell (WSL on Windows; the runtime currently uses POSIX file locks). They use synthetic data, no browser, paid API or notifications. A minimal offline configuration avoids session checks against enabled browser platforms.
+Python 3.10+ and [uv](https://docs.astral.sh/uv/) are required. Start with an independent `JOB_AGENT_HOME`; use a POSIX shell (WSL on Windows; the runtime currently uses POSIX file locks). These commands use synthetic data. They do not start a browser, call a paid API, or send notifications. A minimal offline configuration avoids session checks against enabled browser platforms.
 
 ```sh
 export JOB_AGENT_HOME=$(mktemp -d)
@@ -45,7 +45,7 @@ PYTHON
 uv run --project mcp job-agent dashboard --out "$JOB_AGENT_HOME/dashboard.html"
 ```
 
-Dry-run collection writes `collect-dry-run.sqlite3`; the synthetic saved job uses a separate `jobs.sqlite3`. Expect one saved job, zero deliveries/replies and a local HTML dashboard. Read-only tools do not initialize or migrate missing databases: the example initializes the empty job pool explicitly. New databases can be created directly; existing production schema upgrades require the deployment migration context. See [offline examples](docs/offline.md) and [backend migration](docs/backend-migration.md).
+Dry-run collection writes `collect-dry-run.sqlite3`; the synthetic saved job uses a separate `jobs.sqlite3`. Expect one saved job, zero deliveries/replies and a local HTML dashboard. Read-only tools do not initialize or migrate missing databases: the example initializes the empty job pool explicitly. New databases can be created directly; existing production schema upgrades require the deployment migration context. See [offline examples](docs/en/offline.md) and [backend migration](docs/backend-migration.md).
 
 ## Supported platforms
 
@@ -55,24 +55,39 @@ Dry-run collection writes `collect-dry-run.sqlite3`; the synthetic saved job use
 | Live browser collection and delivery through Ego Lite | Unsupported | Requires Ego Lite and your own sessions |
 | launchd daily tasks, reply monitoring and `deploy.py` | Unsupported | Supported with explicit setup |
 
-Ego Lite is a browser with the `ego-browser` task-space CLI. It provides the dedicated collection, delivery and monitoring spaces used by the engine. Ego Lite is not distributed with this project and has to be obtained separately. Without it, only offline features are available; model scoring still requires your own API credentials and authorization. See [browser setup and lifecycle](docs/browser.md).
+Ego Lite ([ego(lite)](https://lite.ego.app/)) is a separate free Chromium browser with the `ego-browser` task-space CLI. It provides the dedicated collection, delivery and monitoring spaces used by the engine. This repository does not include it. Download the macOS or Windows app from [lite.ego.app](https://lite.ego.app/), finish onboarding so `ego-browser` is on your PATH, then run `ego-browser --help` and `ego-browser skill`. Install steps are in the [ego lite install guide](https://github.com/citrolabs/ego-lite/blob/HEAD/skills/ego-browser/references/install.md) ([macOS](https://github.com/citrolabs/ego-lite/blob/HEAD/skills/ego-browser/references/install-macos.md), [Windows](https://github.com/citrolabs/ego-lite/blob/HEAD/skills/ego-browser/references/install-windows.md)). Linux has no installer.
+
+Live collection, delivery and monitoring here are macOS-only and were written against Ego Lite 0.6.3.17. The `ego-browser skill` text from the installed app is the API that build provides. If it no longer matches the task-space calls in the [browser notes](docs/en/browser.md), do not assume a newer app is compatible. Without a matching Ego Lite, only offline features are available. Model scoring still requires your own API credentials and authorization.
 
 ## Connect Codex / Claude Code
 
-Register the [stdio MCP server](docs/usage.md#注册到-codex--claude-code) from the repository root and restart the client session. Set `JOB_AGENT_HOME` to the same directory in the MCP server environment; clients may not inherit your terminal environment. Then call `setup_check()`, `search_jobs()` and `funnel_stats()`.
+Register the [stdio MCP server](docs/en/usage.md#register-with-codex--claude-code) from the repository root and restart the client session. Set `JOB_AGENT_HOME` to the same directory in the MCP server environment; clients may not inherit your terminal environment. Then call `setup_check()`, `search_jobs()` and `funnel_stats()`.
 
 An initial `setup_check()` result of `ok: false` is normal. Its `missing` list can include:
 
 | Missing item | How to complete it |
 | --- | --- |
-| `ego` | Obtain/run Ego Lite and make its `ego-browser` CLI available. Skip for offline use. |
+| `ego` | Install [ego(lite)](https://lite.ego.app/) and finish onboarding so `ego-browser` is on your PATH. Skip for offline use. |
 | `ego_spaces` | After authorizing live use, let the corresponding engine preflight resolve its configured task-space name. This check stays unverified before those engines start. |
 | `platform_sessions` | Log in yourself in the configured collection space; enable only the platforms you intend to use, then recheck. No selected sessions is unverified, not a failed installation. |
-| `scoring_credentials` | Set the environment variable named by `scoring.api_key_env` (default `OPENAI_API_KEY`), with `key_source: env`. |
-| `resume` | Put your UTF-8 main resume at `scoring.resume_path`; the example uses `$JOB_AGENT_HOME/resume.md`. |
+| `scoring_credentials` | Set the environment variable named by `scoring.api_key_env` (default `OPENAI_API_KEY`), with `key_source: env`. If this stays missing, `setup_check` names the unset variable or the vault file it could not read. |
+| `resume` | Put your UTF-8 main resume at `scoring.resume_path`; the example uses `$JOB_AGENT_HOME/resume.md`. A configured path that is missing or empty is named in the `resume` reason. |
 | `experience` | Add your own Markdown files under `$JOB_AGENT_HOME/experience/` or use `experience_add`. |
 
 `ego` may already pass when installed. Other missing items, such as `database` before initialization or a platform limit warning from a customized configuration, are reported separately. Local searches, offline previews and analytics remain available without browser sessions, resume or scoring credentials.
+
+### First run: what an AI agent does and what you do
+
+Hand steps 1–4 to Codex or Claude Code, for example: "Install job-agent per the README and run setup_check until only logins are left."
+
+1. Install uv and Ego Lite, clone the repository and register the MCP server.
+2. Create `JOB_AGENT_HOME`, copy `config.example.yaml` and set your target roles and cities.
+3. Add your main resume and experience files, and set the scoring key.
+4. Run `setup_check()` and fix items from the table above until only `platform_sessions` remains.
+
+Only you can do the last step:
+
+5. In the Ego Lite collection space, log in to each platform you plan to use (QR code or SMS code; an agent cannot do this for you), then run `setup_check()` again. When a login expires, the alert names the space to log in again.
 
 ## Configuration and workflow
 
@@ -87,15 +102,15 @@ The example uses environment credentials. ai-vault is optional: existing explici
 | Review / send | `preview_greetings`, show the complete batch, obtain your confirmation, then `send_greetings`. |
 | Replies / analytics | Independently authorize `start_reply_monitor`; inspect `delivery_status` and `funnel_stats`. |
 
-[Usage and configuration](docs/usage.md) · [Agent skills](skills/README.md) · [daily tasks](docs/daily/README.md) · [settings and rollback](docs/settings.md).
+[Usage and configuration](docs/en/usage.md) · [Agent skills](docs/en/skills.md) · [daily tasks](docs/en/daily.md) · [settings and rollback](docs/en/settings.md).
 
 The four main platform adapters are implemented. Availability depends on the original site's current interface and your sessions; disabled platforms and uncertain receipts require review. Experimental Nowcoder/Maimai adapters are disabled by default. Rate limits and login/risk-control holds are enforced. An uncertain receipt is `unverified` and is never automatically retried; stopping the rest of that platform's batch is configurable. QA suggestions and follow-up lists go only to you unless sending is explicitly authorized.
 
-Keep personal information in your local data directory. Automation may be restricted by recruiting platforms; use your own account and start with dry-runs. Call logs contain summaries rather than raw arguments; the local database can contain private greetings and replies. Diagnostics include scoring run IDs, token usage, runtime state and platform reason codes; see [monitoring](docs/monitor-live/README.md).
+Keep personal information in your local data directory. Automation may be restricted by recruiting platforms; use your own account and start with dry-runs. Call logs contain summaries rather than raw arguments; the local database can contain private greetings and replies. Diagnostics include scoring run IDs, token usage, runtime state and platform reason codes; see [monitoring](docs/en/monitor.md).
 
 ## macOS deployment
 
-Review [deployment and rollback](docs/deploy.md) before changing an installed runtime. Use the project environment, including for inventory:
+Review [deployment and rollback](docs/en/deploy.md) before changing an installed runtime. Use the project environment, including for inventory:
 
 ```sh
 uv run --project mcp python scripts/deploy.py --inventory

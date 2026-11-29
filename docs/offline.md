@@ -1,5 +1,7 @@
 # 没有 Ego Lite 时怎么用
 
+[English](en/offline.md)
+
 安装 Python 3.10+ 和 uv 后，`uv sync --project mcp` 即可使用本地岗位库、JD 提取、评分预览、漏斗和离线 HTML 看板。采集真实网站、投递、读取原站回复需要 Ego Lite；付费评分只需要配置好的模型 API 和用户授权。
 
 ## 用临时数据试一遍

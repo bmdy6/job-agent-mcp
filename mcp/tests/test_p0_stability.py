@@ -182,7 +182,9 @@ class NotificationStabilityTests(unittest.TestCase):
         self.assertEqual(monitor.state['boss']['recovery_pending'], ['hook'])
         monitor._success('boss')
         monitor._success('boss')
-        self.assertEqual(len(self.received), 4)
+        # The queued recovery and the retry have the same text (minute-level
+        # timestamp), so the outbox delivers it once instead of twice.
+        self.assertEqual(len(self.received), 3)
         self.assertEqual(monitor.state['boss']['recovery_pending'], [])
 
     def test_summary_telegram_sends_one_bounded_message_and_webhook(self):

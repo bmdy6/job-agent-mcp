@@ -1,4 +1,4 @@
-"""平台层公共接口（#15 架构，见 docs/ARCHITECTURE.md）。
+"""平台层公共接口（见 docs/ARCHITECTURE.md）。
 
 每个平台一个目录 mcp/platforms/<平台>/：
   pages.py   选择器与解析（纯函数，夹具单测）
@@ -47,7 +47,7 @@ class ReplySource(Protocol):
         自己开临时页、用完关掉；不点「聊一聊」、不发消息、不标记已读以外的副作用。"""
 
 
-# ---- 采集（#15 P3）----
+# ---- 采集 ----
 
 @dataclass(frozen=True)
 class JobListing:

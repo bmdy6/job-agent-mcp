@@ -12,12 +12,27 @@ class Notifications:
 
     def alert_receipts(self):
         import json
-        return {(r['dedupe_key'][6:], r['channel']): json.loads(r['receipt'])
-                for r in self.connection.execute("SELECT * FROM notifications WHERE kind='alert'")}
+        legacy, current = {}, {}
+        for row in self.connection.execute("SELECT * FROM notifications WHERE kind='alert'"):
+            raw, receipt = row['dedupe_key'], json.loads(row['receipt'] or '{}')
+            if raw.startswith('alert:') and '\x1f' in raw:
+                event, channel = raw[len('alert:'):].split('\x1f', 1)
+                current[(event, channel)] = receipt
+            elif raw.startswith('alert:'):
+                # Older rows used one key per event, so only the first channel was stored.
+                legacy[(raw[len('alert:'):], row['channel'])] = receipt
+        return {**legacy, **current}
 
     def save_alert_receipt(self, event, channel, metadata):
-        ident = self.enqueue_notification('alert:'+event, channel, '', '', kind='alert', status='sent')
-        self.connection.execute("UPDATE notifications SET status='sent',receipt=? WHERE id=?", (encode(metadata), ident))
+        # The channel is part of the key. A shared event key collapsed every
+        # enabled channel onto the first row, so later runs notified only one.
+        ident = self.enqueue_notification('alert:'+event+'\x1f'+channel, channel, '', '', kind='alert', status='sent')
+        encoded = encode(metadata)
+        self.connection.execute("UPDATE notifications SET status='sent',channel=?,receipt=? WHERE id=?", (channel, encoded, ident))
+        legacy = self.connection.execute(
+            "SELECT id, channel FROM notifications WHERE kind='alert' AND dedupe_key=?", ('alert:'+event,)).fetchone()
+        if legacy is not None and legacy['channel']==channel:
+            self.connection.execute("UPDATE notifications SET status='sent',receipt=? WHERE id=?", (encoded, legacy['id']))
 
     def reset_alert_receipts(self, platform):
         for (event, channel), metadata in self.alert_receipts().items():

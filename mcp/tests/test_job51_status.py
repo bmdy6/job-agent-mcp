@@ -96,7 +96,7 @@ class StatusTests(unittest.TestCase):
             store=Store();self.addCleanup(store.close)
             job=store.upsert_job(platform='51job',platform_job_id='900001',company='示例公司',title='示例岗位')
             store.record_delivery(job,status='sent')
-            config=Settings.model_validate({'notify':{'enabled':True,'channels':{'tg':{'type':'telegram','enabled':True,'chat_id':'fake'}}}})
+            config=Settings.model_validate({'engine':{'monitor':{'notify':{'status_change':True}}},'notify':{'enabled':True,'channels':{'tg':{'type':'telegram','enabled':True,'chat_id':'fake'}}}})
             row=snapshot()['rows'][0]
             import time
             events=pages.application_events({'':[row],'cy':[row],'xq':[],'ms':[]},observed_at=time.time())

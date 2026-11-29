@@ -1,4 +1,6 @@
-# BTY-5 每日任务
+# 每日任务
+
+[English](en/daily-pacing.md)
 
 `collect.platform_timeout_seconds: null`（默认）按各平台页预算 × 每页操作数 × 平均间隔，加预计休息和余量计算。`operations_per_page` 默认 2，开启 JD 时再加 `details_per_page`（默认 30），`timeout_margin_seconds` 默认 120。平台内分页、实际列表长度会改变实际操作数，预算是估算；仍保留硬超时。显式数字保留手动超时覆盖。现有配置里的 600 也属于显式覆盖，切换自动计算需改为 null。
 

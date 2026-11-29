@@ -176,7 +176,7 @@ def register_tools(mcp):
     def greeting_stats() -> dict[str, Any]:
         """Unique first-successful-delivery cohorts, reply/invitation rates and Wilson 95% intervals.
 
-        Reuses #59 content hashes; absent historic text is unknown. Small samples
+        Uses the greeting-version content hash; absent historic text is unknown. Small samples
         never imply a winning version. No model, network, writes or sending.
         """
         from job_agent.service.signals import greeting_stats as read_stats

@@ -11,6 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from job_agent.store import Store
 from job_agent.store.state import read_run
+from job_agent.platforms.spec import PLATFORM_LABELS as PLATFORMS
 
 
 def _read(path):
@@ -31,9 +32,10 @@ def _stamp(value):
     return None
 
 
-def detail(component, step, reason, last):
+def detail(component, step, reason, last, tz='Asia/Shanghai'):
+    from job_agent.monitor.diagnostics import local_stamp
     stamp = _stamp(last)
-    rendered = datetime.fromtimestamp(stamp).astimezone().isoformat() if stamp else '未知'
+    rendered = local_stamp(stamp, tz) if stamp else '未知'
     return f'环节：{component}；步骤：{step}；原因码：{reason}；最后成功时间：{rendered}'
 
 
@@ -54,8 +56,18 @@ def problems(config, home, now=None):
     now = time.time() if now is None else now
     obs = config.observability
     found = {}
+    from job_agent.config.monitor import in_hours, window_start
     runtime = read_run('monitor', home)
-    limit = obs.heartbeat_stale_polls * config.engine.monitor.interval_minutes * 60
+    monitor = config.engine.monitor
+    tz = config.engine.timezone
+    limit = obs.heartbeat_stale_polls * monitor.interval_minutes * 60
+
+    def awake(hours):
+        # Outside allowed hours the monitor is idle by design, not stale. After
+        # the window opens, count from the opening time, not last night's poll.
+        return window_start(hours, now, tz) if in_hours(hours, now, tz) else None
+
+    opened = awake(monitor.allowed_hours)
     if runtime is None:
         found['monitor_missing'] = detail('监听', 'startup', 'monitor_missing', None)
     else:
@@ -68,13 +80,20 @@ def problems(config, home, now=None):
         if runtime.get('state') not in ('running', 'starting'):
             found['monitor_state'] = detail('监听', runtime.get('current_step','poll'),
                 runtime.get('reason_code') or runtime.get('state'), last)
-        elif now-baseline > limit:
+        elif opened is not None and now-max(baseline, opened) > limit:
             failure=max(runtime.get('platforms',{}).values(),key=lambda r:r.get('last_failure_at',0),default={})
-            found['monitor_stale'] = detail('监听', failure.get('stage','poll'), failure.get('reason_code','no_successful_poll'), last)
+            if failure.get('reason_code') in (None, 'ok'):
+                # No platform failed: the loop itself went quiet. Never report "ok" as a cause.
+                failure = {'stage': 'poll', 'reason_code': 'no_successful_poll'}
+            found['monitor_stale'] = detail('监听', failure.get('stage','poll'), failure['reason_code'], last, tz)
         for platform, row in runtime.get('platforms',{}).items():
-            if row.get('count') and now-(_stamp(row.get('last_success_at')) or _stamp(runtime.get('first_started_at') or runtime.get('started_at')) or 0)>limit:
+            since = awake(monitor.for_platform(platform).allowed_hours) if platform in PLATFORMS else opened
+            if since is None:
+                continue
+            last_ok = _stamp(row.get('last_success_at')) or _stamp(runtime.get('first_started_at') or runtime.get('started_at')) or 0
+            if row.get('count') and now-max(last_ok, since)>limit:
                 found['monitor_'+platform] = detail('监听/'+platform, row.get('stage','fetch'),
-                    row.get('reason_code','poll_failed'), row.get('last_success_at'))
+                    row.get('reason_code','poll_failed'), row.get('last_success_at'), tz)
     if config.daily.enabled and active(config, now):
         local_now = datetime.fromtimestamp(now)
         scheduled = local_now.replace(hour=config.daily.hour, minute=config.daily.minute, second=0, microsecond=0)

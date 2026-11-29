@@ -26,9 +26,15 @@ def advice(kind, reason):
     return '请检查 Ego 连接和该阶段日志；持续失败时等待修复'
 
 
+def local_stamp(value, tz='Asia/Shanghai'):
+    """Readable local time for alerts; one format everywhere."""
+    from zoneinfo import ZoneInfo
+    return datetime.fromtimestamp(value, ZoneInfo(tz)).strftime('%m-%d %H:%M')
+
+
 def alert_body(platform, state, recovered=False):
     last = state.get('last_success_at')
-    stamp = datetime.fromtimestamp(last, timezone.utc).isoformat() if last else '尚无成功记录'
+    stamp = local_stamp(last) if last else '尚无成功记录'
     message=state.get('error_message','')
     return (f"平台：{platform}；{'已恢复' if recovered else '监听失败'}；"
             f"阶段：{state['stage']}；原因码：{state['reason_code']}；"

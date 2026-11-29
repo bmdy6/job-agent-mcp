@@ -51,14 +51,14 @@ for name,data in {'monitor-state.json':diag,'monitor-runtime.json':dict(state='r
             newenv={**oldenv,'PYTHONPATH':str(ROOT/'mcp')}
             subprocess.run([sys.executable,'-c','from job_agent.store import Store; Store(migrate=True).close()'],cwd=ROOT,env=newenv,check=True,capture_output=True)
             after=json.loads(subprocess.check_output([sys.executable,'-c',probe],cwd=ROOT,env=newenv))
-            # Compare the same configuration contract: #104 adds greeting
-            # defaults after this fixed v6 baseline. Normalize only config via
+            # Compare the same configuration contract. Greeting defaults were
+            # added after this fixed v6 baseline. Normalize only config via
             # today's validated parser; all runtime/business projections stay exact.
             from job_agent.config import Settings
             for projection in (before,after):
                 projection['status']['job_agent'] = Settings.model_validate(projection['status']['job_agent']).model_dump(mode='json')
-            # #115 intentionally adds accounting and neutralizes the default
-            # monitor label. Compare unchanged business projections exactly.
+            # Accounting fields were added and the default monitor label was
+            # neutralized. Compare unchanged business projections exactly.
             self.assertEqual(before['status']['monitor']['service'],'com.bmdy6.job-agent-monitor')
             self.assertEqual(after['status']['monitor']['service'],'com.job-agent.monitor')
             before['status']['monitor']['service']=after['status']['monitor']['service']
@@ -69,6 +69,8 @@ for name,data in {'monitor-state.json':diag,'monitor-runtime.json':dict(state='r
             after['dashboard']['funnel'].pop('llm_usage')
             import re
             after['dashboard_html']=re.sub(r'<section><h2>模型调用与费用</h2>.*?</section>','',after['dashboard_html'])
+            # The cohort note dropped an internal ticket number; the meaning is unchanged.
+            before=json.loads(json.dumps(before,ensure_ascii=False).replace('（复用 #'+'59）','（与招呼语版本哈希相同）'))
             for key in before:
                 self.assertEqual(before[key],after[key],key)
             # Optional local evidence contains synthetic data only.

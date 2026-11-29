@@ -150,6 +150,13 @@ class Monitor:
                     row['status'] = 'login_paused'
                     logging.getLogger(__name__).info('platform=%s fetched=0 added=0 status=login_paused', source.platform)
                     continue
+                from job_agent.config.monitor import in_hours
+                if self.limiter is not None and not in_hours(options.allowed_hours, time.time(), self.config.engine.timezone):
+                    # Outside the configured hours the monitor does not open the site,
+                    # so a session check here would only produce night-time noise.
+                    row['status'] = 'outside_hours'
+                    self._diagnostics(source.platform, row)
+                    continue
                 ownership = platform_lock(source.platform)
                 try:
                     ownership.__enter__()

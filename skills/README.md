@@ -1,5 +1,7 @@
 # 技能
 
+[English](../docs/en/skills.md)
+
 | 技能 | 作用 |
 | --- | --- |
 | [jd-digest](jd-digest/SKILL.md) | 把多份 JD 汇总成共性要求，每项附原句 |

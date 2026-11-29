@@ -1,5 +1,7 @@
 # 配置管理
 
+[English](en/settings.md)
+
 配置变更统一使用 MCP `update_settings` 或 CLI `job-agent settings`。`config` 保留为兼容别名，使用相同服务。旧版迁移脚本的 `--apply` 也委托该服务，不再自己备份和覆盖 YAML。
 
 ```sh

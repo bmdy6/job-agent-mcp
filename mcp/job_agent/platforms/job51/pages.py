@@ -179,7 +179,7 @@ def parse_messages(data, *, since=None):
     # Deliberately fail rather than advertise an empty, successfully polled inbox.
     raise Unverified('51job 聊天未验证：需要已登录的正文入口、消息时间和稳定消息 ID')
 
-# ---- Read-only collection (#15) ----
+# ---- Read-only collection ----
 from urllib.parse import urlencode, urlsplit, urlunsplit
 from job_agent.browser.base import BrowserError
 from job_agent.platforms.base import JobListing, SearchQuery

@@ -84,12 +84,52 @@ class SafetyTest(unittest.TestCase):
         self.assertNotIn('error',result['platforms']['zhilian'])
 
 class NotificationTest(unittest.TestCase):
+    def _alert_config(self):
+        return Settings(notify={'enabled':True,'channels':{
+            'tg':{'type':'telegram','enabled':True,'chat_id':'test'},
+            'web':{'type':'webhook','enabled':True}}})
+
     def test_exact_telegram_login_instruction_no_body_or_url(self):
         from job_agent.service.safety import telegram_alert
         config=Settings(notify={'enabled':True,'channels':{'tg':{'type':'telegram','enabled':True,'chat_id':'test'}}})
-        with patch('job_agent.notify.send_one',return_value={'success':True}) as send:
+        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ,{'JOB_AGENT_HOME':home}), \
+                patch('job_agent.notify.send_one',return_value={'success':True}) as send:
             telegram_alert(config,'zhilian','login_required')
         self.assertEqual(send.call_args.args[2],'请在 Ego 空间「job-agent 采集」里登录 智联')
+
+    def test_repeat_alert_in_same_home_suppresses_every_channel(self):
+        import json
+        from job_agent.service.safety import telegram_alert
+        from job_agent.store import Store
+        config=self._alert_config()
+        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ,{'JOB_AGENT_HOME':home}):
+            with patch('job_agent.notify.send_one',return_value={'success':True}) as send:
+                telegram_alert(config,'boss','browser_error')
+                self.assertEqual(send.call_count,2)
+                send.reset_mock()
+                telegram_alert(config,'boss','browser_error')
+                self.assertEqual(send.call_count,0)
+            with Store() as store:
+                channels={channel for (event,channel),receipt in store.alert_receipts().items()
+                          if event.startswith('platform-error:') and receipt.get('alert_at')}
+            self.assertEqual(channels,{'tg','web'})
+
+    def test_legacy_event_only_receipt_cools_down_its_own_channel(self):
+        import json
+        from job_agent.observability import notify_once
+        from job_agent.store import Store
+        config=self._alert_config()
+        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ,{'JOB_AGENT_HOME':home}):
+            with Store() as store, store.transaction():
+                store.connection.execute(
+                    '''INSERT INTO notifications(kind,dedupe_key,channel,title,body,status,created_at,receipt)
+                       VALUES('alert',?,?,?,?, 'sent', ?, ?)''',
+                    ('alert:platform-error:legacy','tg','','','2026-01-01T00:00:00+00:00',
+                     json.dumps({'alert_at':time.time(),'platform':'boss','event':'platform-error:legacy','channel':'tg'})))
+            with patch('job_agent.notify.send_one',return_value={'success':True}) as send:
+                notify_once(config,'platform-error:legacy','title','body',platform='boss')
+            self.assertEqual(send.call_count,1)
+            self.assertEqual(send.call_args.args[0].type,'webhook')
 
     def test_ego_subprocess_timeout_is_bounded_by_collection_deadline(self):
         import subprocess

@@ -1,4 +1,4 @@
-"""Followups obey the global TG pause switch from #118."""
+"""Followups obey the global TG pause switch."""
 import unittest
 from unittest import mock
 

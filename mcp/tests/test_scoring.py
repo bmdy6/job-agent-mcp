@@ -320,6 +320,93 @@ class ScoringTest(unittest.TestCase):
                 scoring.request_completion(payload,cfg,'private-key')
         self.assertNotIn('private',str(ctx.exception)); connection.close.assert_called_once()
 
+    def test_setup_check_names_the_missing_credential_and_resume(self):
+        os.environ['TEST_SCORE_KEY']='secret'
+        ready=scoring.setup_checks()
+        self.assertTrue(ready['scoring_credentials']['ok'])
+        self.assertTrue(ready['resume']['ok'])
+        os.environ.pop('TEST_SCORE_KEY')
+        (self.home/'resume.md').write_text('   \n')
+        missing=scoring.setup_checks()
+        credential=missing['scoring_credentials']['reason']
+        resume=missing['resume']['reason']
+        self.assertIn('TEST_SCORE_KEY',credential)
+        self.assertIn('unset or empty',credential)
+        self.assertIn(str(self.home/'resume.md'),resume)
+        self.assertIn('empty',resume)
+        self.assertNotIn('Configure scoring key source or scoring.resume_path',credential)
+        self.assertNotIn('Configure scoring key source or scoring.resume_path',resume)
+        (self.home/'resume.md').unlink()
+        absent=scoring.setup_checks()['resume']['reason']
+        self.assertIn(str(self.home/'resume.md'),absent)
+        self.assertIn('does not exist',absent)
+        (self.home/'config.yaml').write_text(
+            'scoring:\n  key_source: vault\n  vault_path: '+str(self.home/'missing-vault.json')
+            +'\n  resume_path: '+str(self.home/'resume.md')+'\n')
+        (self.home/'resume.md').write_text('主简历')
+        vault_missing=scoring.setup_checks()['scoring_credentials']['reason']
+        self.assertIn(str(self.home/'missing-vault.json'),vault_missing)
+        self.assertIn('does not exist',vault_missing)
+        (self.home/'missing-vault.json').write_text('broken private-key')
+        invalid=scoring.setup_checks()['scoring_credentials']['reason']
+        self.assertIn('not valid JSON',invalid)
+        self.assertNotIn('private-key',invalid)
+
+    def test_local_https_endpoint_scores_one_job_without_a_provider(self):
+        import ssl
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        cert_dir=self.home/'certs'
+        cert_dir.mkdir()
+        subprocess_ok=__import__('subprocess').run(
+            ['openssl','req','-x509','-newkey','rsa:2048','-keyout',str(cert_dir/'key.pem'),
+             '-out',str(cert_dir/'cert.pem'),'-days','1','-nodes','-subj','/CN=127.0.0.1',
+             '-addext','subjectAltName=IP:127.0.0.1'],
+            capture_output=True)
+        if subprocess_ok.returncode:
+            self.skipTest('openssl could not create a local certificate')
+        seen={}
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self,*_args):
+                return
+            def do_POST(self):
+                length=int(self.headers.get('Content-Length','0'))
+                seen['path']=self.path
+                seen['authorization']=self.headers.get('Authorization')
+                seen['body']=json.loads(self.rfile.read(length))
+                payload=json.dumps(response()).encode()
+                self.send_response(200)
+                self.send_header('Content-Type','application/json')
+                self.send_header('Content-Length',str(len(payload)))
+                self.send_header('x-ratelimit-remaining-tokens','100000')
+                self.end_headers()
+                self.wfile.write(payload)
+        server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
+        context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(cert_dir/'cert.pem',cert_dir/'key.pem')
+        server.socket=context.wrap_socket(server.socket,server_side=True)
+        thread=threading.Thread(target=server.serve_forever,daemon=True)
+        thread.start()
+        self.addCleanup(thread.join,2)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        port=server.server_address[1]
+        os.environ['SSL_CERT_FILE']=str(cert_dir/'cert.pem')
+        (self.home/'config.yaml').write_text(
+            'engine:\n  backend: own\nscoring:\n  resume_path: '+str(self.home/'resume.md')
+            +'\n  key_source: env\n  api_key_env: TEST_SCORE_KEY\n  base_url: https://127.0.0.1:'
+            +str(port)+'/v1\n')
+        from job_agent.service.read_tools import get_job
+        run=self.start()
+        scoring.execute_run(run)
+        self.assertEqual(seen['path'],'/v1/chat/completions')
+        self.assertEqual(seen['authorization'],'Bearer secret')
+        self.assertEqual(seen['body']['model'],'gpt-6.1-sol')
+        self.assertNotIn('secret',json.dumps(scoring.scoring_runs()))
+        job=get_job(str(self.a))
+        self.assertEqual(job['score'],82)
+        self.assertEqual(job['status'],'scored')
+
 
 if __name__=='__main__': unittest.main()
 

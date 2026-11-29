@@ -1,5 +1,5 @@
 from state_helpers import business_snapshot
-"""#50 collection, reply and cohort contracts."""
+"""Collection, reply and cohort contracts."""
 import json
 import os
 from pathlib import Path

@@ -18,6 +18,17 @@ def valid_hours(value):
 MonitorHours = Annotated[tuple[str, str], AfterValidator(valid_hours)]
 
 
+def window_start(hours, now, timezone):
+    """Most recent opening time of an allowed-hours window, as a timestamp."""
+    from datetime import timedelta
+    local = datetime.fromtimestamp(now, ZoneInfo(timezone))
+    hour, minute = map(int, hours[0].split(':'))
+    start = local.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if start > local:
+        start -= timedelta(days=1)
+    return start.timestamp()
+
+
 def in_hours(hours, now, timezone):
     clock = datetime.fromtimestamp(now, ZoneInfo(timezone)).strftime('%H:%M')
     start, end = hours
@@ -30,6 +41,8 @@ class MonitorNotify(BaseModel):
     resume_request: bool = Field(default=True, strict=True)
     reply: bool = Field(default=True, strict=True)
     rejection: bool = Field(default=True, strict=True)
+    # 51job status-only rows such as 已查阅/感兴趣 carry no HR text.
+    status_change: bool = Field(default=False, strict=True)
 
     def allows(self, classification):
         return getattr(self, classification if classification in {'interview', 'resume_request', 'rejection'} else 'reply')

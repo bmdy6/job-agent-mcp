@@ -212,7 +212,10 @@ class RuntimeCollectTest(unittest.TestCase):
             'tg': {'type': 'telegram', 'enabled': True, 'chat_id': 'test'},
             'off': {'type': 'telegram', 'enabled': False},
             'web': {'type': 'webhook', 'enabled': True}}})
-        with patch('job_agent.notify.send_one', return_value={'success': True}) as send:
+        # Receipts live in JOB_AGENT_HOME. A private directory keeps a second
+        # suite run from treating this alert as already sent.
+        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {'JOB_AGENT_HOME': home}), \
+                patch('job_agent.notify.send_one', return_value={'success': True}) as send:
             telegram_alert(config, 'boss', 'browser_error')
             self.assertEqual(send.call_count, 2)  # telegram + webhook; disabled skipped
 

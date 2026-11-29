@@ -50,6 +50,9 @@ def poll_replies(store, config, *, wait_for_classification=False):
             is_status = job['platform'] == '51job' and reply.get('id_origin') == 'application_status'
             status_category = {'邀面试':'interview', '不合适':'rejection', '不匹配':'rejection'}.get(
                 reply['message_id'].rsplit(':', 1)[-1]) if is_status else None
+            if is_status and status_category is None and not options.notify.status_change:
+                result['suppressed'] += 1
+                continue
             category = status_category or reply.get('classification')
             if not category:
                 from job_agent.service.reply_classification import rule

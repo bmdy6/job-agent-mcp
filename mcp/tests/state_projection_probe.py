@@ -25,7 +25,7 @@ def emit():
          patch('job_agent.service.scoring.setup_checks',return_value={'scoring_credentials':{'ok':False},'resume':{'ok':False}}), \
          patch('job_agent.service.deployment.status',return_value={'executing_commit':'synthetic'}):
         state={**read_tools.status(),'monitor':monitor_status(),'deployment':{'executing_commit':'synthetic'}}
-        # New #103 config field is additive; assert its default independently,
+        # max_job_age_hours is additive; assert its default independently,
         # while this v6/v7 regression compares the shared public fields.
         age=state.get('job_agent',{}).get('engine',{}).pop('max_job_age_hours',48.0)
         assert age==48.0

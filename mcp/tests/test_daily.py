@@ -384,8 +384,12 @@ class DailyRoundTest(DailyQueueTest):
         self.cfg.daily.unverified_daily_stop=2
         self.cfg.engine.platforms['boss'].daily_limit=20
         ids=[self.job(k) for k in 'abc']
+        # Two hours ago is yesterday during the first two hours of the local day.
+        from datetime import datetime
+        midnight=datetime.now().astimezone().replace(hour=0,minute=0,second=0,microsecond=0).timestamp()
+        attempted=max(time.time()-7200, midnight+1)
         for i in ids[:2]:
-            self.db.connection.execute("INSERT INTO delivery_queue(job_id,status,attempted_at) VALUES(?,'unverified',?)",(i,time.time()-7200))
+            self.db.connection.execute("INSERT INTO delivery_queue(job_id,status,attempted_at) VALUES(?,'unverified',?)",(i,attempted))
         self.assertEqual(unverified_today(self.db)['boss'][0],2)
         calls=[]
         with patch.dict(os.environ,{'JOB_AGENT_HOME':self.tmp.name}),patch('job_agent.service.daily.send',return_value=['tg']):

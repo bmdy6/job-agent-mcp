@@ -1,4 +1,4 @@
-"""A collection timeout is an incomplete round, not a platform stop (#67)."""
+"""A collection timeout is an incomplete round, not a platform stop."""
 import unittest
 from unittest import mock
 

@@ -1,4 +1,4 @@
-"""Status-only fallback authorized by #37; no chat/write endpoints."""
+"""Status-only fallback; no chat or write endpoints."""
 import time
 import logging
 from job_agent.platforms.job51 import status

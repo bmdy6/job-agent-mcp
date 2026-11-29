@@ -1,5 +1,7 @@
 # 统一部署
 
+[English](en/deploy.md)
+
 `scripts/deploy.py` 从指定的已提交版本构建 `~/.job-agent/runtime/<12位提交>/`，包含独立 `.venv`。默认使用本地 `origin/main`，不自动 fetch、pull 或切换主仓库。每日任务和监听共用 `runtime/current`，用原子 rename 切换软链接。需要 Python 3.10+、Git、uv；原生服务控制需要 macOS 用户 launchd。
 
 部署每日任务与监听时，两者必须使用同一套已审查的运行时。本说明描述部署机制；执行部署仍需先审查目标提交与停止其他写入者。

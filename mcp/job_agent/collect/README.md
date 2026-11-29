@@ -1,4 +1,4 @@
-# 只读采集调度（#15 N）
+# 只读采集调度
 
 ```sh
 job-agent collect --once --platform boss

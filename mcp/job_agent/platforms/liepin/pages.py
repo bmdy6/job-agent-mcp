@@ -185,7 +185,7 @@ def messages_for(contact_id):
         await new Promise(r=>setTimeout(r,250));
       } return {ready:false}; }""" % (MESSAGES_JS, json.dumps(str(contact_id)))
 
-# ---- Read-only collection (#15) ----
+# ---- Read-only collection ----
 from urllib.parse import urlencode, urlsplit, urlunsplit
 from job_agent.browser.base import BrowserError
 from job_agent.platforms.base import JobListing, SearchQuery
