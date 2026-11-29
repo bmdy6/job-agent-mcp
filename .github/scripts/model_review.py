@@ -30,7 +30,8 @@ def request_body(diff):
 def validate_diff(diff):
     if len(diff) > MAX_DIFF_BYTES:
         raise ValueError('complete diff exceeds 120000 bytes; no partial model review was requested')
-    if b'GIT binary patch' in diff or b'Binary files ' in diff:
+    if (re.search(br'(?m)^GIT binary patch\r?$', diff)
+            or re.search(br'(?m)^Binary files .+ differ\r?$', diff)):
         raise ValueError('binary changes require human review; no complete text review possible')
     return diff.decode('utf-8', errors='strict')
 
