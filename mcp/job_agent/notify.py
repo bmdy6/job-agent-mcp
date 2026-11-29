@@ -145,13 +145,14 @@ def telegram_html(text):
 
 
 class TelegramAdapter:
-    def __init__(self, config):
+    def __init__(self, config, resolve_secret=None):
         self.config = config
+        self.resolve_secret = resolve_secret
 
     def send(self, title, text, url=None):
         if not self.config.chat_id:
             raise SendError('invalid_config')
-        token = quote(secret(self.config.bot_token_env), safe=':')
+        token = quote((self.resolve_secret or secret)(self.config.bot_token_env), safe=':')
         body = bounded(title, text, url, 4096, 'utf-16-le')
         payload = {'chat_id': self.config.chat_id, 'link_preview_options': {'is_disabled': True}}
         if FENCE in body:
@@ -174,19 +175,20 @@ class TelegramAdapter:
 
 
 class WebhookAdapter:
-    def __init__(self, config):
+    def __init__(self, config, resolve_secret=None):
         self.config = config
+        self.resolve_secret = resolve_secret
 
     def send(self, title, text, url=None):
         fmt = self.config.format
         if fmt == 'serverchan':
-            key = quote(secret(self.config.sendkey_env), safe='')
+            key = quote((self.resolve_secret or secret)(self.config.sendkey_env), safe='')
             endpoint = f'https://sctapi.ftqq.com/{key}.send'
             payload = {'title': title.replace('\n', ' ')[:100],
                        'desp': bounded('', text, url, 30000, 'utf-8').strip()}
             code_field = 'code'
         else:
-            endpoint = secret(self.config.url_env)
+            endpoint = (self.resolve_secret or secret)(self.config.url_env)
             if fmt == 'wecom':
                 payload = {'msgtype': 'markdown', 'markdown': {
                     'content': bounded(title, strip_fences(text), url, 4096, 'utf-8')}}
@@ -220,28 +222,29 @@ def _attempts(adapter, title, text, url, retries, deadline):
     return {'success': False, 'error_code': code}
 
 
-def channel_identity(config):
+def channel_identity(config, *, resolve_secret=None):
     # A changed chat, webhook URL or bot must never inherit another target's queue.
     fields = config.model_dump(exclude={'enabled'})
     names = [config.bot_token_env] if isinstance(config, TelegramSettings) else (
         [config.sendkey_env] if config.format == 'serverchan' else [config.url_env])
-    destination = [secret(name) for name in names]
+    destination = [(resolve_secret or secret)(name) for name in names]
     return hashlib.sha256(json.dumps([fields, destination], sort_keys=True).encode()).hexdigest()
 
 
-def send_one(config, title, text, url=None, retries=2, *, durable=True, queue_only=False, keep_failed=False):
+def send_one(config, title, text, url=None, retries=2, *, durable=True, queue_only=False, keep_failed=False, resolve_secret=None):
     from job_agent.observability import current_run_id
     ident = current_run_id()
     if ident and not re.search(r'\n\n运行编号：[0-9a-f]{8}$',text):
         text += '\n\n运行编号：'+ident[:8]
-    adapter = TelegramAdapter(config) if isinstance(config, TelegramSettings) else WebhookAdapter(config)
+    adapter_type = TelegramAdapter if isinstance(config, TelegramSettings) else WebhookAdapter
+    adapter = adapter_type(config, resolve_secret)
     deadline = time.monotonic() + SEND_BUDGET_SECONDS
     token = _SEND_DEADLINE.set(deadline)
     try:
         if not durable:
             return _attempts(adapter, title, text, url, retries, deadline)
         try:
-            identity = channel_identity(config)
+            identity = channel_identity(config, resolve_secret=resolve_secret)
         except SendError as error:
             return {'success': False, 'error_code': error.code}
         from job_agent.store.notifications import notification_sender

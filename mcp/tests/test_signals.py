@@ -248,7 +248,7 @@ class MonitorSignalTests(unittest.TestCase):
             def fetch(self,*args,**kwargs):
                 return [ReplyEvent('boss','invite','j','公司','岗位','incoming','方便明天下午三点线上面试吗？',time.time(),'https://example.com/chat')]
         config=Settings(notify={'enabled':True,'channels':{'tg':{'type':'telegram','enabled':True,'chat_id':'fake'}}})
-        with tempfile.TemporaryDirectory() as tmp,patch.dict(os.environ,JOB_AGENT_HOME=tmp),Store() as store:
+        with tempfile.TemporaryDirectory() as tmp,patch.dict(os.environ,JOB_AGENT_HOME=tmp, JOB_AGENT_TG_BOT_TOKEN='offline-fixture'),Store() as store:
             j=store.upsert_job(platform='boss',platform_job_id='j')
             store.record_delivery(j,status='sent')
             with patch('job_agent.notify.send_one',return_value={'success':True}) as sender:
@@ -311,7 +311,7 @@ class NotificationBacklogTests(unittest.TestCase):
             def fetch(self,*args,**kwargs):
                 return [ReplyEvent('boss',str(i),'j','公司','岗位','incoming','方便明天线上面试吗？',time.time()) for i in range(2)]
         cfg=Settings(engine={'monitor':{'classification_batch_limit':1}},notify={'enabled':True,'channels':{'tg':{'type':'telegram','enabled':True,'chat_id':'fake'}}})
-        with tempfile.TemporaryDirectory() as tmp,patch.dict(os.environ,JOB_AGENT_HOME=tmp),Store() as store:
+        with tempfile.TemporaryDirectory() as tmp,patch.dict(os.environ,JOB_AGENT_HOME=tmp, JOB_AGENT_TG_BOT_TOKEN='offline-fixture'),Store() as store:
             j=store.upsert_job(platform='boss',platform_job_id='j')
             store.record_delivery(j,status='sent')
             with patch('job_agent.notify.send_one',return_value={'success':True}) as sender:

@@ -2,6 +2,7 @@
 import json
 import logging
 import time
+from functools import cache
 from datetime import datetime, timezone
 import job_agent.notify as notify
 from job_agent.monitor.repository import monitor_jobs
@@ -101,11 +102,15 @@ def poll_replies(store, config, *, wait_for_classification=False):
                 text_prefix += '\n'
             else:
                 text_prefix += ('需本人决定是否接受。\n' if invitation else '') + '\nHR 回复：\n'
-            for name, channel in channels.items():
+            for name, settings in channels.items():
+                # Fingerprint and transmit using the same destination, even if the
+                # environment or the secrets file rotates between network attempts.
+                channel = settings.model_copy()
+                resolve_secret = cache(notify.secret)
                 prefix, suffix = 'reply:' + key + ':', ':' + name
                 try:
                     entries = prepare_group(store, existing[name], prefix=prefix, suffix=suffix,
-                        name=name, channel=channel, title=title, text_prefix=text_prefix,
+                        name=name, channel=channel, resolve_secret=resolve_secret, title=title, text_prefix=text_prefix,
                         body=body, url=link or None, reply=reply, is_status=is_status)
                 except GroupError as error:
                     result['failed'] += 1
@@ -121,7 +126,8 @@ def poll_replies(store, config, *, wait_for_classification=False):
                     if entry['status'] == 'sent':
                         result['skipped'] += 1
                         continue
-                    outcome = notify.send_one(channel, entry['title'], entry['body'], entry['url'], durable=False)
+                    outcome = notify.send_one(channel, entry['title'], entry['body'], entry['url'],
+                                              durable=False, resolve_secret=resolve_secret)
                     store.notification_result(entry['id'], outcome['success'], outcome.get('error_code',''))
                     if not outcome['success']:
                         result['failed'] += 1

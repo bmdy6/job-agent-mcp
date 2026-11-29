@@ -3,6 +3,8 @@ import hashlib
 import json
 from datetime import datetime, timezone
 
+from job_agent import notify
+
 
 class GroupError(ValueError):
     def __init__(self, reason):
@@ -126,7 +128,18 @@ def _transport_fits(channel, parts):
     return True
 
 
-def prepare_group(store, entries, *, prefix, suffix, name, channel,
+def _destination(channel, resolve_secret):
+    if channel.type == 'telegram' and not channel.chat_id.strip():
+        raise GroupError('invalid_config')
+    try:
+        return notify.channel_identity(channel, resolve_secret=resolve_secret)
+    except notify.SendError as error:
+        raise GroupError(error.code) from None
+    except OSError:
+        raise GroupError('invalid_config') from None
+
+
+def prepare_group(store, entries, *, prefix, suffix, name, channel, resolve_secret,
                   title, text_prefix, body, url, reply, is_status):
     indexed = {}
     for entry in entries:
@@ -155,6 +168,12 @@ def prepare_group(store, entries, *, prefix, suffix, name, channel,
                 pending = [parts[i] for i in range(len(parts)) if indexed[i]['status'] != 'sent']
                 if not _transport_fits(channel, pending):
                     raise GroupError('group_transport_incompatible')
+                if pending:
+                    original = receipts[0].get('reply_destination')
+                    if not original:
+                        raise GroupError('group_destination_unverified')
+                    if original != _destination(channel, resolve_secret):
+                        raise GroupError('group_destination_changed')
                 if receipts[0].get('reply_group_error'):
                     store.notification_receipt(indexed[0]['id'], {'reply_group_error': None})
                 return [indexed[i] for i in range(len(indexed))]
@@ -168,23 +187,26 @@ def prepare_group(store, entries, *, prefix, suffix, name, channel,
         # Legacy sent WeCom rows may have been truncated by the old adapter.
         if channel.type == 'webhook' and channel.format == 'wecom' and not _transport_fits(channel, parts):
             raise GroupError('legacy_group_unverified')
-    else:
-        encoding = 'utf-8' if channel.type == 'webhook' and channel.format == 'wecom' else 'utf-16-le'
-        parts = payloads(body, title, text_prefix, url, encoding)
-        if parts is None:
-            raise GroupError('fragment_budget_exceeded')
-    pending = [part for index, part in enumerate(parts)
-               if index not in indexed or indexed[index]['status'] != 'sent']
-    if not _transport_fits(channel, pending):
+        if len(parts) != len(indexed) or any(entry['status'] != 'sent' for entry in entries):
+            # The old format recorded no destination. Even a proven historical
+            # body cannot authorize sending it to today's same-named channel.
+            raise GroupError('group_destination_unverified')
+        store.notification_receipt(indexed[0]['id'], {'reply_group': manifest(parts), 'reply_group_error': None})
+        return [indexed[i] for i in range(len(parts))]
+
+    encoding = 'utf-8' if channel.type == 'webhook' and channel.format == 'wecom' else 'utf-16-le'
+    parts = payloads(body, title, text_prefix, url, encoding)
+    if parts is None:
+        raise GroupError('fragment_budget_exceeded')
+    if not _transport_fits(channel, parts):
         raise GroupError('group_transport_incompatible')
-    # Freeze missing fragments and the persistence proof atomically. Existing
-    # sent/attempt counts are untouched; the manifest is not a delivery receipt.
+    destination = _destination(channel, resolve_secret)
     with store.transaction():
         for index, (part_title, part_body, part_url) in enumerate(parts):
-            if index not in indexed:
-                ident = store.enqueue_notification(prefix + str(index) + suffix, name,
-                    part_title, part_body, part_url, kind='reply')
-                indexed[index] = {'id': ident, 'title': part_title, 'body': part_body,
-                                  'url': part_url, 'status': 'pending'}
-        store.notification_receipt(indexed[0]['id'], {'reply_group': manifest(parts), 'reply_group_error': None})
+            ident = store.enqueue_notification(prefix + str(index) + suffix, name,
+                part_title, part_body, part_url, kind='reply')
+            indexed[index] = {'id': ident, 'title': part_title, 'body': part_body,
+                              'url': part_url, 'status': 'pending'}
+        store.notification_receipt(indexed[0]['id'], {'reply_group': manifest(parts),
+            'reply_destination': destination, 'reply_group_error': None})
     return [indexed[i] for i in range(len(parts))]

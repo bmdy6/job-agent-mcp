@@ -28,7 +28,7 @@ class MonitorTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.home = Path(self.temp.name)
-        env = patch.dict(os.environ, JOB_AGENT_HOME=str(self.home))
+        env = patch.dict(os.environ, JOB_AGENT_HOME=str(self.home), JOB_AGENT_TG_BOT_TOKEN='offline-fixture')
         env.start()
         self.addCleanup(env.stop)
         self.store = Store()
@@ -65,7 +65,7 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(self.monitor([]).poll_once()['sent'], 1)
         self.assertEqual(self.monitor([]).poll_once()['sent'], 0)
     def test_failure_isolation_persisted_throttle_and_recovery(self):
-        bad = Source('liepin', error=RuntimeError('secret'))
+        bad = Source('liepin', error=RuntimeError('private-source-error'))
         good = Source('boss', [event()])
         monitor = self.monitor([bad, good])
         monitor.poll_once()
@@ -80,7 +80,7 @@ class MonitorTests(unittest.TestCase):
         self.monitor([bad]).poll_once()
         self.assertEqual(self.sender.call_count, 4)  # Includes one recovery notice.
         self.assertIn('已恢复', self.sender.call_args_list[2].args[2])
-        self.assertNotIn('secret', str(self.sender.call_args_list))
+        self.assertNotIn('private-source-error', str(self.sender.call_args_list))
     def test_login_immediate_platform_pause(self):
         class LoginError(RuntimeError):
             code = 'not_logged_in'
@@ -236,10 +236,10 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(self.sender.call_count, 2)
 
     def test_database_reopen_and_per_channel_receipts(self):
-        second_channel = self.config.notify.channels['tg'].model_copy()
+        second_channel = self.config.notify.channels['tg'].model_copy(update={'chat_id': 'second-fake-chat'})
         self.config.notify.channels['second'] = second_channel
         def send(channel, *args, **kwargs):
-            return {'success': channel is not second_channel}
+            return {'success': channel.chat_id != second_channel.chat_id}
         self.sender.side_effect = send
         self.assertEqual(self.monitor([Source('boss', [event()])]).poll_once()['sent'], 1)
         self.store.close()
