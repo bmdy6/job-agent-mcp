@@ -20,6 +20,7 @@ class PlatformSpec:
     requires_attachment_for_resume: bool = False
     safe_daily_cap: int | None = None
     summary_note: str = ''
+    collection_requires_login: bool = True
 
 
 SPECS: dict[str, PlatformSpec] = {
@@ -62,6 +63,8 @@ SPECS: dict[str, PlatformSpec] = {
         name='maimai',
         label='脉脉',
         module_dir='maimai',
+        collection_requires_login=False,  # Anonymous public directory, never App messages.
+        resume_flow_verified=False,  # Public website only provides an App handoff.
     ),
 }
 

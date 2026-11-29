@@ -7,6 +7,7 @@ import logging
 import time
 from job_agent.browser.base import Browser, BrowserError, SpaceUnavailable
 from job_agent.platforms.base import JobSource, SearchQuery
+from job_agent.platforms.spec import spec_for
 from job_agent.collect.filters import filter_reasons
 from job_agent.collect.deadline import platform_deadline
 from job_agent.engine.rate import RateDeferred
@@ -145,7 +146,8 @@ class Collector:
                     started=time.monotonic()
                     try:
                         with platform_deadline(budget):
-                            if self.safety is not None: self.safety.require(name)
+                            if self.safety is not None and spec_for(name).collection_requires_login:
+                                self.safety.require(name)
                             space=self.browser.space(self.settings.task_space_name)
                             gen=self._platform(source,space,stats)
                             next(gen)

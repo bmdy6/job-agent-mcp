@@ -30,7 +30,8 @@ GUARD_JS = r'''() => { /* liepin.guard */
  risk:/滑动验证|安全验证|操作频繁|访问异常|账号异常|验证码/.test(dialogs)};
 }'''
 JOB_JS = r'''() => { /* liepin.job */
- return {controls:[...document.querySelectorAll('.apply-box [data-selector]')].map(e=>({text:e.innerText.trim(),attributes:{'data-selector':e.getAttribute('data-selector'),'data-jobid':e.getAttribute('data-jobid')}}))};
+ // The disabled 已投递 anchor has no data-selector. Ignore hidden templates.
+ return {controls:[...document.querySelectorAll('.apply-box a')].filter(e=>e.getClientRects().length).map(e=>({text:e.innerText.trim(),attributes:{'data-selector':e.getAttribute('data-selector'),'data-jobid':e.getAttribute('data-jobid')}}))};
 }'''
 RECORDS_JS = r'''() => { /* liepin.records */
  return [...document.querySelectorAll('a[href*="/job/"],a[href*="/lptjob/"]')].map(e=>({url:e.href,text:e.closest('li')?.innerText||''}));

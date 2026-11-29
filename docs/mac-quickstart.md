@@ -159,6 +159,8 @@ claude mcp add job-agent --transport stdio --scope user \
 
 ## 6. 本人登录，先采集一个平台
 
+六个平台分别怎么登录、采集、准备文案和核验回执，见[平台首次使用流程](platforms/first-use.md)。先确认自己选择的平台覆盖到哪一步，再做真实测试。
+
 先用 BOSS 做一次小规模采集。编辑现有 YAML 中 `collect.platforms.boss.enabled: true`，保留投递平台关闭和 `daily.enabled: false`。用 AI 执行：
 
 > 检查 BOSS 采集配置，准备配置指定的“job-agent 采集”空间，把登录页交给我。只做登录准备，不开始采集、不投递，也不创建其他同名空间。

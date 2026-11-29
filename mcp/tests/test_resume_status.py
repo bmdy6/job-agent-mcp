@@ -108,6 +108,22 @@ class ResumeHoldTest(unittest.TestCase):
         self.assertTrue(all(r.status==Status.PENDING and r.attempted_at is None for r in records))
         self.assertEqual(self.store.connection.execute('SELECT count(*) FROM delivery_attempts').fetchone()[0],0)
 
+    def test_maimai_app_only_platform_is_held_before_any_browser_or_attempt(self):
+        self.cfg.engine.platforms['maimai'] = self.cfg.engine.platforms['liepin'].model_copy(deep=True)
+        jid=self.store.upsert_job(platform='maimai',platform_job_id='app-only',
+            url='https://maimai.cn/n/job/geo/app-only',title='AI developer',company='Example')
+        batch=json.loads(preview(self.store,self.cfg,job_ids=[jid]))
+        self.assertEqual(batch['delivery_holds']['maimai']['resume_block'],'resume_flow_unverified')
+        self.store.confirm_batch(batch['token'],config=self.cfg.engine.model_dump())
+        browser=FakeBrowser();adapters=create_adapters(browser,self.cfg.engine)
+        engine=DeliveryEngine(self.store,self.cfg.engine,adapters,AdapterPreflight(browser,adapters),TaskSpaces(browser))
+        with patch.object(browser,'space',side_effect=AssertionError('No web application flow')) as access:
+            records=engine.run(batch_token=batch['token'])
+        access.assert_not_called()
+        record=next(r for r in records if r.job.platform=='maimai')
+        self.assertEqual(record.reason,Reason.RESUME_FLOW_UNVERIFIED)
+        self.assertIsNone(record.attempted_at)
+
     def test_daily_reports_pause_and_missing_resume_without_confirm(self):
         self.store.pause_platform('liepin')
         confirm=Mock(side_effect=AssertionError('Must not confirm'))

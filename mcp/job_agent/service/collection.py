@@ -26,18 +26,25 @@ def collection_status():
     home = job_agent_home()
     path = home/'jobs.sqlite3'
     if not path.exists():
-        return {'running': False, 'pages_today': {}, 'cursors': [], 'errors': {}, 'filtered': 0}
+        return {'running': False, 'pages_today': {}, 'cursors': [], 'errors': {},
+                'errors_scope': 'last_collection_attempt', 'paused_platforms': {}, 'filtered': 0}
     config = load_config()
     with Store(path) as store:
         repo = CollectionRepository(store, timezone=config.collect.timezone)
-        return {**repo.status(), 'running': _running(path)}
+        return {**repo.status(), 'errors_scope': 'last_collection_attempt',
+                'paused_platforms': store.paused_platforms(), 'running': _running(path)}
 
 
 def check_collection(platforms=None):
     """Configuration/status check only; does not open platform pages."""
     config = load_config()
     selected = select_platforms(config.collect, platforms)
+    requested = selected if platforms is None else list(dict.fromkeys(
+        [platforms] if isinstance(platforms, str) else platforms))
+    disabled = [p for p in requested if p not in selected]
     messages = []
+    if disabled:
+        messages.append('Collection disabled: ' + ', '.join(disabled))
     if not selected:
         messages.append('No enabled collection platforms')
     if not config.collect.keywords or not config.collect.cities:
@@ -45,7 +52,11 @@ def check_collection(platforms=None):
     state = collection_status()
     if state['running']:
         messages.append('Collection is already running')
-    return {**state, 'ok': not messages, 'messages': messages, 'platforms': selected}
+    paused = [p for p in selected if p in state['paused_platforms']]
+    if paused:
+        messages.append('Collection paused: ' + ', '.join(paused))
+    return {**state, 'ok': not messages, 'messages': messages, 'platforms': selected,
+            'requested_platforms': requested, 'disabled_platforms': disabled}
 
 
 def start_collection(platforms=None):

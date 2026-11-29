@@ -119,7 +119,7 @@ def generation_summary(greetings):
                         if trace.get('source') in {'generated', 'fallback', 'blocked'}))
 
 
-def summary(records, *, dry_run, details=None, today_success=None, config=None, hourly_times=None):
+def summary(records, *, dry_run, details=None, today_success=None, config=None, hourly_times=None, auto_resume=False):
     details = details or {}
     stats, items = {}, []
     for r in records:
@@ -132,7 +132,7 @@ def summary(records, *, dry_run, details=None, today_success=None, config=None, 
         items.append({**details.get((p, r.job.job_id), {}), 'status': status, 'reason': r.reason.value})
     from datetime import datetime
     from job_agent.service.delivery_report import next_resume
-    resume_at=next_resume(config,stats,datetime.now().astimezone(),hourly_times=hourly_times) if config else None
+    resume_at=next_resume(config,stats,datetime.now().astimezone(),hourly_times=hourly_times) if config and auto_resume else None
     title, text = render(stats, items=items, dry_run=dry_run, today_success=today_success,next_resume_at=resume_at)
     return title + '\n\n' + text
 
@@ -171,7 +171,7 @@ def confirm(store, config, token, *, notify=False, exclude_ids=None, should_stop
     if not cfg.dry_run:
         from job_agent.service.safety import PlatformSafety
         safety=PlatformSafety(preflight.browser,store,config,space_name=cfg.task_space_name)
-    configure_summary_notifications(store, config) if notify and not cfg.dry_run else store.configure_notifications([])
+    configure_summary_notifications(store, config, auto_resume=daily) if notify and not cfg.dry_run else store.configure_notifications([])
     engine = DeliveryEngine(store, cfg, adapters, preflight, spaces,safety=safety)
     try:
         records = engine.run(batch_token=token, should_stop=should_stop)
@@ -191,7 +191,8 @@ def confirm(store, config, token, *, notify=False, exclude_ids=None, should_stop
     from datetime import datetime
     text = summary(records, dry_run=cfg.dry_run, details=job_details(store, records),config=config,
                    today_success=today_success_counts(store),
-                   hourly_times=hourly_times(store.connection,{r.job.platform for r in records},datetime.now().astimezone()))
+                   hourly_times=hourly_times(store.connection,{r.job.platform for r in records},datetime.now().astimezone()),
+                   auto_resume=daily)
     counts = generation_summary(store.get_batch(token)['greetings'])
     if counts:
         text += '\n\n招呼语生成：' + '、'.join(f'{k} {v}' for k, v in sorted(counts.items()))
@@ -218,7 +219,7 @@ def notification_channels(config):
             for name, channel in config.notify.channels.items() if channel.enabled}
 
 
-def configure_summary_notifications(store, config):
+def configure_summary_notifications(store, config, *, auto_resume=False):
     """Pure renderer runs inside the result transaction, freezing the original summary."""
     def render_batch(batch_id):
         from job_agent.service.delivery_report import today_success_counts
@@ -228,7 +229,8 @@ def configure_summary_notifications(store, config):
         records = [r for r in store.records() if r.job in jobs]
         text = summary(records, dry_run=False, details=job_details(store, records), config=config,
                        today_success=today_success_counts(store),
-                       hourly_times=hourly_times(store.connection,{r.job.platform for r in records},datetime.now().astimezone()))
+                       hourly_times=hourly_times(store.connection,{r.job.platform for r in records},datetime.now().astimezone()),
+                       auto_resume=auto_resume)
         title, _, body = text.partition('\n\n')
         return title, body
     store.configure_notifications(notification_channels(config), render_batch)
