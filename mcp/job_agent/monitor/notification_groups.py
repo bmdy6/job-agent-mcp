@@ -54,12 +54,14 @@ def _legacy_parts(store, indexed, reply, is_status):
             raise GroupError('legacy_group_unverified')
         text_prefix = template['body'][:-len(body)]
         bodies = [body]
+        known_complete = {body}
     else:
         head, marker, _ = template['body'].partition('HR 回复：\n')
         if not marker:
             raise GroupError('legacy_group_unverified')
         text_prefix = head + marker
         bodies = [reply['body']]
+        known_complete = set()
         # This immutable cache is the only draft evidence consulted. Never call
         # suggest/model: a new draft cannot prove a historical notification.
         row = store.connection.execute('SELECT summary,occurred_at FROM events WHERE source_key=?',
@@ -71,12 +73,14 @@ def _legacy_parts(store, indexed, reply, is_status):
                     raise ValueError('Cache postdates the frozen group')
                 draft = json.loads(row[0])
                 if isinstance(draft, dict) and isinstance(draft.get('text'), str) and draft['text']:
-                    bodies.append(reply['body'] + '\n\n建议回复（未发送）：\n' + draft['text'])
+                    full_draft_body = reply['body'] + '\n\n建议回复（未发送）：\n' + draft['text']
+                    bodies.append(full_draft_body)
+                    known_complete.add(full_draft_body)
             except (ValueError, TypeError, AttributeError, OverflowError):
                 # Unreliable provenance cannot supply a missing historical tail.
                 # The raw reply can still prove a unique candidate independently.
                 pass
-    candidates = set()
+    candidates = {}
     # Pre-manifest versions used fixed Telegram chunks or byte-budgeted WeCom
     # chunks. Infer from frozen bytes, never from a possibly changed config.
     for body in bodies:
@@ -85,10 +89,41 @@ def _legacy_parts(store, indexed, reply, is_status):
             if parts is not None and all(index < len(parts) and
                     parts[index] == (entry['title'], entry['body'], entry['url'])
                     for index, entry in indexed.items()):
-                candidates.add(tuple(parts))
-    if len(candidates) != 1:
+                # A raw-only prefix does not prove the absence of a draft tail.
+                # Appended drafts start with a newline: only a frozen final part
+                # that would change on appending it proves the historical ending.
+                extended = payloads(body + '\n', title, text_prefix, url, encoding)
+                ending = (len(parts) - 1 in indexed and extended is not None
+                          and extended[len(parts) - 1] != parts[-1])
+                proven = body in known_complete or ending
+                sequence = tuple(parts)
+                # Equal payloads can arise from a full UTF-16 boundary and a
+                # short UTF-8 part. Keep uncertainty from *every* matching rule.
+                candidates[sequence] = candidates.get(sequence, True) and proven
+    if len(candidates) != 1 or not all(candidates.values()):
         raise GroupError('legacy_group_unverified')
-    return list(candidates.pop())
+    return list(next(iter(candidates)))
+
+
+def _transport_fits(channel, parts):
+    from job_agent.notify import strip_fences
+    run_suffix = '\n\n运行编号：' + '0' * 8
+    for title, body, url in parts:
+        if channel.type == 'telegram':
+            encoding, limit = 'utf-16-le', 8192
+        elif channel.format == 'wecom':
+            encoding, limit, body = 'utf-8', 4096, strip_fences(body)
+        elif channel.format == 'serverchan':
+            encoding, limit, title = 'utf-8', 30000, ''
+        else:
+            if len(body + run_suffix) > 20000:
+                return False
+            continue
+        content = title[:100] + '\n\n' + body
+        content += ('\n\n' + url if url else '') + run_suffix
+        if len(content.encode(encoding)) > limit:
+            return False
+    return True
 
 
 def prepare_group(store, entries, *, prefix, suffix, name, channel,
@@ -117,28 +152,31 @@ def prepare_group(store, entries, *, prefix, suffix, name, channel,
                 if (not isinstance(actual, dict) or type(actual.get('version')) is not int
                         or type(actual.get('count')) is not int or actual != manifest(parts)):
                     raise ValueError()
+                pending = [parts[i] for i in range(len(parts)) if indexed[i]['status'] != 'sent']
+                if not _transport_fits(channel, pending):
+                    raise GroupError('group_transport_incompatible')
                 if receipts[0].get('reply_group_error'):
                     store.notification_receipt(indexed[0]['id'], {'reply_group_error': None})
                 return [indexed[i] for i in range(len(indexed))]
             if any(r.get('reply_group_error') == 'group_manifest_invalid' for r in receipts.values()):
                 raise ValueError()
+        except GroupError:
+            raise
         except (ValueError, KeyError, TypeError):
             raise GroupError('group_manifest_invalid') from None
         parts = _legacy_parts(store, indexed, reply, is_status)
-        if channel.type == 'webhook' and channel.format == 'wecom':
-            from job_agent.notify import strip_fences
-            # A legacy sent row can contain bytes removed by the old adapter.
-            # Stored content + HTTP success cannot prove those bytes arrived.
-            for part_title, part_body, part_url in parts:
-                content = part_title[:100] + '\n\n' + strip_fences(part_body)
-                content += ('\n\n' + part_url if part_url else '') + '\n\n运行编号：' + '0' * 8
-                if len(content.encode('utf-8')) > 4096:
-                    raise GroupError('legacy_group_unverified')
+        # Legacy sent WeCom rows may have been truncated by the old adapter.
+        if channel.type == 'webhook' and channel.format == 'wecom' and not _transport_fits(channel, parts):
+            raise GroupError('legacy_group_unverified')
     else:
         encoding = 'utf-8' if channel.type == 'webhook' and channel.format == 'wecom' else 'utf-16-le'
         parts = payloads(body, title, text_prefix, url, encoding)
         if parts is None:
             raise GroupError('fragment_budget_exceeded')
+    pending = [part for index, part in enumerate(parts)
+               if index not in indexed or indexed[index]['status'] != 'sent']
+    if not _transport_fits(channel, pending):
+        raise GroupError('group_transport_incompatible')
     # Freeze missing fragments and the persistence proof atomically. Existing
     # sent/attempt counts are untouched; the manifest is not a delivery receipt.
     with store.transaction():
