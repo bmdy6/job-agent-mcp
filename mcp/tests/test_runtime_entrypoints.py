@@ -21,6 +21,36 @@ def script(name):
 
 
 class RuntimeEntrypointTests(unittest.TestCase):
+    def test_monitor_and_heartbeat_read_private_daily_env_without_vault(self):
+        for name in ('monitor-launch', 'heartbeat-launch'):
+            for token in (None, 'environment'):
+                with self.subTest(name=name, token=token), tempfile.TemporaryDirectory() as directory:
+                    home = Path(directory)
+                    (home/'config.yaml').write_text('notify: {enabled: true, channels: {test: {type: telegram, enabled: true, bot_token_env: UNIT_TOKEN}}}')
+                    keys = home/'daily.env.json'
+                    keys.write_text(json.dumps({'UNIT_TOKEN': 'private-file', 'UNRELATED_KEY': 'do-not-export'}))
+                    keys.chmod(0o600)
+                    env = {'JOB_AGENT_HOME': directory}
+                    if token:
+                        env['UNIT_TOKEN'] = token
+                    with patch.dict(os.environ, env, clear=True), patch.object(Path, 'home', return_value=home), patch.object(os, 'execve') as execute:
+                        script(name).main()
+                        child = execute.call_args.args[2]
+                        self.assertEqual(child['UNIT_TOKEN'], token or 'private-file')
+                        self.assertNotIn('UNRELATED_KEY', child)
+
+    def test_monitor_invalid_daily_env_never_executes_or_uses_vault(self):
+        for content, mode in [('{"UNIT_TOKEN":"private-file"}', 0o644), ('invalid json', 0o600), ('[]', 0o600), ('{"UNIT_TOKEN":123}', 0o600)]:
+            with self.subTest(content=content, mode=mode), tempfile.TemporaryDirectory() as directory:
+                home = Path(directory)
+                (home/'config.yaml').write_text('notify: {enabled: true, channels: {test: {type: telegram, enabled: true, bot_token_env: UNIT_TOKEN}}}')
+                keys = home/'daily.env.json'; keys.write_text(content); keys.chmod(mode)
+                vault = home/'optional.json'; vault.write_text('{"UNIT_TOKEN":{"value":"must-not-fallback"}}')
+                with patch.dict(os.environ, {'JOB_AGENT_HOME':directory, 'JOB_AGENT_LOCAL_KEYS_FILE':str(vault)}, clear=True), patch.object(os, 'execve') as execute:
+                    with self.assertRaisesRegex(Exception, 'invalid_config'):
+                        script('monitor-launch').main()
+                    execute.assert_not_called()
+
     def test_daily_launch_import_and_legacy_env_precedence(self):
         launcher = script('daily-launch')
         with tempfile.TemporaryDirectory() as directory:

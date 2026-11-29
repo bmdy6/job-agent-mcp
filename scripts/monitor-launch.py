@@ -28,6 +28,15 @@ def main():
             key = channel.get('bot_token_env', 'JOB_AGENT_TG_BOT_TOKEN')
             if env.get(key, '').strip():
                 continue
+            # The same private file works for manual notifications, daily,
+            # monitor and heartbeat. Do not import unrelated keys into children.
+            from job_agent.notify import secret, SendError
+            try:
+                env[key] = secret(key)
+                continue
+            except SendError as error:
+                if error.code != 'missing_secret':
+                    raise
             if not key_file:
                 # Backward compatibility: existing installs keep the legacy default key file.
                 legacy = Path.home() / '.config/ai-vault/vault.json'

@@ -2,6 +2,10 @@
 
 # Unified deployment
 
+New owners should first follow the [Mac walkthrough (Chinese)](../mac-quickstart.md), log in themselves and authorize a single monitor pass. Native deployment requires the default `$HOME/.job-agent`; custom homes are supported for manual use and injected-controller rehearsals only. First deployment starts monitoring; keep `daily.enabled: false` until daily automation is separately authorized.
+
+Monitor and heartbeat launchers resolve configured Telegram tokens from the environment, then the private (0600) `daily.env.json`, then the optional legacy key file. An invalid private file stops startup instead of silently falling back. Only configured Telegram token names are exported to the monitor child. Daily loads all values from this file, including scoring credentials. MCP needs the walkthrough's wrapper to load the file for scoring.
+
 `scripts/deploy.py` builds `~/.job-agent/runtime/<12-character commit>/` from a specified committed revision, including its own `.venv`. It uses the local `origin/main` by default. It does not fetch, pull, or switch the main repository on its own. Daily tasks and monitoring share `runtime/current`, and the symlink is switched with an atomic rename. Python 3.10+, Git, and uv are required. Native service control requires macOS user launchd.
 
 When daily tasks and monitoring are deployed, both must use the same reviewed runtime. This page describes the deployment mechanism. Running a deployment still requires the target commit to be reviewed and other writers to be stopped first.

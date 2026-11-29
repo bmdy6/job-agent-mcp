@@ -1,0 +1,59 @@
+# Start here on a new Mac. No live collection, delivery, paid generation or alerts.
+# Copy only to a NEW data directory; never overwrite an existing configuration.
+profile:
+  name: 候选人
+  role: 做软件开发的
+  availability: ""
+browser:
+  name: ego-lite
+collect:
+  keywords: [软件开发工程师] # Replace with your own target roles.
+  cities: [上海] # Replace with your own cities before live collection.
+  task_space_name: job-agent 采集
+  fetch_jd: true
+  details_per_page: 1
+  refresh_daily: false
+  platforms:
+    boss:
+      enabled: false
+      daily_page_limit: 3 # List and detail visits share this operation budget.
+      rate: {interval_seconds: [45, 120], hourly_limit: 3}
+scoring:
+  model: replace-with-your-model
+  base_url: https://api.openai.com/v1
+  key_source: env
+  api_key_env: OPENAI_API_KEY
+  resume_path: $JOB_AGENT_HOME/resume.md
+  max_jobs: 1
+greetings:
+  generate:
+    enabled: false
+engine:
+  backend: own
+  dry_run: true
+  live_send_enabled: false
+  task_space_name: job-agent 投递
+  stop_on_unverified: true
+  platforms:
+    boss:
+      enabled: false
+      greeting: ""
+      greeting_mode: send_message
+      greeting_max_length: 0 # Set a verified limit together with your own copy.
+      daily_limit: 1
+      attachment_name: ""
+  monitor:
+    task_space_name: job-agent 监听
+    platforms: [] # Opt in to each platform separately after logging in.
+notify:
+  enabled: false
+  channels:
+    telegram:
+      type: telegram
+      enabled: false
+      bot_token_env: JOB_AGENT_TG_BOT_TOKEN
+      chat_id: ""
+daily:
+  enabled: false
+  collect_enabled: false
+  deliver_enabled: false

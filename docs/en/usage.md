@@ -2,6 +2,8 @@
 
 # Usage and tool reference
 
+For a first installation use the [complete Mac walkthrough (Chinese)](../mac-quickstart.md) and [minimal starter](../../examples/mac-starter.yaml). When storing credentials in a private local file, use its MCP launcher wrapper. The direct registration below assumes the MCP process already receives the scoring key in its environment.
+
 The only backend is `engine.backend: own`. All business data lives in `~/.job-agent/jobs.sqlite3`. MCP and the CLI share the service. Platform pages are visited only by the adapters and the Ego Lite driver. TG is currently a notification outlet. A command inlet is planned.
 
 ## Register with Codex / Claude Code

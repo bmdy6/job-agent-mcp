@@ -2,6 +2,8 @@
 
 [English](en/deploy.md)
 
+新用户先完成 [Mac 安装教程](mac-quickstart.md)，本人登录、授权监听并验证单次读取后再部署。原生后台安装目前要求默认 `$HOME/.job-agent`；自定义 `JOB_AGENT_HOME` 仅用于手动运行与注入控制器的隔离演练。首次部署也会启动监听，不是只安装文件；保留 `daily.enabled: false`，每日投递需另行授权。
+
 `scripts/deploy.py` 从指定的已提交版本构建 `~/.job-agent/runtime/<12位提交>/`，包含独立 `.venv`。默认使用本地 `origin/main`，不自动 fetch、pull 或切换主仓库。每日任务和监听共用 `runtime/current`，用原子 rename 切换软链接。需要 Python 3.10+、Git、uv；原生服务控制需要 macOS 用户 launchd。
 
 部署每日任务与监听时，两者必须使用同一套已审查的运行时。本说明描述部署机制；执行部署仍需先审查目标提交与停止其他写入者。
@@ -40,6 +42,8 @@ uv run --project mcp python scripts/deploy.py                       # 默认 ori
 不改 config.yaml、daily.yaml、daily.enabled、投递额度或任何密钥文件。已有 calendar、环境变量及每日任务临时 cap 参数会保留；首次安装才从合并配置读 hour/minute。不会因为重新部署开启每日任务。calendar 到达既定时间后仍按原有授权配置执行。
 
 监听启动器 `monitor-launch.py` 默认读取已配置的 token 环境变量；可通过 `JOB_AGENT_LOCAL_KEYS_FILE` 显式指定可选的本地密钥文件，环境变量优先。每日任务可使用 `daily-launch.py` 的私有 `daily.env.json`。部署本身不读取 vault 或输出凭据。启动器、Ego Lite 页面、平台登录和 TG 凭据须在自己的部署环境独立验收。
+
+监听和心跳启动器也复用通知模块的私有 `daily.env.json` 解析：进程环境 → 权限为 0600 的私有文件 → 可选旧密钥文件。私有文件存在但格式或权限错误时停止，不以 vault 回退掩盖配置错误。只把已配置 Telegram 通道需要的 token 传给监听子进程，不加载文件里的其他凭据。每日启动器会加载该文件的全部环境值，评分由启动后的进程环境取得 key。
 
 旧 install-daily.py/install-monitor.py 的可执行安装入口已停用，会提示改用 deploy.py；仅保留被既有测试使用的 plist/bootstrap 辅助函数。旧 watch 仍安装时，统一脚本会在停服务前拒绝执行，需要明确退役旧服务。
 

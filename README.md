@@ -4,6 +4,8 @@
 
 An MCP system for Claude Code / Codex to collect jobs, score saved JDs, prepare greetings and review applications on BOSS, Zhilian, Liepin and 51job. Reply monitoring can notify your own Telegram account. Live sending and daily automation are disabled by default; manual delivery requires a preview and your confirmation. A successful delivery requires an original-site receipt.
 
+**Installing on your own Mac? Start with the [complete Mac walkthrough (Chinese)](docs/mac-quickstart.md).** It covers persistent data, resume/model credentials, MCP registration, login, single-job review, Telegram and background services. The public distribution is `bmdy6/job-agent-mcp`; each owner runs an independent installation. Liepin formal resume delivery remains capability-blocked despite its existing adapter.
+
 <img src="docs/images/architecture.zh-CN.svg" alt="MCP and CLI route through services, engine, platforms, browser and SQLite storage" width="838">
 
 The [architecture guide](docs/en/architecture.md) describes the current layers. The diagram is a schematic, not a runtime screenshot; dashed routing is planned.
@@ -72,18 +74,18 @@ An initial `setup_check()` result of `ok: false` is normal. Its `missing` list c
 | `platform_sessions` | Log in yourself in the configured collection space; enable only the platforms you intend to use, then recheck. No selected sessions is unverified, not a failed installation. |
 | `scoring_credentials` | Set the environment variable named by `scoring.api_key_env` (default `OPENAI_API_KEY`), with `key_source: env`. If this stays missing, `setup_check` names the unset variable or the vault file it could not read. |
 | `resume` | Put your UTF-8 main resume at `scoring.resume_path`; the example uses `$JOB_AGENT_HOME/resume.md`. A configured path that is missing or empty is named in the `resume` reason. |
-| `experience` | Add your own Markdown files under `$JOB_AGENT_HOME/experience/` or use `experience_add`. |
+| `experience` | Optional: add your own Markdown files under `$JOB_AGENT_HOME/experience/` or use `experience_add`. Scoring can use the main resume alone. |
 
 `ego` may already pass when installed. Other missing items, such as `database` before initialization or a platform limit warning from a customized configuration, are reported separately. Local searches, offline previews and analytics remain available without browser sessions, resume or scoring credentials.
 
 ### First run: what an AI agent does and what you do
 
-Hand steps 1–4 to Codex or Claude Code, for example: "Install job-agent per the README and run setup_check until only logins are left."
+Hand installation to Codex or Claude Code, for example: "Follow the Mac walkthrough and check each stage. Wait for my login, paid API and sending authorization."
 
 1. Install uv and Ego Lite, clone the repository and register the MCP server.
 2. Create `JOB_AGENT_HOME`, copy `config.example.yaml` and set your target roles and cities.
 3. Add your main resume and experience files, and set the scoring key.
-4. Run `setup_check()` and fix items from the table above until only `platform_sessions` remains.
+4. Run `setup_check()` and verify configuration, database and the materials required for your chosen feature. Experience files are optional. The current `ego_spaces` check always reports unverified, including for running services; do not require every item to be green.
 
 Only you can do the last step:
 
@@ -91,7 +93,7 @@ Only you can do the last step:
 
 ## Configuration and workflow
 
-For a persistent installation, copy [config.example.yaml](config.example.yaml) into a new data directory as `config.yaml`, then review it. Back up existing configuration before editing. The full example includes browser monitoring settings; `setup_check()` can inspect sessions for those configured platforms. Keep the minimal Quick start configuration for a purely offline trial.
+For a new Mac installation use [mac-starter.yaml](examples/mac-starter.yaml) with the [walkthrough](docs/mac-quickstart.md). [config.example.yaml](config.example.yaml) is the full field reference and includes browser monitoring settings; `setup_check()` can inspect those configured sessions. Back up existing configuration before editing. Keep the minimal Quick start configuration for a purely offline trial.
 
 The example uses environment credentials. ai-vault is optional: existing explicit vault configurations remain compatible; a monitor launcher can optionally use a local key file via `JOB_AGENT_LOCAL_KEYS_FILE`, with environment credentials taking precedence. Legacy configurations without a scoring section keep their historical defaults. Set model names to ones your account can access. Delete `service_tier: priority` if your provider does not support that parameter.
 

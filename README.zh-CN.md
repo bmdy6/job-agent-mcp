@@ -4,6 +4,8 @@
 
 让 Claude Code / Codex 帮你求职的 MCP 系统：采集岗位、给已存 JD 评分、准备招呼语，在 BOSS、智联、猎聘和 51job 审核投递。回复监听可通知你自己的 Telegram。真实发送和每日自动化默认关闭；手动投递必须先预览、由你确认。只有拿到原站回执才算发送成功。
 
+**第一次在自己的 Mac 上安装：从[完整安装与使用教程](docs/mac-quickstart.md)开始。** 包含长期数据目录、简历与模型凭据、MCP 接入、本人登录、单岗位审核、Telegram 和后台任务。公开分发仓库为 `bmdy6/job-agent-mcp`；每个人独立运行，不共用维护者的账号和资料。猎聘正式简历投递当前仍受能力限制，不能据已有适配器推断可发送。
+
 <img src="docs/images/architecture.zh-CN.svg" alt="MCP 和 CLI 经 service、engine、platforms、browser 与 SQLite 编排" width="838">
 
 [架构说明](docs/ARCHITECTURE.md) 介绍当前分层。图是结构示意，不是运行截图；虚线路由为计划功能。
@@ -72,18 +74,18 @@ Ego Lite（[ego(lite)](https://lite.ego.app/)）是带任务空间 CLI `ego-brow
 | `platform_sessions` | 在配置的采集空间自行登录；只启用要用的平台，再检查。未选择会话是未验证，不代表安装失败。 |
 | `scoring_credentials` | 设置 `scoring.api_key_env` 指定的环境变量（默认 `OPENAI_API_KEY`），使用 `key_source: env`。仍缺失时，`setup_check` 会写出未设置的变量名，或读不到的 vault 文件路径。 |
 | `resume` | 在 `scoring.resume_path` 放 UTF-8 主简历，示例为 `$JOB_AGENT_HOME/resume.md`。路径已配置但文件缺失或为空时，`resume` 原因会写出解析后的路径。 |
-| `experience` | 在 `$JOB_AGENT_HOME/experience/` 添加自己的 Markdown 经历，或调用 `experience_add`。 |
+| `experience` | 可选补充：在 `$JOB_AGENT_HOME/experience/` 添加自己的 Markdown 经历，或调用 `experience_add`；只有主简历也能评分。 |
 
 已安装时 `ego` 可能通过。未初始化时的 `database`、自定义配置的平台上限警告等会另行列出。没有浏览器会话、简历或评分凭据，仍可使用本地搜索、离线预览和统计。
 
 ### 首次使用：哪些交给 AI，哪些要你本人做
 
-前四步可以交给 Codex 或 Claude Code，跟它说一句「按 README 装好 job-agent，跑 setup_check 直到只剩登录」就行：
+安装配置可以交给 Codex 或 Claude Code，跟它说「按 Mac 完整教程安装，分阶段检查；登录、付费和发送等我确认」：
 
 1. 安装 uv 和 Ego Lite，克隆仓库，注册 MCP。
 2. 新建 `JOB_AGENT_HOME`，复制 `config.example.yaml`，按你的岗位方向和城市改好。
 3. 放主简历、写经历、设置评分 key。
-4. 跑 `setup_check()`，按上表补到只剩 `platform_sessions`。
+4. 跑 `setup_check()`，核对配置、数据库及所需功能的材料。`experience` 可选；`ego_spaces` 当前固定显示未验证，不能要求所有项全绿或据此判断后台离线。
 
 最后一步只能你本人做：
 
@@ -91,7 +93,7 @@ Ego Lite（[ego(lite)](https://lite.ego.app/)）是带任务空间 CLI `ego-brow
 
 ## 配置与使用流程
 
-长期使用时，将 [config.example.yaml](config.example.yaml) 复制到新数据目录的 `config.yaml`，再逐项检查；修改已有配置前先备份。完整示例包含浏览器监听设置，`setup_check()` 可能检查这些平台的会话。纯离线试用保留快速开始中的最小配置。
+新 Mac 长期安装先使用 [mac-starter.yaml](examples/mac-starter.yaml) 和[完整教程](docs/mac-quickstart.md)。[config.example.yaml](config.example.yaml) 是完整字段参考，包含浏览器监听设置，`setup_check()` 可能检查这些平台的会话。修改已有配置前先备份；纯离线试用保留快速开始中的最小配置。
 
 示例默认从环境变量读密钥。ai-vault 可选，已有显式 vault 配置仍兼容；监听启动器可通过 `JOB_AGENT_LOCAL_KEYS_FILE` 显式指定可选的本地密钥文件，环境变量优先。没有评分段的旧配置保留历史默认值。模型名换成自己账号可用的模型；服务不支持该参数时，删除 `service_tier: priority`。
 

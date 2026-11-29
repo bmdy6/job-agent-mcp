@@ -2,6 +2,8 @@
 
 [English](en/usage.md)
 
+首次在自己的 Mac 上安装，请按[从零开始教程](mac-quickstart.md)顺序操作；本页是工具参考。需要本地凭据文件的 MCP 用户使用教程中的启动包装器；下面的直接注册方式需要客户端进程已取得评分环境变量。
+
 唯一后端为 `engine.backend: own`，所有业务数据在 `~/.job-agent/jobs.sqlite3`。MCP、CLI 共用 service；平台页面只由适配器和 Ego Lite 驱动访问。TG 当前是通知出口，指令入口计划中。
 
 ## 注册到 Codex / Claude Code
