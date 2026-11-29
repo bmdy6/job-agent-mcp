@@ -317,6 +317,24 @@ class DailyRoundTest(DailyQueueTest):
         self.assertTrue(calls)
 
 
+    def test_platform_busy_is_deferred_not_failed(self):
+        import os
+        from unittest.mock import patch
+        from job_agent.service.daily import daily_once
+        from unittest.mock import Mock
+        from job_agent.service.delivery_report import render
+        collect=lambda:{'platforms':{'boss':{'error':'platform_busy'}},'failed':1}
+        confirm=Mock()
+        self.job('old')
+        with patch.dict(os.environ,{'JOB_AGENT_HOME':self.tmp.name}):
+            r=daily_once(config=self.cfg,collect_fn=collect,confirm_fn=confirm)
+        confirm.assert_not_called()
+        self.assertEqual(r['delivery']['boss']['stop_reason'],'platform_busy')
+        self.assertEqual(r['status'],'deferred')
+        title,text=render(r['delivery'],state=r['status'])
+        self.assertNotIn('出错',title)
+        self.assertIn('平台正忙，稍后继续',text)
+
     def test_collection_daily_page_limit_does_not_block_delivery(self):
         import os
         from unittest.mock import patch

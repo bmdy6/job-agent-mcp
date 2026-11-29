@@ -121,6 +121,9 @@ def delivery_checkpoint(store, result, config):
 
 # Both only mean collection ended early today; saved jobs stay deliverable.
 NON_BLOCKING_COLLECTION_ERRORS = frozenset({'collection_timeout', 'daily_limit'})
+# Another worker (usually the monitor) held the platform lock. The platform is
+# skipped this round and resumes on the next periodic trigger; it is not an error.
+BUSY_COLLECTION_ERRORS = frozenset({'platform_busy'})
 
 
 def delivery_message(report):
@@ -275,7 +278,8 @@ def _daily_once(*, result, previous, config=None, max_per_platform=None, collect
                     for p in blocked:
                         stats=result['delivery'][p]
                         stats['stop_reason']=('risk_control_paused' if p in paused else cooling[p] if p in cooling
-                                              else resume_blocks.get(p,'collection_error_or_previous_batch_stop'))
+                                              else resume_blocks.get(p) or ('platform_busy' if result['collection'].get('platforms',{}).get(p,{}).get('error') in BUSY_COLLECTION_ERRORS
+                                                                            else 'collection_error_or_previous_batch_stop'))
                         if p in resume_blocks:
                             stats['resume_block_reason']=resume_blocks[p]
                     for stage in ('old','new'):
@@ -382,13 +386,15 @@ def _daily_once(*, result, previous, config=None, max_per_platform=None, collect
                         result['followup']={**followups,'items':[{k:v for k,v in item.items() if k!='message'} for item in followups['items']]}
                 summarize(result,config)
                 retry_errors=[s.get('error') for s in result['collection'].get('platforms',{}).values()
-                              if s.get('error') and s.get('error') not in NON_BLOCKING_COLLECTION_ERRORS
+                              if s.get('error') and s.get('error') not in NON_BLOCKING_COLLECTION_ERRORS | BUSY_COLLECTION_ERRORS
                               and s.get('error') not in {'risk_control','risk_control_paused','login_required','login_paused'}]
                 if result['collection'].get('busy') or result['collection'].get('stopped'):
                     retry_errors.append('collection_busy_or_stopped')
                 retry_pending=any((r.status==Status.FAILED and r.reason==Reason.PRECHECK_ERROR) or (r.status==Status.SKIPPED and r.reason==Reason.NOT_STARTED) or r.status==Status.PENDING and r.reason.value not in
                     {'daily_limit','risk_control','disabled','resume_flow_unverified','resume_attachment_required'}
                     for r in store.records() if store.identity(r.job).get('id') in result.get('selected',[]))
+                if any(s.get('error') in BUSY_COLLECTION_ERRORS for s in result['collection'].get('platforms',{}).values()):
+                    retry_pending=True
                 if config.daily.deliver_enabled and any(v=='unverified_cooldown' for v in cooling.values()):
                     # Not finished: the cooled platform resumes on the next periodic trigger.
                     retry_pending=True
