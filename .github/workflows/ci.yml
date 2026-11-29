@@ -1,0 +1,53 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  offline:
+    name: Offline (${{ matrix.os }}, Python ${{ matrix.python }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            python: '3.10'
+          - os: macos-latest
+            python: '3.13'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      JOB_AGENT_TESTING: '1'
+    steps:
+      - name: Initialize isolated job data directory
+        run: |
+          job_agent_ci_home=$(mktemp -d "$RUNNER_TEMP/job-agent-ci.XXXXXX")
+          printf 'JOB_AGENT_HOME=%s\n' "$job_agent_ci_home" >> "$GITHUB_ENV"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0d8abe699bfb85fec6de9f7adb5ae17292296ff # v6
+        with:
+          version: '0.9.18'
+          enable-cache: false
+      - name: Install frozen dependencies
+        run: uv sync --project mcp --frozen --python '${{ matrix.python }}'
+      - name: Validate example configuration in temporary home
+        run: uv run --project mcp --frozen python .github/scripts/check_example_config.py
+      - name: Offline unit tests
+        run: uv run --project mcp --frozen python -m unittest discover -s mcp/tests -t mcp -q
+      - name: CI safety tests and documentation links
+        run: |
+          uv run --project mcp --frozen python -m unittest discover -s .github/tests -v
+          uv run --project mcp --frozen python .github/scripts/check_docs.py
+          uv run --project mcp --frozen python .github/scripts/check_public_hygiene.py
+      - name: Offline demo
+        run: uv run --project mcp --frozen python examples/offline-demo.py
+      - name: Build wheel and sdist
+        run: uv build --project mcp --out-dir dist
