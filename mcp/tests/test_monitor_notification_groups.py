@@ -1,0 +1,335 @@
+"""Legacy reply groups must prove completeness without replaying successful parts."""
+import json
+import unittest
+from unittest.mock import patch
+
+import test_monitor_notification_channels as channels
+from job_agent.monitor.notifications import poll_replies
+from job_agent.monitor.receipts import digest
+
+
+class ReplyGroupTests(unittest.TestCase):
+    setUp = channels.ReplyChannelTests.setUp
+    add_reply = channels.ReplyChannelTests.add_reply
+    response = channels.ReplyChannelTests.response
+    old_title = '历史标题'
+    old_prefix = '历史元数据\n\nHR 回复：\n'
+    old_url = 'https://example.invalid/original'
+
+    def legacy(self, body, indices=(0,), *, states=None, draft=None, draft_time=None, cached_text=None, cache=True):
+        self.config.notify.channels = {'tg': self.config.notify.channels['tg']}
+        self.add_reply(body)
+        if draft is not None and cache:
+            record = {'text': draft if cached_text is None else cached_text}
+            if draft_time is not None:
+                record['time'] = draft_time
+            self.store.append_event(record, source_key='reply-draft:' + str(self.store.list_replies()[0]['id']))
+        # Deliberately create the old 1400 UTF-16 sequence without new metadata.
+        full = body if draft is None else body + '\n\n建议回复（未发送）：\n' + draft
+        chunks, current, units = [], '', 0
+        for char in full:
+            size = len(char.encode('utf-16-le')) // 2
+            if units + size > 1400:
+                chunks.append(current)
+                current, units = '', 0
+            current += char
+            units += size
+        chunks.append(current)
+        root = 'reply:reply:' + digest('boss', 'fixture:reply') + ':'
+        for index in indices:
+            ident = self.store.enqueue_notification(root + str(index) + ':tg', 'tg', self.old_title,
+                self.old_prefix + chunks[index], self.old_url, kind='reply')
+            state = (states or {}).get(index, 'sent')
+            if state != 'pending':
+                self.store.notification_result(ident, state == 'sent', '' if state == 'sent' else 'api_error')
+        return chunks
+
+    def run_offline(self):
+        with patch('job_agent.service.draft_reply.suggest', side_effect=AssertionError('Legacy recovery must not generate drafts')), \
+             patch('job_agent.notify.send_one', return_value={'success': True}) as send:
+            result = poll_replies(self.store, self.config)
+        return result, send
+
+    def manifest(self):
+        root = next(n for n in self.store.notifications() if n['dedupe_key'].endswith(':0:tg'))
+        return json.loads(root['receipt']).get('reply_group')
+
+    def test_partial_sent_prefix_recovers_missing_parts_from_frozen_metadata(self):
+        chunks = self.legacy('甲' * 1400 + '乙' * 1400 + '😀' * 60)
+        original = self.store.notifications()[0]
+        self.store.upsert_job(platform='boss', platform_job_id='fixture', company='新公司',
+                              title='新岗位' * 30, url='https://example.invalid/changed')
+        result, send = self.run_offline()
+        self.assertEqual(result['sent'], 2)
+        self.assertEqual([call.args[1:4] for call in send.call_args_list],
+            [(self.old_title, self.old_prefix + chunk, self.old_url) for chunk in chunks[1:]])
+        self.assertEqual(self.store.notifications()[0]['attempts'], original['attempts'])
+        self.assertEqual(self.store.notifications()[0]['sent_at'], original['sent_at'])
+        self.assertEqual(self.manifest()['count'], len(chunks))
+        again, repeated = self.run_offline()
+        self.assertEqual(again['sent'], 0)
+        repeated.assert_not_called()
+
+    def test_legacy_hole_and_failed_part_are_recovered_without_replaying_sent(self):
+        chunks = self.legacy('a' * 1400 + 'b' * 1400 + 'c' * 50, indices=(0, 2), states={2: 'failed'})
+        original = {n['dedupe_key']: n for n in self.store.notifications()}
+        result, send = self.run_offline()
+        self.assertEqual(result['sent'], 2)
+        self.assertEqual({call.args[2] for call in send.call_args_list}, {self.old_prefix + c for c in chunks[1:]})
+        after = {n['dedupe_key']: n for n in self.store.notifications()}
+        for key, row in original.items():
+            self.assertEqual(after[key]['attempts'], row['attempts'] + int(row['status'] != 'sent'))
+        self.assertEqual(self.manifest()['count'], 3)
+
+    def test_complete_old_single_part_is_marked_complete_without_network(self):
+        self.legacy('这条回复本来就是完整单片。')
+        before = self.store.notifications()[0]
+        result, send = self.run_offline()
+        self.assertEqual(result['failed'], 0)
+        send.assert_not_called()
+        self.assertEqual(self.manifest()['count'], 1)
+        self.assertEqual(self.store.notifications()[0]['attempts'], before['attempts'])
+
+    def test_unmatched_legacy_content_is_observable_without_private_text(self):
+        self.legacy('PRIVATE original body')
+        self.store.connection.execute('UPDATE replies SET body=?', ('changed content',))
+        with self.assertLogs('job_agent.monitor.notifications', level='WARNING') as logs:
+            result, send = self.run_offline()
+        self.assertEqual(result['failed'], 1)
+        self.assertEqual(result['sent'], 0)
+        send.assert_not_called()
+        receipt = json.loads(self.store.notifications()[0]['receipt'])
+        self.assertEqual(receipt['reply_group_error'], 'legacy_group_unverified')
+        message = ' '.join(logs.output)
+        self.assertIn('manual_review_required', message)
+        for private in ('PRIVATE', self.old_title, self.old_url, 'changed content'):
+            self.assertNotIn(private, message)
+
+    def test_ambiguous_cached_draft_does_not_guess_missing_tail(self):
+        self.legacy('x' * 3000, draft='已有缓存草稿')
+        result, send = self.run_offline()
+        self.assertEqual(result['failed'], 1)
+        send.assert_not_called()
+        self.assertEqual(json.loads(self.store.notifications()[0]['receipt'])['reply_group_error'], 'legacy_group_unverified')
+
+    def test_unique_cached_draft_can_be_proven_from_frozen_part(self):
+        chunks = self.legacy('短回复', draft='缓存草稿' * 500)
+        result, send = self.run_offline()
+        self.assertEqual(result['failed'], 0)
+        self.assertEqual(result['sent'], len(chunks) - 1)
+        self.assertEqual([call.args[2] for call in send.call_args_list], [self.old_prefix + c for c in chunks[1:]])
+
+    def test_new_manifest_is_atomic_with_complete_group_and_not_a_delivery_receipt(self):
+        self.config.notify.channels = {'tg': self.config.notify.channels['tg']}
+        self.add_reply('新回复' * 1200)
+        with patch('job_agent.notify.send_one', side_effect=RuntimeError('interruption')):
+            with self.assertRaises(RuntimeError):
+                poll_replies(self.store, self.config)
+        rows = self.store.notifications()
+        self.assertGreater(len(rows), 1)
+        self.assertEqual(self.manifest()['count'], len(rows))
+        self.assertEqual({n['status'] for n in rows}, {'pending'})
+        self.assertEqual({n['attempts'] for n in rows}, {0})
+
+    def test_manifest_failure_rolls_back_all_new_parts_before_network(self):
+        self.config.notify.channels = {'tg': self.config.notify.channels['tg']}
+        self.add_reply('新回复' * 1200)
+        with patch.object(self.store, 'notification_receipt', create=True, side_effect=RuntimeError('storage failure')), \
+             patch('job_agent.notify.send_one') as send:
+            with self.assertRaises(RuntimeError):
+                poll_replies(self.store, self.config)
+        self.assertEqual(self.store.notifications(), [])
+        send.assert_not_called()
+
+    def test_legacy_recovery_transaction_failure_preserves_original_rows(self):
+        self.legacy('a' * 1400 + 'b' * 1400 + 'c' * 50)
+        before = self.store.notifications()
+        enqueue = self.store.enqueue_notification
+        calls = []
+        def fail_second(*args, **kwargs):
+            calls.append(args)
+            if len(calls) == 2:
+                raise RuntimeError('storage failure')
+            return enqueue(*args, **kwargs)
+        with patch.object(self.store, 'enqueue_notification', side_effect=fail_second), \
+             patch('job_agent.notify.send_one') as send:
+            with self.assertRaises(RuntimeError):
+                poll_replies(self.store, self.config)
+        self.assertEqual(self.store.notifications(), before)
+        send.assert_not_called()
+
+    def test_corrupt_manifest_or_missing_manifest_part_never_sends_guessed_content(self):
+        self.config.notify.channels = {'tg': self.config.notify.channels['tg']}
+        self.add_reply('回复正文' * 900)
+        with patch('job_agent.notify.send_one', side_effect=RuntimeError('interruption')):
+            with self.assertRaises(RuntimeError):
+                poll_replies(self.store, self.config)
+        rows = self.store.notifications()
+        root = rows[0]
+        self.store.connection.execute('DELETE FROM notifications WHERE id=?', (rows[-1]['id'],))
+        result, send = self.run_offline()
+        self.assertEqual(result['failed'], 1)
+        send.assert_not_called()
+        self.assertEqual(json.loads(self.store.notifications()[0]['receipt'])['reply_group_error'], 'group_manifest_invalid')
+        self.assertEqual(self.store.notifications()[0]['attempts'], 0)
+
+    def test_legacy_missing_first_part_can_restore_exact_body_without_replaying_tail(self):
+        chunks = self.legacy('a' * 1400 + 'b' * 1400 + 'c' * 30, indices=(1, 2))
+        before = self.store.notifications()
+        result, send = self.run_offline()
+        self.assertEqual(result['sent'], 1)
+        self.assertEqual(send.call_args.args[2], self.old_prefix + chunks[0])
+        self.assertEqual(self.manifest()['count'], 3)
+        after = {n['id']: n for n in self.store.notifications()}
+        for row in before:
+            self.assertEqual(after[row['id']]['attempts'], row['attempts'])
+            self.assertEqual(after[row['id']]['sent_at'], row['sent_at'])
+
+    def test_inconsistent_legacy_metadata_is_not_combined_into_a_guessed_group(self):
+        self.legacy('a' * 1400 + 'b' * 1400 + 'c' * 30, indices=(0, 2))
+        self.store.connection.execute('UPDATE notifications SET title=? WHERE dedupe_key LIKE ?',
+                                      ('different historical title', '%:2:tg'))
+        result, send = self.run_offline()
+        self.assertEqual(result['failed'], 1)
+        send.assert_not_called()
+        self.assertEqual(len(self.store.notifications()), 2)
+
+    def test_invalid_manifest_json_count_or_payload_is_persistently_blocked(self):
+        self.config.notify.channels = {'tg': self.config.notify.channels['tg']}
+        self.add_reply('回复正文' * 900)
+        with patch('job_agent.notify.send_one', side_effect=RuntimeError('interruption')):
+            with self.assertRaises(RuntimeError):
+                poll_replies(self.store, self.config)
+        original = self.store.notifications()[0]
+        receipt = json.loads(original['receipt'])
+        bad_count = {**receipt, 'reply_group': {**receipt['reply_group'], 'count': 999}}
+        cases = [('invalid JSON', '{', original['body']),
+                 ('count mismatch', json.dumps(bad_count), original['body']),
+                 ('frozen payload changed', original['receipt'], 'changed bytes')]
+        for label, encoded, body in cases:
+            with self.subTest(reason=label):
+                self.store.connection.execute('UPDATE notifications SET receipt=?,body=? WHERE id=?',
+                                              (encoded, body, original['id']))
+                result, send = self.run_offline()
+                self.assertEqual(result['failed'], 1)
+                send.assert_not_called()
+                self.assertEqual(json.loads(self.store.notifications()[0]['receipt'])['reply_group_error'], 'group_manifest_invalid')
+                again, retried = self.run_offline()
+                self.assertEqual(again['failed'], 1)
+                retried.assert_not_called()
+
+    def test_recovery_manifest_storage_failure_rolls_back_new_parts_and_original_receipts(self):
+        self.legacy('a' * 1400 + 'b' * 1400 + 'c' * 30)
+        before = self.store.notifications()
+        with patch.object(self.store, 'notification_receipt', side_effect=RuntimeError('manifest storage failure')), \
+             patch('job_agent.notify.send_one') as send:
+            with self.assertRaises(RuntimeError):
+                poll_replies(self.store, self.config)
+        self.assertEqual(self.store.notifications(), before)
+        send.assert_not_called()
+
+    def test_legacy_sent_wecom_utf16_fragment_that_may_have_been_truncated_is_not_trusted(self):
+        wecom = self.config.notify.channels['wecom']
+        self.legacy('甲' * 1400 + '乙' * 100)
+        # Older storage can retain the full 1400-UTF16 fragment even though a
+        # successful WeCom request contained only the adapter's byte-limited text.
+        self.config.notify.channels = {'tg': wecom}
+        before = self.store.notifications()[0]
+        self.assertGreater(len((before['title'] + '\n\n' + before['body'] + '\n\n' + before['url']).encode('utf-8')), 4096)
+        result, send = self.run_offline()
+        self.assertEqual(result['failed'], 1)
+        self.assertEqual(result['sent'], 0)
+        send.assert_not_called()
+        row = self.store.notifications()[0]
+        self.assertEqual(row['attempts'], before['attempts'])
+        self.assertEqual(row['status'], 'sent')
+        self.assertEqual(row['sent_at'], before['sent_at'])
+        self.assertNotIn('reply_group', json.loads(row['receipt']))
+        self.assertEqual(json.loads(row['receipt'])['reply_group_error'], 'legacy_group_unverified')
+        self.assertEqual(len(self.store.notifications()), 1)
+
+
+    def test_later_draft_with_matching_frozen_prefix_cannot_supply_a_new_tail(self):
+        common = '共同前缀' * 600
+        self.legacy('短回复', draft=common + '原尾', cached_text=common + '新尾',
+                    draft_time='2099-01-01T00:00:00+00:00')
+        before = self.store.notifications()[0]
+        result, send = self.run_offline()
+        self.assertEqual(result['failed'], 1)
+        self.assertEqual(result['sent'], 0)
+        send.assert_not_called()
+        after = self.store.notifications()[0]
+        self.assertEqual(len(self.store.notifications()), 1)
+        self.assertEqual(after['attempts'], before['attempts'])
+        self.assertEqual(after['sent_at'], before['sent_at'])
+        self.assertEqual(json.loads(after['receipt'])['reply_group_error'], 'legacy_group_unverified')
+        self.assertNotIn('reply_group', json.loads(after['receipt']))
+
+    def assert_unreliable_cache_time_is_rejected(self, time_text):
+        self.legacy('短回复', draft='缓存草稿' * 600, draft_time=time_text)
+        result, send = self.run_offline()
+        self.assertEqual(result['failed'], 1)
+        send.assert_not_called()
+        self.assertNotIn('reply_group', json.loads(self.store.notifications()[0]['receipt']))
+
+    def test_cache_without_timezone_is_not_historical_evidence(self):
+        self.assert_unreliable_cache_time_is_rejected('2020-01-01T00:00:00')
+
+    def test_cache_with_invalid_time_is_not_historical_evidence(self):
+        self.assert_unreliable_cache_time_is_rejected('invalid time')
+
+    def test_cache_provenance_compares_aware_instants_instead_of_strings(self):
+        chunks = self.legacy('短回复', draft='缓存草稿' * 600,
+                             draft_time='2020-01-01T08:00:00+08:00')
+        # Same instant as the cache, represented in UTC rather than +08:00.
+        self.store.connection.execute('UPDATE notifications SET created_at=?', ('2020-01-01T00:00:00Z',))
+        result, send = self.run_offline()
+        self.assertEqual(result['failed'], 0)
+        self.assertEqual(result['sent'], len(chunks) - 1)
+        self.assertEqual([call.args[2] for call in send.call_args_list], [self.old_prefix + c for c in chunks[1:]])
+
+    def test_cache_must_predate_the_earliest_frozen_part(self):
+        self.legacy('短回复', draft='缓存草稿' * 900, indices=(0, 2),
+                    draft_time='2020-01-01T00:00:00+00:00')
+        rows = self.store.notifications()
+        self.store.connection.execute('UPDATE notifications SET created_at=? WHERE id=?',
+                                      ('2021-01-01T00:00:00+00:00', rows[0]['id']))
+        self.store.connection.execute('UPDATE notifications SET created_at=? WHERE id=?',
+                                      ('2019-01-01T00:00:00+00:00', rows[1]['id']))
+        result, send = self.run_offline()
+        self.assertEqual(result['failed'], 1)
+        send.assert_not_called()
+        self.assertEqual(len(self.store.notifications()), 2)
+
+    def test_raw_reply_proof_still_works_when_unrelated_cache_time_is_unreliable(self):
+        self.legacy('原始短回复')
+        self.store.append_event({'text': '不能用于历史的缓存', 'time': 'invalid'},
+            source_key='reply-draft:' + str(self.store.list_replies()[0]['id']))
+        result, send = self.run_offline()
+        self.assertEqual(result['failed'], 0)
+        send.assert_not_called()
+        self.assertEqual(self.manifest()['count'], 1)
+
+    def test_new_channel_draft_does_not_become_evidence_for_existing_legacy_group(self):
+        hook = self.config.notify.channels['hook']
+        common = '共同前缀' * 600
+        self.legacy('短回复', draft=common + '原尾', cache=False)
+        original = self.store.notifications()[0]
+        self.config.notify.channels['hook'] = hook
+        self.config.notify.draft_reply = True
+        def draft_for_new_channel(store, reply, config, **kwargs):
+            text = common + '新尾'
+            store.append_event({'text': text, 'time': '2099-01-01T00:00:00+00:00'},
+                               source_key='reply-draft:' + str(reply['id']))
+            return {'text': text}
+        with patch('job_agent.service.draft_reply.suggest', side_effect=draft_for_new_channel), \
+             patch('job_agent.notify.send_one', return_value={'success': True}) as send:
+            result = poll_replies(self.store, self.config)
+        self.assertEqual(result['failed'], 1)
+        self.assertGreater(result['sent'], 0)  # The fresh channel owns its own new group.
+        self.assertTrue(all(call.args[0].type == 'webhook' for call in send.call_args_list))
+        legacy = self.store.notifications(channel='tg')
+        self.assertEqual(len(legacy), 1)
+        self.assertEqual(legacy[0]['attempts'], original['attempts'])
+        self.assertNotIn('reply_group', json.loads(legacy[0]['receipt']))
+        self.assertEqual(json.loads(legacy[0]['receipt'])['reply_group_error'], 'legacy_group_unverified')

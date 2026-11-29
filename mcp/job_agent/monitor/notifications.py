@@ -1,10 +1,14 @@
 """Persist per-channel, per-chunk receipts in the owned notification outbox."""
 import json
+import logging
 import time
 from datetime import datetime, timezone
 import job_agent.notify as notify
 from job_agent.monitor.repository import monitor_jobs
 from job_agent.monitor.receipts import digest
+from job_agent.monitor.notification_groups import prepare_group, GroupError
+
+log = logging.getLogger(__name__)
 
 
 def poll_replies(store, config, *, wait_for_classification=False):
@@ -61,8 +65,14 @@ def poll_replies(store, config, *, wait_for_classification=False):
                 result['suppressed'] += 1
                 continue
             key = 'reply:' + digest(*identity)
+            def existing_group(name):
+                prefix, suffix = 'reply:' + key + ':', ':' + name
+                return [entry for entry in store.notifications(channel=name)
+                        if entry['kind'] == 'reply' and entry['dedupe_key'].startswith(prefix)
+                        and entry['dedupe_key'].endswith(suffix)]
+            existing = {name: existing_group(name) for name in channels}
             body = reply['body']
-            if not is_status:
+            if not is_status and any(not entries for entries in existing.values()):
                 from job_agent.service.draft_reply import suggest
                 draft = suggest(store,reply,config,job=job,category=category)
                 if draft:
@@ -91,45 +101,22 @@ def poll_replies(store, config, *, wait_for_classification=False):
                 text_prefix += '\n'
             else:
                 text_prefix += ('需本人决定是否接受。\n' if invitation else '') + '\nHR 回复：\n'
-            overhead = title[:100] + '\n\n' + text_prefix + ('\n\n' + link if link else '')
             for name, channel in channels.items():
                 prefix, suffix = 'reply:' + key + ':', ':' + name
-                def group():
-                    return [entry for entry in store.notifications(channel=name)
-                            if entry['kind'] == 'reply' and entry['dedupe_key'].startswith(prefix)
-                            and entry['dedupe_key'].endswith(suffix)]
-                entries = group()
-                if not entries:
-                    # Telegram's historical 1400 UTF-16 chunks retain their
-                    # receipt keys. WeCom bounds the full payload in UTF-8 bytes.
-                    encoding = 'utf-8' if channel.type == 'webhook' and channel.format == 'wecom' else 'utf-16-le'
-                    unit = 1 if encoding == 'utf-8' else 2
-                    # Keep boundaries stable with or without an observed run.
-                    run_suffix = '\n\n运行编号：' + '0' * 8
-                    budget = 4096 - len((overhead + run_suffix).encode(encoding)) // unit
-                    limit = 1400 if encoding == 'utf-16-le' else budget
-                    sizes = [len(character.encode(encoding)) // unit for character in body]
-                    if budget <= 0 or any(size > min(limit, budget) for size in sizes):
-                        result['failed'] += 1
-                        continue
-                    chunks, chunk, units = [], [], 0
-                    for character, size in zip(body, sizes):
-                        if units + size > limit:
-                            chunks.append(''.join(chunk))
-                            chunk, units = [], 0
-                        chunk.append(character)
-                        units += size
-                    chunks.append(''.join(chunk))
-                    if any(len(chunk.encode(encoding)) // unit > budget for chunk in chunks):
-                        result['failed'] += 1
-                        continue
-                    # Freeze the complete group before any network I/O. A failed
-                    # chunk must not be repartitioned after metadata/drafts change.
-                    with store.transaction():
-                        for index, chunk in enumerate(chunks):
-                            store.enqueue_notification(prefix + str(index) + suffix,
-                                name, title, text_prefix + chunk, link or None, kind='reply')
-                    entries = group()
+                try:
+                    entries = prepare_group(store, existing[name], prefix=prefix, suffix=suffix,
+                        name=name, channel=channel, title=title, text_prefix=text_prefix,
+                        body=body, url=link or None, reply=reply, is_status=is_status)
+                except GroupError as error:
+                    result['failed'] += 1
+                    anchor = next((entry['id'] for entry in existing[name]
+                                   if entry['dedupe_key'] == prefix + '0' + suffix),
+                                  existing[name][0]['id'] if existing[name] else None)
+                    if anchor is not None:
+                        store.notification_receipt(anchor, {'reply_group_error': error.reason})
+                    log.warning('reply notification group failed channel=%s notification_id=%s reason=%s action=manual_review_required',
+                                name, anchor, error.reason)
+                    continue
                 for entry in entries:
                     if entry['status'] == 'sent':
                         result['skipped'] += 1

@@ -1,0 +1,152 @@
+"""Frozen reply fragments; manifests prove persistence, never provider delivery."""
+import hashlib
+import json
+from datetime import datetime, timezone
+
+
+class GroupError(ValueError):
+    def __init__(self, reason):
+        self.reason = reason
+        super().__init__(reason)
+
+
+def payloads(body, title, text_prefix, url, encoding):
+    unit = 1 if encoding == 'utf-8' else 2
+    overhead = title[:100] + '\n\n' + text_prefix + ('\n\n' + url if url else '')
+    overhead += '\n\n运行编号：' + '0' * 8
+    budget = 4096 - len(overhead.encode(encoding)) // unit
+    limit = 1400 if encoding == 'utf-16-le' else budget
+    sizes = [len(c.encode(encoding)) // unit for c in body]
+    if budget <= 0 or any(size > min(limit, budget) for size in sizes):
+        return None
+    chunks, chunk, units = [], [], 0
+    for char, size in zip(body, sizes):
+        if units + size > limit:
+            chunks.append(''.join(chunk))
+            chunk, units = [], 0
+        chunk.append(char)
+        units += size
+    chunks.append(''.join(chunk))
+    if any(len(c.encode(encoding)) // unit > budget for c in chunks):
+        return None
+    return [(title, text_prefix + c, url) for c in chunks]
+
+
+def manifest(parts):
+    raw = json.dumps(parts, ensure_ascii=False, separators=(',', ':')).encode()
+    return {'version': 1, 'count': len(parts), 'sha256': hashlib.sha256(raw).hexdigest()}
+
+
+def _aware_instant(value):
+    # Normalize Z explicitly for Python 3.10; never use the machine's timezone.
+    stamp = datetime.fromisoformat(value.replace('Z', '+00:00'))
+    if stamp.tzinfo is None or stamp.utcoffset() is None:
+        raise ValueError('Unknown timezone')
+    return stamp.astimezone(timezone.utc)
+
+
+def _legacy_parts(store, indexed, reply, is_status):
+    template = next(iter(indexed.values()))
+    title, url = template['title'], template['url']
+    if is_status:
+        body = '原站没有正文；首次抓取可能是已有状态。'
+        if not template['body'].endswith(body):
+            raise GroupError('legacy_group_unverified')
+        text_prefix = template['body'][:-len(body)]
+        bodies = [body]
+    else:
+        head, marker, _ = template['body'].partition('HR 回复：\n')
+        if not marker:
+            raise GroupError('legacy_group_unverified')
+        text_prefix = head + marker
+        bodies = [reply['body']]
+        # This immutable cache is the only draft evidence consulted. Never call
+        # suggest/model: a new draft cannot prove a historical notification.
+        row = store.connection.execute('SELECT summary,occurred_at FROM events WHERE source_key=?',
+                                       ('reply-draft:' + str(reply['id']),)).fetchone()
+        if row:
+            try:
+                earliest = min(_aware_instant(entry['created_at']) for entry in indexed.values())
+                if _aware_instant(row[1]) > earliest:
+                    raise ValueError('Cache postdates the frozen group')
+                draft = json.loads(row[0])
+                if isinstance(draft, dict) and isinstance(draft.get('text'), str) and draft['text']:
+                    bodies.append(reply['body'] + '\n\n建议回复（未发送）：\n' + draft['text'])
+            except (ValueError, TypeError, AttributeError, OverflowError):
+                # Unreliable provenance cannot supply a missing historical tail.
+                # The raw reply can still prove a unique candidate independently.
+                pass
+    candidates = set()
+    # Pre-manifest versions used fixed Telegram chunks or byte-budgeted WeCom
+    # chunks. Infer from frozen bytes, never from a possibly changed config.
+    for body in bodies:
+        for encoding in ('utf-16-le', 'utf-8'):
+            parts = payloads(body, title, text_prefix, url, encoding)
+            if parts is not None and all(index < len(parts) and
+                    parts[index] == (entry['title'], entry['body'], entry['url'])
+                    for index, entry in indexed.items()):
+                candidates.add(tuple(parts))
+    if len(candidates) != 1:
+        raise GroupError('legacy_group_unverified')
+    return list(candidates.pop())
+
+
+def prepare_group(store, entries, *, prefix, suffix, name, channel,
+                  title, text_prefix, body, url, reply, is_status):
+    indexed = {}
+    for entry in entries:
+        index = entry['dedupe_key'][len(prefix):-len(suffix)]
+        try:
+            if not index.isascii() or not index.isdecimal() or str(int(index)) != index:
+                raise ValueError()
+            indexed[int(index)] = entry
+        except ValueError:
+            raise GroupError('group_manifest_invalid') from None
+    if entries:
+        try:
+            receipts = {index: json.loads(entry['receipt']) for index, entry in indexed.items()}
+            if any(not isinstance(receipt, dict) for receipt in receipts.values()):
+                raise ValueError()
+            marked = [index for index, receipt in receipts.items() if 'reply_group' in receipt]
+            if marked:
+                if marked != [0]:
+                    raise ValueError()
+                actual = receipts[0]['reply_group']
+                parts = [(indexed[i]['title'], indexed[i]['body'], indexed[i]['url'])
+                         for i in range(len(indexed))]
+                if (not isinstance(actual, dict) or type(actual.get('version')) is not int
+                        or type(actual.get('count')) is not int or actual != manifest(parts)):
+                    raise ValueError()
+                if receipts[0].get('reply_group_error'):
+                    store.notification_receipt(indexed[0]['id'], {'reply_group_error': None})
+                return [indexed[i] for i in range(len(indexed))]
+            if any(r.get('reply_group_error') == 'group_manifest_invalid' for r in receipts.values()):
+                raise ValueError()
+        except (ValueError, KeyError, TypeError):
+            raise GroupError('group_manifest_invalid') from None
+        parts = _legacy_parts(store, indexed, reply, is_status)
+        if channel.type == 'webhook' and channel.format == 'wecom':
+            from job_agent.notify import strip_fences
+            # A legacy sent row can contain bytes removed by the old adapter.
+            # Stored content + HTTP success cannot prove those bytes arrived.
+            for part_title, part_body, part_url in parts:
+                content = part_title[:100] + '\n\n' + strip_fences(part_body)
+                content += ('\n\n' + part_url if part_url else '') + '\n\n运行编号：' + '0' * 8
+                if len(content.encode('utf-8')) > 4096:
+                    raise GroupError('legacy_group_unverified')
+    else:
+        encoding = 'utf-8' if channel.type == 'webhook' and channel.format == 'wecom' else 'utf-16-le'
+        parts = payloads(body, title, text_prefix, url, encoding)
+        if parts is None:
+            raise GroupError('fragment_budget_exceeded')
+    # Freeze missing fragments and the persistence proof atomically. Existing
+    # sent/attempt counts are untouched; the manifest is not a delivery receipt.
+    with store.transaction():
+        for index, (part_title, part_body, part_url) in enumerate(parts):
+            if index not in indexed:
+                ident = store.enqueue_notification(prefix + str(index) + suffix, name,
+                    part_title, part_body, part_url, kind='reply')
+                indexed[index] = {'id': ident, 'title': part_title, 'body': part_body,
+                                  'url': part_url, 'status': 'pending'}
+        store.notification_receipt(indexed[0]['id'], {'reply_group': manifest(parts), 'reply_group_error': None})
+    return [indexed[i] for i in range(len(parts))]
