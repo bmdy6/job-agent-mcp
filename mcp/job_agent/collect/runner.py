@@ -1,6 +1,7 @@
 """Coordinate JobSource calls. Browser driver and SQLite are opaque interfaces."""
 from job_agent.observability import observed, report_error
 from contextlib import ExitStack
+from itertools import islice
 from job_agent.browser.platform_lock import platform_lock, PlatformBusy
 import random
 import logging
@@ -87,7 +88,7 @@ class Collector:
                         result['filtered'] += bool(reasons)
                         if self.settings.fetch_jd and (not reasons or self.settings.refresh_daily) and listing.platform_job_id not in checked_details and (not job['jd'] or not job['hr_name']):
                             pending_details[listing.platform_job_id] = listing
-                    for listing in pending_details.values():
+                    for listing in islice(pending_details.values(), self.settings.details_per_page):
                         checked_details.add(listing.platform_job_id)
                         yield
                         jd = source.detail(space, listing)
