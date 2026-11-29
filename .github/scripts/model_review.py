@@ -12,7 +12,7 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from review_contract import parse_findings, result_marker
+from review_contract import parse_findings, result_marker, trusted_author
 
 MAX_DIFF_BYTES = 120_000
 MAX_RESPONSE_BYTES = 1_000_000
@@ -102,7 +102,7 @@ def main():
     if pr['state'] != 'open' or pr.get('draft'):
         summary('SKIPPED: PR is closed or draft; no model call.')
         return
-    if not manual and pr.get('author_association') not in ('OWNER', 'MEMBER', 'COLLABORATOR'):
+    if not manual and not trusted_author(pr, repo):
         summary('SKIPPED: external author requires maintainer workflow_dispatch; no model call.')
         return
     sha, base = pr['head']['sha'], pr['base']['sha']

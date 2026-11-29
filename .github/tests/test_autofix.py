@@ -180,6 +180,12 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(self.model_calls(), [])
         self.assertEqual(fix.read_ledger(self.comments), [])
 
+    def test_linear_created_same_repository_pr_enters_the_existing_pipeline(self):
+        self.pr['author_association'] = 'NONE'
+        self.pr['user'] = {'login': 'linear-code[bot]', 'type': 'Bot'}
+        self.controller().run()
+        self.assertEqual(len(self.model_calls()), 1)
+
     def test_clean_head_is_verified_without_repair(self):
         self.ci_status = 'success'
         self.controller().run()

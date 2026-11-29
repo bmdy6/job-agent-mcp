@@ -11,7 +11,7 @@ import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import model_review as review
-from review_contract import read_result
+from review_contract import read_result, trusted_author
 
 BOT = 'github-actions[bot]'
 MAX_ROUNDS = 3
@@ -188,7 +188,7 @@ class Controller:
     def run(self):
         pr = self.call(self.endpoint)
         if (pr.get('state') != 'open' or pr.get('draft')
-                or pr.get('author_association') not in ('OWNER', 'MEMBER', 'COLLABORATOR')
+                or not trusted_author(pr, self.repo)
                 or pr.get('head', {}).get('repo', {}).get('full_name') != self.repo
                 or pr.get('base', {}).get('ref') != self.default):
             review.summary('SKIPPED: only ready same-repository maintainer PRs to the default branch are eligible.')

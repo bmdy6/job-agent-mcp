@@ -4,6 +4,15 @@ import json
 import re
 
 
+def trusted_author(pr, repo):
+    if pr.get('author_association') in ('OWNER', 'MEMBER', 'COLLABORATOR'):
+        return True
+    user = pr.get('user') or {}
+    return (user.get('type') == 'Bot'
+            and user.get('login') in ('linear[bot]', 'linear-code[bot]')
+            and (pr.get('head', {}).get('repo') or {}).get('full_name') == repo)
+
+
 def parse_findings(text, changed_paths):
     value = json.loads(text)
     if not isinstance(value, dict) or set(value) != {'findings'}:

@@ -10,6 +10,18 @@ spec.loader.exec_module(contract)
 
 
 class ContractTests(unittest.TestCase):
+    def test_linear_bot_requires_exact_bot_identity_and_same_repository(self):
+        pr = {'author_association': 'NONE', 'user': {'login': 'linear-code[bot]', 'type': 'Bot'},
+              'head': {'repo': {'full_name': 'owner/repo'}}}
+        self.assertTrue(contract.trusted_author(pr, 'owner/repo'))
+        pr['head']['repo']['full_name'] = 'external/fork'
+        self.assertFalse(contract.trusted_author(pr, 'owner/repo'))
+        pr['head']['repo']['full_name'] = 'owner/repo'
+        pr['user']['type'] = 'User'
+        self.assertFalse(contract.trusted_author(pr, 'owner/repo'))
+        pr['user'] = {'login': 'arbitrary[bot]', 'type': 'Bot'}
+        self.assertFalse(contract.trusted_author(pr, 'owner/repo'))
+
     def test_findings_must_have_known_shape_and_real_changed_path(self):
         finding = dict(priority=2, path='mcp/job_agent/example.py', line=12,
                        title='Wrong condition', detail='A concrete trigger and consequence')
