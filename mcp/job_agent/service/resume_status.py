@@ -64,7 +64,7 @@ def resume_status(*, database=None, before=None, include_jobs=False, limit=200):
               MAX(CASE WHEN kind='attempt' AND status='sent'
                     AND length(trim(coalesce(attachment_name,'')))=0
                     AND length(trim(coalesce(greeting,'')))>0 THEN 1 ELSE 0 END) AS attempt_sent_greeting,
-              MAX(CASE WHEN reason_code='application_confirmed_greeting_unknown'
+              MAX(CASE WHEN reason_code IN ('application_confirmed_greeting_unknown','application_confirmed_attachment_unknown')
                     AND status='unverified' THEN 1 ELSE 0 END) AS application_only,
               MAX(CASE WHEN status='sent' THEN id ELSE 0 END) AS last_sent_id,
               MAX(CASE WHEN status='unverified' THEN id ELSE 0 END) AS last_unknown_id

@@ -40,6 +40,7 @@ class Reason(str, Enum):
     RESUME_ATTACHMENT_REQUIRED = 'resume_attachment_required'  # Exact configured attachment is required.
     INTERRUPTED = 'interrupted'  # Persisted before first effect; process may have died during effect.
     RECEIPT_UNKNOWN = 'receipt_unknown'  # No positive final receipt; do not retry.
+    APPLICATION_ATTACHMENT_UNKNOWN = 'application_confirmed_attachment_unknown'  # Application proven; file remains unknown.
     APPLICATION_CONFIRMED = 'application_confirmed_greeting_unknown'  # Original application proven; full greeting not yet verified.
     EFFECT_ERROR = 'effect_error'  # Exception after the effect boundary; outcome uncertain.
     NOT_STARTED = 'not_started'  # Adapter refused before any click; nothing was sent.

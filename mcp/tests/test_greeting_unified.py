@@ -88,11 +88,11 @@ class DefaultSyncTests(unittest.TestCase):
         self.assertTrue(site.synchronize(page,'旧文案',True)['verified'])
         page.click.assert_not_called()
         after={**current,'rows':[{'id':1,'text':'旧文案','selected':False},{'id':2,'text':'新文案','selected':True}]}
-        page.evaluate.side_effect=[current,after]
+        page.evaluate.side_effect=[current,{"state":"accepted"},after]
         self.assertTrue(site.synchronize(page,'新文案',True)['changed'])
         self.assertEqual(page.click.call_args_list[0].args[0],'#greeting-item-2 .greeting-list__default')
         page.reset_mock()
-        page.evaluate.side_effect=[current,current]
+        page.evaluate.side_effect=[current,{"state":"timeout"}]
         with self.assertRaises(ValueError):site.synchronize(page,'新文案',True)
         self.assertEqual(sum(c.args[0].endswith('.greeting-list__default') for c in page.click.call_args_list),1)
     def test_add_save_and_reload(self):
@@ -102,7 +102,7 @@ class DefaultSyncTests(unittest.TestCase):
                  'rows':[{'id':1,'text':'旧文案','selected':True}]}
         added={**current,'rows':current['rows']+[{'id':2,'text':'新文案','selected':False}]}
         final={**current,'rows':[{'id':2,'text':'新文案','selected':True}]}
-        page=Mock();page.evaluate.side_effect=[current,'新文案',added,final]
+        page=Mock();page.evaluate.side_effect=[current,'新文案',{'state':'accepted'},added,{'state':'accepted'},final]
         self.assertTrue(site.synchronize(page,'新文案',True)['verified'])
         self.assertEqual(page.goto.call_count,2)
         self.assertIn(((site.SAVE,),{}),page.click.call_args_list)

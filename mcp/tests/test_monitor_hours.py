@@ -26,7 +26,8 @@ class MonitorHoursTests(unittest.TestCase):
         original=self.config.engine.platforms['boss'].model_dump()
         night=datetime(2026,11,28,22,tzinfo=ZoneInfo('Asia/Shanghai')).timestamp()
         policies=[]
-        def acquire(platform, scope, policy):
+        def acquire(platform, scope, policy, *, block=True):
+            self.assertFalse(block)
             policies.append(policy)
             if not policy.allowed(night):
                 raise RateDeferred('outside_hours')

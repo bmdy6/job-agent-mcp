@@ -29,6 +29,39 @@ def read(page):
         raise PlatformStateError('默认招呼语不唯一')
     return selected[0]['text'],rows
 
+def wait_update(page, text, *, selected=False):
+    """Observe the site's asynchronous acknowledgment; never replay a write."""
+    import json
+    script = r'''async () => { /* zhilian.wait_update */
+      const read=READ, text=TEXT, selectedOnly=SELECTED;
+      const until=Date.now()+12000;
+      do {
+        const d=read();
+        if(d.login||d.risk||d.origin!=='https://i.zhaopin.com'||d.path!=='/im/greeting/setting')
+          return {state:'blocked'};
+        const rows=d.rows.filter(r=>r.text===text);
+        const panel=document.querySelector('.greeting-panel')?.__vue__;
+        if(rows.length===1 && (selectedOnly
+            ? rows[0].selected && d.rows.filter(r=>r.selected).length===1
+            : panel?.modalVisible===false))return {state:'accepted'};
+        const message=[...document.querySelectorAll('.ivu-message')].filter(e=>e.getClientRects().length).map(e=>e.innerText).join('\n');
+        if(/敏感词/.test(message))return {state:'rejected',reason:'sensitive_content'};
+        if(/保存失败|服务器异常|设置失败/.test(message))return {state:'rejected',reason:'site_rejected'};
+        await new Promise(r=>setTimeout(r,100));
+      }while(Date.now()<until);
+      return {state:'timeout'};
+    }'''
+    data=page.evaluate(script.replace('const read=READ, text=TEXT, selectedOnly=SELECTED;',
+        'const read=('+READ+'), text='+json.dumps(text)+', selectedOnly='+str(selected).lower()+';',1))
+    if not isinstance(data,dict) or data.get('state')!='accepted':
+        if isinstance(data,dict) and data.get('reason') in {'risk_control','login_required'}:
+            from job_agent.platforms.zhilian.pages import RiskControl, LoginRequired
+            raise (RiskControl if data['reason']=='risk_control' else LoginRequired)('智联设置验证或登录状态异常；停止，不重试')
+        if isinstance(data,dict) and data.get('reason')=='sensitive_content':
+            raise ValueError('智联拒绝保存：内容包含敏感词；未修改默认项，不自动重试')
+        raise ValueError('智联设置写入结果未确认；不刷新、不自动重试')
+
+
 def synchronize(page, text, confirm=False):
     current,rows=read(page)
     result={'current':current,'desired':text,'different':current!=text,'changed':False,'verified':current==text}
@@ -43,6 +76,7 @@ def synchronize(page, text, confirm=False):
         page.fill(INPUT,text,newline='insert_text')
         if page.evaluate(EDITOR)!=text: raise ValueError('编辑器回读不一致，未保存')
         page.click(SAVE)  # never replay an uncertain save
+        wait_update(page,text)
         page.goto(URL,wait_ms=15000)
         page.wait_for('.greeting-left-nav__item')
         page.click(NAV)
@@ -51,6 +85,7 @@ def synchronize(page, text, confirm=False):
         matches=[r for r in rows if r['text']==text]
     if len(matches)!=1: raise ValueError('目标招呼语未唯一命中；不重复保存')
     page.click('#greeting-item-'+str(matches[0]['id'])+' .greeting-list__default')
+    wait_update(page,text,selected=True)
     page.goto(URL,wait_ms=15000)
     page.wait_for('.greeting-left-nav__item')
     page.click(NAV)

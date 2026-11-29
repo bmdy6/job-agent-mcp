@@ -293,6 +293,9 @@ class DeliveryEngine:
                     reason={'risk_control':Reason.RISK_CONTROL,'login_required':Reason.LOGIN_REQUIRED,
                             'task_space':Reason.TASK_SPACE,'space_unavailable':Reason.TASK_SPACE}[code]
                     self.store.update(job,Status.UNVERIFIED,reason,error_detail=str(exc)[:2000])
+                elif code == Reason.APPLICATION_ATTACHMENT_UNKNOWN.value:
+                    self.store.update(job,Status.UNVERIFIED,Reason.APPLICATION_ATTACHMENT_UNKNOWN,
+                        error_detail=str(exc)[:2000])
                 elif spec_for(job.platform).supports_application_receipt and getattr(adapter,'application_receipt_at',None):
                     self.store.update(job,Status.UNVERIFIED,Reason.APPLICATION_CONFIRMED,
                         error_detail=f'原站申请时间: {adapter.application_receipt_at}; 完整回执未确认')

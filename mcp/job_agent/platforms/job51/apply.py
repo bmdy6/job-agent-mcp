@@ -86,7 +86,7 @@ class Job51Adapter:
                 self.application_receipt = application_status.read_application_receipt(
                     self.space, self.job.job_id, self._attempted_at)
                 if self.application_receipt:
-                    raise pages.AttachmentUnverified(
+                    raise pages.ApplicationAttachmentUnverified(
                         '我的申请已确认、附件未确认：原站仅提供申请简历名称，未提供指定附件回执（不重投）')
                 raise pages.AttachmentUnverified(
                     '申请与附件未确认：未找到同岗位同日申请记录（不重投）')

@@ -57,6 +57,9 @@ PRE_CLICK_STEPS = ('.resolve failed', '.target_geometry failed')
 class AttachmentUnverified(Unverified):
     code = 'attachment'
 
+class ApplicationAttachmentUnverified(AttachmentUnverified):
+    code = 'application_confirmed_attachment_unknown'
+
 class LoginRequired(Unverified):
     code = 'login_required'
 

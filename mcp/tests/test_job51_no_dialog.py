@@ -31,10 +31,11 @@ class NoDialogTests(unittest.TestCase):
         evidence = dict(application_confirmed=True, attachment_confirmed=False,
                         applied_at='2026-11-27', resume_name='我的简历1')
         with patch.object(status, 'read_application_receipt', return_value=evidence) as read:
-            with self.assertRaisesRegex(pages.AttachmentUnverified, '我的申请已确认.*附件未确认'):
+            with self.assertRaisesRegex(pages.AttachmentUnverified, '我的申请已确认.*附件未确认') as caught:
                 a.choose_attachment('requested-file')
         read.assert_called_once_with(space, '172037288', a._attempted_at)
         self.assertEqual(a.application_receipt, evidence)
+        self.assertEqual(caught.exception.code,'application_confirmed_attachment_unknown')
         self.assertFalse(a.confirm_receipt())
         self.assertEqual([x for x in p.actions if x[0] == 'click'], [('click', pages.APPLY)])
         with self.assertRaises(pages.Unverified):

@@ -17,6 +17,7 @@ REASON_LABELS = {
     'not_implemented':'平台未支持', 'resume_flow_unverified':'正式简历流程尚未验收',
     'resume_attachment_required':'缺少明确配置附件', 'interrupted':'执行中断，结果未知',
     'receipt_unknown':'已执行，未拿到原站回执', 'application_confirmed_greeting_unknown':'原站已确认申请，招呼语未确认',
+    'application_confirmed_attachment_unknown':'原站申请已确认，附件未确认',
     'effect_error':'执行中出错，结果未知', 'not_started':'发送前拦下，未发送',
     'risk_control_paused':'原站风控暂停，需本人处理', 'login_paused':'登录暂停，需本人处理',
     'collection_error_or_previous_batch_stop':'采集或此前批次异常，本轮暂停',
@@ -92,6 +93,8 @@ def status_title(state, errors, pending, next_resume_at, dry_run, today_success,
         head='🧪 模拟（未投递）'
     elif errors:
         head='🔴 出错'
+    elif state=='unverified':
+        head='🟠 待核验'
     elif pending or state=='deferred':
         head='🕒 推迟，等下次触发继续'
         if next_resume_at:
@@ -111,6 +114,8 @@ SUCCESS_MEANING = {'boss':'沟通回执，不等于简历送达', 'liepin':'正�
 def render(stats, *, state='completed', today_success=None, next_resume_at=None, items=(), legacy_details=(), dry_run=False, extra_lines=(), kind='投递'):
     pending=sum(s.get('pending',0) for s in stats.values())
     errors=state in {'failed','interrupted'} or any(s.get('execution_error') or s.get('failed') for s in stats.values())
+    if not errors and not pending and any(s.get('unverified',0) for s in stats.values()):
+        state='unverified'
     title=status_title(state, errors, pending, next_resume_at, dry_run, today_success, kind)
     rows=[];empty=[]
     for p,s in stats.items():

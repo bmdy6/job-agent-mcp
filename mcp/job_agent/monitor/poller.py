@@ -1,6 +1,7 @@
 """Read-only polling coordinator. Sources own temporary pages; Browser owns space."""
 from job_agent.observability import observed, report_error
 from job_agent.browser.platform_lock import platform_lock, PlatformBusy
+from job_agent.engine.rate import RateDeferred
 import fcntl
 import os
 import time
@@ -165,6 +166,7 @@ class Monitor:
                     result["skipped"] += 1
                     continue
                 phase = 'session_preflight'
+                previous_poll = self.state.get(source.platform, {}).get('last_poll_at')
                 try:
                     self.state.setdefault(source.platform, {})['last_poll_at'] = time.time()
                     self._save()
@@ -176,7 +178,7 @@ class Monitor:
                         # MonitorHours also permits 24:00. It has already been
                         # validated; RatePolicy.allowed compares clock endpoints.
                         policy=policy.model_copy(update={'allowed_hours':options.allowed_hours, 'daily_limit':None})
-                        self.limiter.acquire(source.platform,'monitor',policy)
+                        self.limiter.acquire(source.platform,'monitor',policy,block=False)
                     phase = 'fetch'
                     cursor = ConversationCursor(self.store, source.platform, options.backfill_hours)
                     # Expanding a configured backfill must reach the parser as
@@ -207,6 +209,18 @@ class Monitor:
                     result['failed'] += 1
                     break
                 except Exception as error:
+                    if phase == 'rate_limit' and isinstance(error, RateDeferred) and error.code == 'cooldown':
+                        # A passive monitor must yield its platform lock to owner actions.
+                        # No fetch occurred: do not postpone the normal scheduled retry.
+                        row.update(status='cooldown', retry_at=error.retry_at)
+                        state = self.state.setdefault(source.platform, {})
+                        if previous_poll is None:
+                            state.pop('last_poll_at', None)
+                        else:
+                            state['last_poll_at'] = previous_poll
+                        self._save()
+                        result['skipped'] += 1
+                        continue
                     diagnostic=report_error(error,platform=source.platform,stage=phase,alert=False)
                     self.state.setdefault(source.platform,{})['error_message']=diagnostic['error_message']
                     code = getattr(error, 'code', '')
@@ -220,7 +234,6 @@ class Monitor:
                     row['status'] = 'risk_control_paused' if code in {'risk_control','unexpected_redirect'} else code or type(error).__name__
                     if kind == 'login':
                         self.paused.add(source.platform)
-                    from job_agent.engine.rate import RateDeferred
                     if not isinstance(error,RateDeferred) or phase == 'session_preflight':
                         detail = failure(error, stage=phase)
                         row.update(detail)
