@@ -1,6 +1,7 @@
 """Frozen reply fragments; manifests prove persistence, never provider delivery."""
 import hashlib
 import json
+import re
 from datetime import datetime, timezone
 
 from job_agent import notify
@@ -107,15 +108,15 @@ def _legacy_parts(store, indexed, reply, is_status):
     return list(next(iter(candidates)))
 
 
-def _transport_fits(channel, parts):
+def _transport_fits(transport, parts):
     from job_agent.notify import strip_fences
     run_suffix = '\n\n运行编号：' + '0' * 8
     for title, body, url in parts:
-        if channel.type == 'telegram':
+        if transport == 'telegram':
             encoding, limit = 'utf-16-le', 8192
-        elif channel.format == 'wecom':
+        elif transport == 'wecom':
             encoding, limit, body = 'utf-8', 4096, strip_fences(body)
-        elif channel.format == 'serverchan':
+        elif transport == 'serverchan':
             encoding, limit, title = 'utf-8', 30000, ''
         else:
             if len(body + run_suffix) > 20000:
@@ -141,6 +142,7 @@ def _destination(channel, resolve_secret):
 
 def prepare_group(store, entries, *, prefix, suffix, name, channel, resolve_secret,
                   title, text_prefix, body, url, reply, is_status):
+    transport = 'telegram' if channel.type == 'telegram' else channel.format
     indexed = {}
     for entry in entries:
         index = entry['dedupe_key'][len(prefix):-len(suffix)]
@@ -166,14 +168,18 @@ def prepare_group(store, entries, *, prefix, suffix, name, channel, resolve_secr
                         or type(actual.get('count')) is not int or actual != manifest(parts)):
                     raise ValueError()
                 pending = [parts[i] for i in range(len(parts)) if indexed[i]['status'] != 'sent']
-                if not _transport_fits(channel, pending):
+                if not _transport_fits(transport, pending):
                     raise GroupError('group_transport_incompatible')
+                original = receipts[0].get('reply_destination')
+                bound = isinstance(original, str) and re.fullmatch(r'[0-9a-f]{64}', original)
                 if pending:
-                    original = receipts[0].get('reply_destination')
-                    if not original:
+                    if not bound:
                         raise GroupError('group_destination_unverified')
                     if original != _destination(channel, resolve_secret):
                         raise GroupError('group_destination_changed')
+                elif not bound and not _transport_fits('wecom', parts):
+                    # A persistence-only manifest can come from a legacy reconciliation.
+                    raise GroupError('legacy_group_unverified')
                 if receipts[0].get('reply_group_error'):
                     store.notification_receipt(indexed[0]['id'], {'reply_group_error': None})
                 return [indexed[i] for i in range(len(indexed))]
@@ -184,21 +190,22 @@ def prepare_group(store, entries, *, prefix, suffix, name, channel, resolve_secr
         except (ValueError, KeyError, TypeError):
             raise GroupError('group_manifest_invalid') from None
         parts = _legacy_parts(store, indexed, reply, is_status)
-        # Legacy sent WeCom rows may have been truncated by the old adapter.
-        if channel.type == 'webhook' and channel.format == 'wecom' and not _transport_fits(channel, parts):
-            raise GroupError('legacy_group_unverified')
         if len(parts) != len(indexed) or any(entry['status'] != 'sent' for entry in entries):
             # The old format recorded no destination. Even a proven historical
             # body cannot authorize sending it to today's same-named channel.
             raise GroupError('group_destination_unverified')
+        # Legacy receipts have no adapter identity. A later channel switch cannot
+        # rule out truncation by the original WeCom adapter.
+        if not _transport_fits('wecom', parts):
+            raise GroupError('legacy_group_unverified')
         store.notification_receipt(indexed[0]['id'], {'reply_group': manifest(parts), 'reply_group_error': None})
         return [indexed[i] for i in range(len(parts))]
 
-    encoding = 'utf-8' if channel.type == 'webhook' and channel.format == 'wecom' else 'utf-16-le'
+    encoding = 'utf-8' if transport == 'wecom' else 'utf-16-le'
     parts = payloads(body, title, text_prefix, url, encoding)
     if parts is None:
         raise GroupError('fragment_budget_exceeded')
-    if not _transport_fits(channel, parts):
+    if not _transport_fits(transport, parts):
         raise GroupError('group_transport_incompatible')
     destination = _destination(channel, resolve_secret)
     with store.transaction():

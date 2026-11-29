@@ -208,26 +208,30 @@ class ReplyGroupTests(unittest.TestCase):
         self.assertEqual(self.store.notifications(), before)
         send.assert_not_called()
 
-    def test_legacy_sent_wecom_utf16_fragment_that_may_have_been_truncated_is_not_trusted(self):
-        wecom = self.config.notify.channels['wecom']
+    def test_unbound_sent_parts_must_fit_historical_wecom_after_channel_changes(self):
+        from job_agent.monitor.notification_groups import manifest
+        channels = self.config.notify.channels.copy()
         self.legacy('甲' * 1400 + '乙' * 100, indices=(0, 1))
-        # Older storage can retain the full 1400-UTF16 fragment even though a
-        # successful WeCom request contained only the adapter's byte-limited text.
-        self.config.notify.channels = {'tg': wecom}
-        before = self.store.notifications()[0]
-        self.assertGreater(len((before['title'] + '\n\n' + before['body'] + '\n\n' + before['url']).encode('utf-8')), 4096)
-        result, send = self.run_offline()
-        self.assertEqual(result['failed'], 1)
-        self.assertEqual(result['sent'], 0)
-        send.assert_not_called()
-        row = self.store.notifications()[0]
-        self.assertEqual(row['attempts'], before['attempts'])
-        self.assertEqual(row['status'], 'sent')
-        self.assertEqual(row['sent_at'], before['sent_at'])
-        self.assertNotIn('reply_group', json.loads(row['receipt']))
-        self.assertEqual(json.loads(row['receipt'])['reply_group_error'], 'legacy_group_unverified')
-        self.assertEqual(len(self.store.notifications()), 2)
-
+        before = self.store.notifications()
+        parts = [(row['title'], row['body'], row['url']) for row in before]
+        self.assertGreater(len(parts[0][1].encode('utf-8')), 4096)
+        # Earlier migration could also have marked a group using the later
+        # channel's budget. Its persistence manifest contains no adapter identity.
+        for channel in ('tg', 'hook', 'serverchan', 'wecom'):
+            for receipt in ({}, {'reply_group': manifest(parts)}):
+                with self.subTest(channel=channel, manifest_present=bool(receipt)):
+                    self.config.notify.channels = {'tg': channels[channel]}
+                    self.store.connection.execute('UPDATE notifications SET receipt=? WHERE id=?',
+                                                  (json.dumps(receipt), before[0]['id']))
+                    result, send = self.run_offline()
+                    self.assertEqual(result['failed'], 1)
+                    self.assertEqual(result['skipped'], 0)
+                    send.assert_not_called()
+                    after = self.store.notifications()
+                    self.assertEqual([{k:v for k,v in r.items() if k != 'receipt'} for r in after],
+                                     [{k:v for k,v in r.items() if k != 'receipt'} for r in before])
+                    self.assertEqual(json.loads(after[0]['receipt']),
+                                     {**receipt, 'reply_group_error': 'legacy_group_unverified'})
 
     def test_later_draft_with_matching_frozen_prefix_cannot_supply_a_new_tail(self):
         common = '共同前缀' * 600
