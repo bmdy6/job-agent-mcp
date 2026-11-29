@@ -3,13 +3,13 @@ import json
 import time
 from datetime import datetime, timezone
 import job_agent.notify as notify
-from job_agent.monitor.repository import sent_jobs
+from job_agent.monitor.repository import monitor_jobs
 from job_agent.monitor.receipts import digest
 
 
 def poll_replies(store, config, *, wait_for_classification=False):
     result = {'sent': 0, 'failed': 0, 'skipped': 0, 'suppressed': 0}
-    channels = {name: c for name, c in config.notify.channels.items() if c.enabled and c.type == 'telegram'}
+    channels = {name: c for name, c in config.notify.channels.items() if c.enabled}
     if not config.notify.enabled or not channels:
         return result
     from job_agent.store.notifications import notification_sender
@@ -17,7 +17,7 @@ def poll_replies(store, config, *, wait_for_classification=False):
         policy = store.monitor_policy({'activated_at': time.time(),
             'backfill_hours': config.engine.monitor.backfill_hours,
             'cutoff': time.time()-config.engine.monitor.backfill_hours*3600})
-        jobs = sent_jobs(store)
+        jobs = monitor_jobs(store)
         from job_agent.store.signals import invitations
         invitation_rows = {i['reply_id']:i for i in invitations(store)}
         links = store.monitor_state().get('_links', {})
@@ -92,29 +92,50 @@ def poll_replies(store, config, *, wait_for_classification=False):
             else:
                 text_prefix += ('需本人决定是否接受。\n' if invitation else '') + '\nHR 回复：\n'
             overhead = title[:100] + '\n\n' + text_prefix + ('\n\n' + link if link else '')
-            budget = 4096 - len(overhead.encode('utf-16-le')) // 2
-            chunks, chunk, units = [], [], 0
-            for character in body:
-                size = 2 if ord(character) > 0xffff else 1
-                if units + size > 1400:
+            for name, channel in channels.items():
+                prefix, suffix = 'reply:' + key + ':', ':' + name
+                def group():
+                    return [entry for entry in store.notifications(channel=name)
+                            if entry['kind'] == 'reply' and entry['dedupe_key'].startswith(prefix)
+                            and entry['dedupe_key'].endswith(suffix)]
+                entries = group()
+                if not entries:
+                    # Telegram's historical 1400 UTF-16 chunks retain their
+                    # receipt keys. WeCom bounds the full payload in UTF-8 bytes.
+                    encoding = 'utf-8' if channel.type == 'webhook' and channel.format == 'wecom' else 'utf-16-le'
+                    unit = 1 if encoding == 'utf-8' else 2
+                    # Keep boundaries stable with or without an observed run.
+                    run_suffix = '\n\n运行编号：' + '0' * 8
+                    budget = 4096 - len((overhead + run_suffix).encode(encoding)) // unit
+                    limit = 1400 if encoding == 'utf-16-le' else budget
+                    sizes = [len(character.encode(encoding)) // unit for character in body]
+                    if budget <= 0 or any(size > min(limit, budget) for size in sizes):
+                        result['failed'] += 1
+                        continue
+                    chunks, chunk, units = [], [], 0
+                    for character, size in zip(body, sizes):
+                        if units + size > limit:
+                            chunks.append(''.join(chunk))
+                            chunk, units = [], 0
+                        chunk.append(character)
+                        units += size
                     chunks.append(''.join(chunk))
-                    chunk, units = [], 0
-                chunk.append(character)
-                units += size
-            chunks.append(''.join(chunk))
-            for index, chunk in enumerate(chunks):
-                if len(chunk.encode('utf-16-le')) // 2 > budget:
-                    result['failed'] += 1
-                    continue
-                part = key + ':' + str(index)
-                for name, channel in channels.items():
-                    receipt_key = 'reply:'+part+':'+name
-                    if store.notification_sent(receipt_key):
+                    if any(len(chunk.encode(encoding)) // unit > budget for chunk in chunks):
+                        result['failed'] += 1
+                        continue
+                    # Freeze the complete group before any network I/O. A failed
+                    # chunk must not be repartitioned after metadata/drafts change.
+                    with store.transaction():
+                        for index, chunk in enumerate(chunks):
+                            store.enqueue_notification(prefix + str(index) + suffix,
+                                name, title, text_prefix + chunk, link or None, kind='reply')
+                    entries = group()
+                for entry in entries:
+                    if entry['status'] == 'sent':
                         result['skipped'] += 1
                         continue
-                    ident = store.enqueue_notification(receipt_key, name, title, text_prefix+chunk, link or None, kind='reply')
-                    outcome = notify.send_one(channel, title, text_prefix + chunk, link or None, durable=False)
-                    store.notification_result(ident, outcome['success'], outcome.get('error_code',''))
+                    outcome = notify.send_one(channel, entry['title'], entry['body'], entry['url'], durable=False)
+                    store.notification_result(entry['id'], outcome['success'], outcome.get('error_code',''))
                     if not outcome['success']:
                         result['failed'] += 1
                         continue
