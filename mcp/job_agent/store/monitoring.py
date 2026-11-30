@@ -19,6 +19,4 @@ def eligible_job_ids(deliveries):
             # write-before-effect marker, never an earlier positive application.
             # NULL legacy batch IDs cannot prove two rows belong to one attempt.
             boundaries.pop(attempt, None)
-        elif status == 'unverified' and boundaries.get(attempt):
-            confirmed.add(job)
     return confirmed | {job for job, batch in boundaries}
