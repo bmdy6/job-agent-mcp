@@ -812,6 +812,11 @@ class Controller:
             if phase=='fixing': continue  # Do not merge while Codex may still be changing the branch.
             pr=self.github.pr(matches[0]['number'])
             item.update(pr=pr['number'],pr_repository=self.config.ops.repository)
+            repository=((pr.get('base') or {}).get('repo') or {}).get('full_name')
+            if repository == self.config.ops.repository and pr['number'] == matches[0]['number']:
+                item['pr_identity']={'repository':repository,'number':pr['number']}
+            else:
+                item.pop('pr_identity',None)
             from job_agent.ops.github import protected
             files=self.evidence(pr)[0]
             high_risk=any(protected(p,self.config.ops.protected_paths) for f in files
@@ -1041,16 +1046,21 @@ class Controller:
         if report: self.discover(report,at)
         self.reconcile_fixers(at)
         self.verify(at)
-        if self.config.ops.repository:
-            self.assign_issues(create=self.config.ops.auto_fix)
-        if (self.config.ops.auto_fix or self.config.ops.auto_merge or
-                (self.config.ops.enabled and self.config.ops.gate.mode=='local'
-                 and self.config.ops.repository and self.config.ops.repo_path)):
-            self.poll_prs(at)
-        if self.config.ops.auto_fix:
-            self.start_queue(at,deep=True)
-            self.start_queue(at)
-        self.persist()
+        try:
+            if self.config.ops.repository:
+                self.assign_issues(create=self.config.ops.auto_fix)
+            if (self.config.ops.auto_fix or self.config.ops.auto_merge or
+                    (self.config.ops.enabled and self.config.ops.gate.mode=='local'
+                     and self.config.ops.repository and self.config.ops.repo_path)):
+                self.poll_prs(at)
+            if self.config.ops.auto_fix:
+                self.start_queue(at,deep=True)
+                self.start_queue(at)
+            self.persist()
+        finally:
+            if self.config.ops.enabled and self.config.ops.linear.enabled:
+                from job_agent.ops.linear import sync_best_effort
+                sync_best_effort(self, at)
         return self.data
 
 
