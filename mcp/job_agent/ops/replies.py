@@ -7,7 +7,13 @@ from job_agent.textfmt import table, clip
 INTENT = {'question','resume_request','interview'}
 
 
-def pending(store, config):
+def effective_category(row):
+    # Screening criteria can mention rejection; explicit questionnaire rules win.
+    found = rule(row['body'])
+    return (found or {}).get('category') or row['classification']
+
+
+def pending(store, config, *, include_draft=True):
     jobs = {j['id']:j for j in store.list_jobs()}
     inbound, latest_out = {}, {}
     from job_agent.ops.check import epoch
@@ -27,9 +33,7 @@ def pending(store, config):
         for stamp,row in sorted(messages,key=lambda pair:(pair[0],pair[1]['id'])):
             if stamp<=latest_out.get(jid,float('-inf')):
                 continue
-            # Screening criteria can mention rejection; explicit questionnaire rules win.
-            found = rule(row['body'])
-            category = (found or {}).get('category') or row['classification']
+            category = effective_category(row)
             if category=='rejection':
                 candidates=[]
             elif category in INTENT:
@@ -38,10 +42,10 @@ def pending(store, config):
             continue
         row,category=candidates[-1]
         row={**row,'body':'\n'.join(r['body'] for r,c in candidates)[-6000:]}
-        draft = suggest(store,row,config,job=jobs[jid],category=category,use_model=False)
+        draft = suggest(store,row,config,job=jobs[jid],category=category,use_model=False) if include_draft else None
         result.append(dict(reply_id=row['id'],job_id=jid,company=jobs[jid]['company'],
             title=jobs[jid]['title'],question=row['body'],category=category,
-            draft=(draft or {}).get('text') or '请根据真实情况回答；简历请本人确认后发送。',
+            draft=((draft or {}).get('text') or '请根据真实情况回答；简历请本人确认后发送。') if include_draft else '',
             chat_url=row.get('chat_url') or '',platform=jobs[jid]['platform']))
     return result
 
@@ -81,7 +85,7 @@ def funnel(store, config, at):
         if (r['direction']!='inbound' or r['id_origin']!='platform' or r['is_excerpt']
                 or stamp is None or stamp>at or r['job_id'] not in jobs):
             continue
-        category=(rule(r['body']) or {}).get('category') or r['classification'] or 'other'
+        category=effective_category(r) or 'other'
         if r['job_id'] in cohort and stamp>=first[r['job_id']]:
             replied.add(r['job_id'])
         if datetime.fromtimestamp(stamp,zone).date()==day:

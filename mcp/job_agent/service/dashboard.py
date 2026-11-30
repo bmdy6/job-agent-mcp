@@ -1,7 +1,7 @@
 """Offline dashboard projection. Never initialize storage, contact sites or notify."""
 from collections import Counter
 from datetime import datetime, timedelta, timezone
-import json
+import re
 import os
 from pathlib import Path
 import tempfile
@@ -100,6 +100,174 @@ def platform_states(store, config, home, now):
     return result
 
 
+# Explicit position names take priority over domain keywords. Within each role,
+# these title-only patterns are intentionally approximate and never use JD/model.
+ROLE_RULES = (
+    ('产品', r'产品经理|产品专员|产品负责人|product manager|product owner'),
+    ('测试', r'测试|质量保障|质量工程|\bqa\b|\bsdet\b|test engineer'),
+    ('运维', r'运维|\bsre\b|devops|系统管理员|infrastructure engineer'),
+    ('AI 应用 / Agent / LLM', r'ai\s*应用|大模型(?:应用|开发|工程师)|智能体|\bagent\b|\bllm\b|\brag\b|ai\s*工程师'),
+    ('算法', r'算法|机器学习|深度学习|模型训练|\bnlp\b|\bcv\b|machine learning|data scientist'),
+    ('前端', r'前端|front[- ]?end'),
+    ('客户端', r'客户端|移动端|安卓|鸿蒙|\bandroid\b|\bios\b|\bflutter\b|react native'),
+    ('后端', r'后端|后台开发|服务端|back[- ]?end|java\s*开发|golang\s*开发|python\s*开发'),
+)
+
+
+def role_from_title(title):
+    title = ' '.join(title.split())
+    if not title:
+        return '未知岗位'
+    for role, pattern in ROLE_RULES:
+        if re.search(pattern, title, re.IGNORECASE | re.ASCII):
+            return role
+    return '其他岗位'
+
+
+def role_rates(jobs, records):
+    """One rule-based role per applied job. Unmatched and blank titles stay counted."""
+    groups = {}
+    for job in jobs:
+        stage = records[job['id']]['stages']
+        if 'applied' not in stage:
+            continue
+        role = role_from_title(job['title'])
+        counts = groups.setdefault(role, [0, 0])
+        counts[0] += 1
+        counts[1] += 'replied' in stage
+    ordered = sorted(groups.items(), key=lambda item: (-item[1][0], item[0]))
+    return [dict(role=role, applied=applied, replied=replied, rate=replied/applied)
+            for role, (applied, replied) in ordered]
+
+
+REJECTION_RULES = (
+    ('experience', r'经验不足|经验.{0,8}(?:不符合|不匹配|差距)|工作年限不足'),
+    ('education', r'(?:学历|学位|专业).{0,12}(?:不符合|不足|不匹配|不满足)'),
+    ('position_filled', r'已招满|暂时不招|岗位已关闭|岗位取消|招聘暂停'),
+    ('salary', r'(?:薪资|工资|预算).{0,12}(?:不匹配|不符合|超出|不足|偏高)'),
+    ('location', r'(?:城市|地点|通勤|地区).{0,12}(?:不匹配|不符|太远|不合适)'),
+)
+
+
+def rejection_reason(body):
+    # Match only bounded explicit reasons. Ambiguous/multiple reasons stay unknown.
+    hits = [key for key, pattern in REJECTION_RULES if re.search(pattern, body[:2000])]
+    return hits[0] if len(hits) == 1 else 'unknown'
+
+
+def reply_details(store, config, jobs, records):
+    from job_agent.ops.replies import pending, effective_category
+    from job_agent.store.signals import invitations
+    by_id = {int(j['id']): j for j in jobs}
+    categories = {}
+    complete_replies = set()
+    rejection = {}
+    for row in store.list_replies():
+        jid = row['job_id']
+        if jid not in by_id or row['direction'] != 'inbound' or row['id_origin'] != 'platform' or row['is_excerpt']:
+            continue
+        complete_replies.add(row['id'])
+        category = effective_category(row) or 'unclassified'
+        categories.setdefault(category, set()).add(jid)
+        if category == 'rejection':
+            when = stamp(row['occurred_at']) or datetime.min.replace(tzinfo=timezone.utc)
+            key = (when, row['id'])
+            if jid not in rejection or key > rejection[jid][0]:
+                rejection[jid] = (key, rejection_reason(row['body']))
+    for ident, record in records.items():
+        if int(ident) in by_id and 'rejected' in record['stages']:
+            rejection.setdefault(int(ident), (None, 'unknown'))
+    pending_rows = pending(store, config, include_draft=False)
+    pending_items = [dict(company=r['company'][:80], title=r['title'][:80], platform=r['platform'],
+                          category=r['category'], excerpt=r['question'][:40], chat_url=r['chat_url'])
+                     for r in pending_rows[:30]]
+    latest = {}
+    for row in invitations(store):
+        # Persisted invitations need an actual complete inbound reply, not source-history placeholders.
+        jid = row['job_id']
+        if row['reply_id'] not in complete_replies:
+            continue
+        key = (stamp(row['occurred_at']) or datetime.min.replace(tzinfo=timezone.utc), row['reply_id'])
+        if jid not in latest or key > latest[jid][0]:
+            latest[jid] = (key, row)
+    invitation_rows = [dict(company=r['company'][:80], title=r['title'][:80], platform=r['platform'],
+                            time=stamp(r['occurred_at']), excerpt=r['body'][:40], chat_url=r['chat_url'],
+                            time_text=r['time_text'][:40], form=token(r['form'], 'unknown'))
+                       for _, r in sorted(latest.values(), key=lambda item: item[0], reverse=True)[:30]]
+    return dict(categories={k: len(v) for k,v in categories.items()},
+                rejections=dict(Counter(reason for _, reason in rejection.values())),
+                pending_count=len(pending_rows), pending=pending_items,
+                invitation_count=len(latest), invitations=invitation_rows)
+
+
+def positive_number(value):
+    return value if type(value) is int and 0 < value <= 2**31-1 else None
+
+
+def ops_summary(store, config):
+    """Explicit bounded projection; never serialize arbitrary repair state/config."""
+    latest = store.latest_run('ops_check') or {}
+    state = store.latest_run('ops_state') or {}
+    items = list(state.get('items', {}).values())
+    terminal = {'resolved', 'merged'}
+    closed_prs = {positive_number(item.get('pr')) for item in items if item.get('phase') in terminal}
+    tasks = []
+    for item in items:
+        if item.get('phase') in terminal:
+            continue
+        issue, pr = positive_number(item.get('issue')), positive_number(item.get('pr'))
+        if issue or pr:
+            tasks.append(dict(issue=issue, pr=pr, phase=token(item.get('phase'), 'unknown'), local_phase=None))
+    by_pr = {r['pr']: r for r in tasks if r['pr']}
+    for key, receipt in state.get('local_prs', {}).items():
+        pr = positive_number(int(key)) if re.fullmatch(r'[1-9][0-9]{0,9}', key) else None
+        if pr is None or pr in closed_prs or receipt.get('phase') in terminal:
+            continue
+        phase = token(receipt.get('phase'), 'unknown')
+        if pr in by_pr:
+            by_pr[pr]['local_phase'] = phase
+        else:
+            tasks.append(dict(issue=None, pr=pr, phase=None, local_phase=phase))
+    tasks.sort(key=lambda r: (r['issue'] or 0, r['pr'] or 0), reverse=True)
+
+    receipt = state.get('last_deployment') or {}
+    sha = receipt.get('sha')
+    deployed_at = stamp(receipt.get('deployed_at'))
+    if isinstance(sha, str) and re.fullmatch(r'[a-f0-9]{40}', sha) and deployed_at and receipt.get('health')=='healthy':
+        last_deployed = (deployed_at, sha)
+    else:
+        # Legacy states kept deployment times on mutable repair items only.
+        deployed = []
+        for item in items:
+            sha = item.get('merge_sha')
+            at = stamp(item.get('deployed_at'))
+            if not isinstance(sha, str) or not re.fullmatch(r'[a-f0-9]{40}', sha) or not at:
+                continue
+            # An item can retain the previous deployed_at while a later merge is underway.
+            merged_at = stamp(state.get('auto_merges', {}).get(sha, {}).get('merged_at'))
+            if merged_at and merged_at > at:
+                continue
+            deployed.append((at, sha))
+        last_deployed = max(deployed) if deployed else (None, None)
+    counts = []
+    for row in latest.get('platforms', [])[:len(PLATFORMS)]:
+        if row.get('platform') not in PLATFORMS:
+            continue
+        counts.append(dict(platform=row['platform'], **{k: row[k] if type(row.get(k)) is int and row[k]>=0 else None
+                                                        for k in ('sent','unknown','failed')}))
+    return dict(enabled=config.ops.enabled, auto_merge=config.ops.auto_merge,
+                check_time=stamp(latest.get('started_at')),
+                deployment=token(latest.get('deployment_health'), 'unknown'),
+                deployed_at=last_deployed[0], deployed_sha=last_deployed[1],
+                database=('ok' if latest.get('database_check')=='ok' else 'failed') if latest.get('database_check') else 'unknown',
+                counts=counts, tasks=tasks[:10], task_count=len(tasks),
+                problems=[dict(platform=token(p.get('platform'), 'unknown'), reason=token(p.get('reason_code'), 'unknown'),
+                               count=p['count'] if type(p.get('count')) is int else 0,
+                               user_required=p.get('user_required') is True)
+                          for p in latest.get('problems', [])[:30]],
+                phases=dict(Counter(token(item.get('phase'), 'unknown') for item in items)))
+
+
 def collect(store, config, home, *, now=None):
     now = now or datetime.now(timezone.utc)
     zone = ZoneInfo(config.engine.timezone)
@@ -133,14 +301,17 @@ def collect(store, config, home, *, now=None):
             status = 'recorded_applied'
         deliveries.append(dict(job=job, time=when or dates.get((ident, 'applied')), status=status))
     deliveries.sort(key=lambda r: r['time'] or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
+    from job_agent.ops.replies import effective_category
     replies = [dict(job=by_id[str(r['job_id'])], time=stamp(r['occurred_at']),
-                    category=r['classification'] or 'unclassified', excerpt=r['body'][:40],
+                    category=(effective_category(r) if r['id_origin']=='platform' and not r['is_excerpt'] else r['classification']) or 'unclassified', excerpt=r['body'][:40],
                     chat_url=r['chat_url'], is_excerpt=bool(r['is_excerpt']))
                for r in store.list_replies() if str(r['job_id']) in by_id
                and r['direction'] == 'inbound' and r['id_origin'] != 'source_history']
     replies.sort(key=lambda r: r['time'] or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
     from job_agent.service.llm_usage import summary as llm_summary
-    return dict(llm_usage=llm_summary(config,now=now),funnel=funnel, greetings=funnel['greeting_stats'], companies=len(companies),
+    return dict(roles=role_rates(jobs, records), reply_details=reply_details(store, config, jobs, records),
+        ops=ops_summary(store, config), selection=funnel['own']['funnel'],
+        llm_usage=llm_summary(config,now=now),funnel=funnel, greetings=funnel['greeting_stats'], companies=len(companies),
         today=sum(r['applied'] for r in trend if r['date'] == today.isoformat()),
         undated={s:sum(s in r['stages'] and (ident, s) not in dates for ident,r in records.items()) for s in ('applied', 'replied')},
         trend=trend, platforms=platform_states(store, config, home, now),

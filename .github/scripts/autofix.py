@@ -217,7 +217,8 @@ class Controller:
         if ci['conclusion'] not in ('success', 'failure'):
             self.status(sha, 'stopped', 'CI was cancelled, skipped or unavailable; inspect the run.', comments)
             return
-        important = [finding for finding in result['findings'] if finding['priority'] <= 2]
+        important = [finding for finding in result['findings']
+                     if finding.get('category', 'important' if finding['priority'] <= 2 else 'nit') == 'important']
         if ci['conclusion'] == 'success' and not important:
             self.status(sha, 'verified', 'CI passed and review has no important findings. Human review remains required.', comments)
             return

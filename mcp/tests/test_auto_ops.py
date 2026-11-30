@@ -37,7 +37,7 @@ def pr_fixture():
 def evidence_fixture(findings=None):
     result={'version':1,'head':SHA,'base':BASE,'findings':findings or []}
     body='<!-- job-agent-review-result:'+base64.b64encode(json.dumps(result).encode()).decode()+' -->'
-    return ([{'filename':'mcp/job_agent/service/example.py','additions':1,'deletions':0}],
+    return ([{'filename':'example.py','additions':1,'deletions':0}],
         [{'id':1,'name':'CI gate','head_sha':SHA,'status':'completed','conclusion':'success','app':{'slug':'github-actions'}}],
         [{'body':body,'user':{'login':'github-actions[bot]','type':'Bot'}}],[],
         {'sha':SHA,'state':'success','statuses':[],'total_count':0},BASE)
@@ -346,7 +346,10 @@ class OpsTests(unittest.TestCase):
         # A real executable substitute is first in PATH: never touches GitHub.
         bindir=self.home/'bin'; bindir.mkdir()
         ghstate=self.home/'gh-state.json'
-        ghstate.write_text(json.dumps({'issues':[],'merged':False,'pr':pr_fixture(),'evidence':evidence_fixture()}))
+        fixture=evidence_fixture(); fixture[0].append({'filename':'mcp/tests/test_example.py','additions':1,'deletions':0,'status':'added'})
+        fixture[0][0]['filename']='mcp/job_agent/service/example.py'
+        pr=pr_fixture(); pr.update(additions=2,changed_files=2)
+        ghstate.write_text(json.dumps({'issues':[],'merged':False,'pr':pr,'evidence':fixture}))
         gh=bindir/'gh'
         gh.write_text('#!'+sys.executable+'\n'+r'''
 import json, os, sys

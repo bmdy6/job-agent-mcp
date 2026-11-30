@@ -222,6 +222,10 @@ class ControllerTests(unittest.TestCase):
         self.controller().run()
         self.assertEqual(self.model_calls(), [])
         finding['priority'] = 2
+        for category in ('nit', 'pre_existing'):
+            self.result([dict(finding, category=category)])
+            self.controller().run()
+            self.assertEqual(self.model_calls(), [])
         self.result([finding])
         self.controller().run()
         self.assertEqual(len(self.model_calls()), 1)
