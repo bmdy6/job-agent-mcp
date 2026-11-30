@@ -31,9 +31,10 @@ def run(args):
                 from job_agent.ops.controller import state
                 from job_agent.textfmt import table
                 rows=incidents.rows(state(store),args.owner,args.opened)
-                print('\n'.join(table(['指纹','负责人','状态','平台','原因码','次数','Issue','PR'],
+                print('\n'.join(table(['指纹','负责人','状态','平台','原因码','次数','Issue','Issue 归属核对','PR'],
                     [(r['fingerprint'],r['owner'],r['status'],r['platform'],r['reason_code'],str(r['count']),
-                      str(r['issue'] or '-'),str(r['pr'] or '-')) for r in rows])))
+                      f"{r['issue_repository'] or '?'}#{r['issue']}" if r['issue'] else '-',
+                      r['issue_binding_error'] or '-',str(r['pr'] or '-')) for r in rows])))
                 return 0
             if args.ops_action=='check':
                 report=run_check(store,config,home,at,push=not args.no_push)
@@ -50,9 +51,9 @@ def run(args):
                 from job_agent.ops.controller import state
                 # Never print private paths, subprocess logs or freeform API responses.
                 data=state(store)
-                output={fp:{k:i[k] for k in ('phase','failed_repairs','attempts','issue','pr','gate') if k in i}
+                output={fp:{k:i[k] for k in ('phase','failed_repairs','attempts','issue','issue_repository','issue_binding_error','pr','gate') if k in i}
                         for fp,i in data['items'].items()}
-                output['local_prs']={key:{k:v[k] for k in ('phase','head','base','rounds','ci','review') if k in v}
+                output['local_prs']={key:{k:v[k] for k in ('phase','head','base','rounds','ci','review','repository','repository_unverified') if k in v}
                                      for key,v in data.get('local_prs',{}).items()}
                 print(json.dumps(output))
             if not (args.ops_action=='check' and args.no_push): drain(store,config)
