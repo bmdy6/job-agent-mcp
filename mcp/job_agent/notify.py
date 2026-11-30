@@ -272,7 +272,9 @@ def send_one(config, title, text, url=None, retries=2, *, durable=True, queue_on
                         return {'success': True, 'suppressed': True}
                     return {'success': True}
                 pending = [e for e in store.notifications(channel=identity, pending=True) if e['kind']=='user']
-                current = saved or next((e for e in pending if (e['title'],e['body'],e['url']) == (title,text,url)), None)
+                current = saved
+                if current is None and stable_key is None:
+                    current = next((e for e in pending if (e['title'],e['body'],e['url']) == (title,text,url)), None)
                 if current is None:
                     ident = store.enqueue_notification(stable_key or 'user:'+uuid.uuid4().hex, identity, title, text, url, topic=topic)
                     current = next(e for e in store.notifications(channel=identity, pending=True) if e['id']==ident)
