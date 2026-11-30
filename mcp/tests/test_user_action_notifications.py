@@ -36,7 +36,7 @@ class UserActionNotificationTests(unittest.TestCase):
 
                 if ops_first:
                     report()
-                telegram_alert(config, 'boss', 'login_required', '测试采集空间')
+                telegram_alert(config, 'boss', 'login_required', monitor.settings.task_space_name)
                 monitor._failure('boss', 'login', reason_code='login_expired')
                 if not ops_first:
                     report()
@@ -105,3 +105,112 @@ class UserActionNotificationTests(unittest.TestCase):
             collection.inspect('boss')
             telegram_alert(config, 'boss', 'login_required', collect_space)
             self.assertEqual(transport.call_count, 2)
+
+    def test_newly_affected_space_gets_one_additional_notice(self):
+        with TemporaryDirectory() as home, patch.dict(os.environ, JOB_AGENT_HOME=home), \
+                Store(Path(home)/'jobs.sqlite3') as store, \
+                patch('job_agent.notify.channel_identity', return_value='fixture'), \
+                patch('job_agent.notify._attempts', return_value={'success': True}) as transport:
+            config = Settings(notify={'enabled': True, 'telegram_topics': ['user_action'],
+                'channels': {'tg': {'type': 'telegram', 'enabled': True, 'chat_id': 'test'}}})
+            monitor = Monitor(None, [], store, config)
+            monitor.state = {}
+            monitor_space = monitor.settings.task_space_name
+            telegram_alert(config, 'boss', 'login_required', '测试采集空间')
+            monitor._failure('boss', 'login', reason_code='login_expired')
+            telegram_alert(config, 'boss', 'login_required', monitor_space)
+            telegram_alert(config, 'boss', 'login_required', '测试采集空间')
+
+            self.assertEqual(transport.call_count, 2)
+            bodies = [call.args[2] for call in transport.call_args_list]
+            self.assertIn('在 Ego 空间「测试采集空间」登录', bodies[0])
+            self.assertIn(f'在 Ego 空间「{monitor_space}」登录', bodies[1])
+            self.assertIn('新增受影响空间', bodies[1])
+
+    def test_recovered_key_selected_before_enqueue_is_never_sent(self):
+        from job_agent.notify import send_one
+        from job_agent.user_action import SESSION_REASONS, account_action, rearm_account_actions
+
+        with TemporaryDirectory() as home, patch.dict(os.environ, JOB_AGENT_HOME=home), \
+                Store(Path(home)/'jobs.sqlite3') as store, \
+                patch('job_agent.notify.channel_identity', return_value='fixture'), \
+                patch('job_agent.notify._attempts', return_value={'success': True}) as transport:
+            config = Settings(notify={'enabled': True, 'telegram_topics': ['user_action'],
+                'channels': {'tg': {'type': 'telegram', 'enabled': True, 'chat_id': 'test'}}})
+            channel = config.notify.channels['tg']
+            key, title, body = account_action(config, store, 'boss', 'login_required',
+                                              impact='暂停', space='测试空间')
+
+            rearm_account_actions(store, 'boss', SESSION_REASONS, space='测试空间')
+            result = send_one(channel, title, body, dedupe_key=key, topic='user_action',
+                              notify_settings=config.notify)
+            self.assertTrue(result.get('suppressed'))
+            transport.assert_not_called()
+            self.assertFalse(store.notifications())
+
+    def test_recovery_waits_for_an_in_flight_attempt_but_prevents_later_sends(self):
+        from concurrent.futures import ThreadPoolExecutor, TimeoutError
+        from threading import Event
+
+        from job_agent.notify import send_one
+        from job_agent.user_action import SESSION_REASONS, account_action, rearm_account_actions
+
+        with TemporaryDirectory() as home, patch.dict(os.environ, JOB_AGENT_HOME=home), \
+                Store(Path(home)/'jobs.sqlite3') as store, \
+                patch('job_agent.notify.channel_identity', return_value='fixture'):
+            config = Settings(notify={'enabled': True, 'telegram_topics': ['user_action'],
+                'channels': {'tg': {'type': 'telegram', 'enabled': True, 'chat_id': 'test'}}})
+            key, title, body = account_action(config, store, 'boss', 'login_required',
+                                              impact='暂停', space='测试空间')
+            sending, finish_transport, recovering = Event(), Event(), Event()
+
+            def transport(*_args):
+                sending.set()
+                if not finish_transport.wait(5):
+                    raise AssertionError('transport release timed out')
+                return {'success': True}
+
+            def send():
+                return send_one(config.notify.channels['tg'], title, body, dedupe_key=key,
+                                topic='user_action', notify_settings=config.notify)
+
+            def recover():
+                with Store(Path(home)/'jobs.sqlite3') as recovery_store:
+                    recovering.set()
+                    rearm_account_actions(recovery_store, 'boss', SESSION_REASONS, space='测试空间')
+
+            with patch('job_agent.notify._attempts', side_effect=transport) as sender, ThreadPoolExecutor(2) as workers:
+                delivery = workers.submit(send)
+                try:
+                    self.assertTrue(sending.wait(5))
+                    recovery = workers.submit(recover)
+                    self.assertTrue(recovering.wait(5))
+                    with self.assertRaises(TimeoutError):
+                        recovery.result(timeout=.15)
+                finally:
+                    finish_transport.set()
+                self.assertTrue(delivery.result(timeout=5)['success'])
+                recovery.result(timeout=5)
+                self.assertTrue(send().get('suppressed'))
+                self.assertEqual(sender.call_count, 1)
+
+    def test_stale_ops_snapshot_does_not_recreate_retired_outbox_row(self):
+        from job_agent.user_action import SESSION_REASONS, rearm_account_actions
+
+        with TemporaryDirectory() as home, patch.dict(os.environ, JOB_AGENT_HOME=home), \
+                Store(Path(home)/'jobs.sqlite3') as store, \
+                patch('job_agent.notify.channel_identity', return_value='fixture'), \
+                patch('job_agent.notify._attempts', return_value={'success': True}) as transport:
+            config = Settings(notify={'enabled': True, 'telegram_topics': ['user_action'],
+                'channels': {'tg': {'type': 'telegram', 'enabled': True, 'chat_id': 'test'}}})
+            ops = Controller(store, config, home, github=Mock())
+            finding = problem('boss', 'login_required', 'mcp/job_agent/monitor/poller.py', user=True)
+            ops.discover(dict(problems=[finding], run_id='fixture-run'), time.time())
+            selected = store.notifications(pending=True)
+            self.assertEqual(len(selected), 1)
+            rearm_account_actions(store, 'boss', SESSION_REASONS, space='测试空间')
+            with patch.object(store, 'notifications', return_value=selected):
+                drain(store, config)
+            transport.assert_not_called()
+            self.assertEqual(len(store.notifications()), 1)
+            self.assertEqual(store.notifications()[0]['error'], 'account_action_recovered')

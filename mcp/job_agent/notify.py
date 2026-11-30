@@ -253,10 +253,13 @@ def send_one(config, title, text, url=None, retries=2, *, durable=True, queue_on
             # Suppressed messages need no credentials, but still get a local receipt.
             identity = hashlib.sha256(json.dumps(config.model_dump(), sort_keys=True).encode()).hexdigest()
         from job_agent.store.notifications import notification_sender
+        from job_agent.user_action import current_account_action
         try:
             from contextlib import nullcontext
             # The ops drainer already holds this same sender lock.
             with (nullcontext(outbox_store) if outbox_store is not None else notification_sender(deadline)) as store:
+                if not current_account_action(store, dedupe_key):
+                    return {'success': True, 'suppressed': True}
                 stable_key = 'user:'+dedupe_key+':'+identity if dedupe_key else None
                 entries = store.notifications(channel=identity)
                 if notify_settings is not None:
