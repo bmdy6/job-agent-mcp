@@ -159,6 +159,8 @@ def notify_once(config, key, title, text, *, telegram_only=False, platform='all'
                 if sent_at is not None and (daily or time.time()-sent_at < config.observability.heartbeat_cooldown_minutes*60):
                     continue
                 outcome = send_one(channel,title,text,keep_failed=True,topic=topic,notify_settings=config.notify,**({'dedupe_key':key} if daily else {}))
+                if outcome.get('suppressed'):
+                    continue
                 if outcome['success']:
                     store.save_alert_receipt(key, name, dict(event=key,job=key,channel=name,
                         alert_at=time.time(),platform=platform))

@@ -24,6 +24,11 @@ _ALIASES = {
 }
 SESSION_REASONS = ('login_required', 'account_type')
 PAUSE_REASONS = ('risk_control', 'unexpected_redirect')
+_UNSCOPED = 'unknown'
+_UNSCOPED_STEPS = {
+    'login_required': '请在工作台查看受影响的任务，找到对应空间后登录该平台。',
+    'account_type': '请在工作台查看受影响的任务，找到对应空间后切换到要求的账号身份。',
+}
 
 
 def account_reason(platform, reason):
@@ -35,14 +40,18 @@ def _space_id(space):
     return sha256(space.encode()).hexdigest()[:24]
 
 
-def _scope(incident, space):
-    # Unscoped reports (including the ops self-check) share the first known
-    # space's receipt. Every other space owns its own recovery lifecycle.
-    return space if space and incident.get('primary') not in (None, space) else 'base'
+def _key_prefix(platform, reason, scope, retired_at):
+    return f'platform-action:{platform}:{reason}:{scope}:{int(retired_at*1e6)}'
 
 
-def _key_prefix(platform, reason, scope, recovered):
-    return f'platform-action:{platform}:{reason}:{scope}:{int(recovered*1e6)}'
+def _retire_scope(store, platform, reason, scope, lifecycle, at, error):
+    key = _key_prefix(platform, reason, scope, lifecycle.get('retired_at', 0))
+    # Match the outbox's terminal receipt convention. sent_at remains NULL.
+    store.connection.execute(
+        """UPDATE notifications SET status='sent',error=?,next_retry_at=NULL
+           WHERE status<>'sent' AND (dedupe_key GLOB ? OR dedupe_key GLOB ?)""",
+        (error, f'user:{key}:*', f'ops:user:{key}:*'))
+    lifecycle.update(active=False, retired_at=at)
 
 
 def account_action(config, store, platform, reason, *, impact, space=None, at=None):
@@ -51,42 +60,64 @@ def account_action(config, store, platform, reason, *, impact, space=None, at=No
     if not canonical:
         return None
     observed = time.time() if at is None else at
-    space_id = _space_id(space) if space and canonical in SESSION_REASONS else None
+    session = canonical in SESSION_REASONS
+    scope = (_space_id(space) if space else _UNSCOPED) if session else 'base'
     kind = f'ops_account_recovery:{platform}'
     with (nullcontext() if store.connection.in_transaction else store.transaction()):
         state = store.latest_run(kind) or {}
-        incident = state.setdefault(canonical, {})
-        scope = _scope(incident, space_id)
-        lifecycle = incident.setdefault('scopes', {}).setdefault(scope, {})
-        recovered = lifecycle.get('recovered_at', 0)
-        if observed <= recovered:
+        scopes = state.setdefault(canonical, {})
+        known = [value for name, value in scopes.items() if name != _UNSCOPED]
+        if scope == _UNSCOPED and any(value.get('active') or observed <= value.get('retired_at', 0)
+                                      for value in known):
             return None
-        bind_primary = space_id and 'primary' not in incident
-        if bind_primary:
-            incident['primary'] = space_id
-        if bind_primary or not lifecycle.get('active'):
+        lifecycle = scopes.setdefault(scope, {})
+        retired_at = lifecycle.get('retired_at', 0)
+        if observed <= retired_at:
+            return None
+        unknown = scopes.get(_UNSCOPED, {})
+        if not lifecycle.get('active'):
+            if session and space and unknown.get('active'):
+                _retire_scope(store, platform, canonical, _UNSCOPED, unknown,
+                              observed, 'account_action_scope_confirmed')
             lifecycle['active'] = True
             store.save_run(kind, state)
 
     day = datetime.fromtimestamp(observed, ZoneInfo(config.engine.timezone)).date()
     label = PLATFORM_LABELS[platform]
     problem, next_step = _ACTIONS[canonical]
-    space_label = clip(space or config.collect.task_space_name, 80)
-    scope_line = f'新增受影响空间：{space_label}\n' if scope != 'base' else ''
-    return (f'{_key_prefix(platform, canonical, scope, recovered)}:{day}',
+    scope_line = ''
+    if scope == _UNSCOPED:
+        scope_line = '具体 Ego 空间尚未确认。\n'
+        next_step = _UNSCOPED_STEPS[canonical]
+    elif session:
+        space_label = clip(space, 80)
+        if known and any(value is not lifecycle and value.get('active') for value in known):
+            scope_line = f'新增受影响空间：{space_label}\n'
+        next_step = next_step.format(space=space_label)
+    return (f'{_key_prefix(platform, canonical, scope, retired_at)}:{day}',
             f'需要你处理｜{label}：{problem}',
             f'平台：{label}\n{scope_line}影响：{impact}\n'
-            f'你要做：{next_step.format(space=space_label)}\n原因码：{reason}')
+            f'你要做：{next_step}\n原因码：{reason}')
 
 
 def current_account_action(store, key):
     """Check an outbox key while holding the notification sender lock."""
     if not key or not key.startswith('platform-action:'):
         return True
-    _, platform, reason, scope, generation, _ = key.split(':')
+    segments = key.split(':')
+    if len(segments) != 6:
+        return False
+    _, platform, reason, scope, generation, _ = segments
     state = store.latest_run(f'ops_account_recovery:{platform}') or {}
-    lifecycle = state.get(reason, {}).get('scopes', {}).get(scope, {})
-    return lifecycle.get('active', False) and generation == str(int(lifecycle.get('recovered_at', 0)*1e6))
+    lifecycle = state.get(reason, {}).get(scope, {})
+    return lifecycle.get('active', False) and generation == str(int(lifecycle.get('retired_at', 0)*1e6))
+
+
+def retire_account_entry(store, ident):
+    """Close a suppressed entry without fabricating a transport attempt or receipt."""
+    store.connection.execute(
+        """UPDATE notifications SET status='sent',error='account_action_suppressed',next_retry_at=NULL
+           WHERE id=? AND status<>'sent'""", (ident,))
 
 
 def rearm_account_actions(store, platform, reasons, *, space=None):
@@ -105,12 +136,7 @@ def rearm_account_actions(store, platform, reasons, *, space=None):
             state = store.latest_run(kind) or {}
             affected = _active_scopes(state, reasons, space_id)
             for reason, scope, lifecycle in affected:
-                key = _key_prefix(platform, reason, scope, lifecycle.get('recovered_at', 0))
-                store.connection.execute(
-                    """UPDATE notifications SET status='sent',error='account_action_recovered',next_retry_at=NULL
-                       WHERE status<>'sent' AND (dedupe_key GLOB ? OR dedupe_key GLOB ?)""",
-                    (f'user:{key}:*', f'ops:user:{key}:*'))
-                lifecycle.update(active=False, recovered_at=time.time())
+                _retire_scope(store, platform, reason, scope, lifecycle, time.time(), 'account_action_recovered')
             if affected:
                 store.save_run(kind, state)
     except (OSError, sqlite3.Error):
@@ -120,9 +146,9 @@ def rearm_account_actions(store, platform, reasons, *, space=None):
 def _active_scopes(state, reasons, space):
     affected = []
     for reason in reasons:
-        incident = state.get(reason, {})
-        scope = _scope(incident, space if reason in SESSION_REASONS else None)
-        lifecycle = incident.get('scopes', {}).get(scope, {})
+        scopes = state.get(reason, {})
+        scope = (space if space in scopes else _UNSCOPED) if reason in SESSION_REASONS else 'base'
+        lifecycle = scopes.get(scope, {})
         if lifecycle.get('active'):
             affected.append((reason, scope, lifecycle))
     return affected

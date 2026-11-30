@@ -66,7 +66,7 @@ class Monitor:
                 outcome = notify.send_one(channel, 'job-agent 监听告警', alert_body(platform, state),
                                           topic=classify('user','',state['reason_code'],user_required=self.config.ops.rules.user_required),
                                           notify_settings=self.config.notify)
-            if outcome['success']:
+            if outcome['success'] and not outcome.get('suppressed'):
                 state['notified'].append(name)
                 self._save()
 

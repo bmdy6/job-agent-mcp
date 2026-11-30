@@ -17,7 +17,7 @@ from job_agent.ops.github import GitHub, merge_gate, stale_base
 from job_agent.store import ops as journal
 from job_agent.ops import incidents
 from job_agent.platforms.spec import PLATFORM_LABELS
-from job_agent.user_action import account_action, account_reason
+from job_agent.user_action import account_action, account_reason, retire_account_entry
 
 _CHILDREN=[]
 
@@ -63,7 +63,7 @@ def drain(store, config, *, sender=None):
             if not config.notify.enabled or not channel or not channel.enabled: continue
             from job_agent.notification_topics import suppress
             if suppress(store, entry, config.notify, channel): continue
-            key = re.match(r'ops:user:(platform-action:[^:]+:[^:]+:base:[0-9]+:[0-9-]+):', entry['dedupe_key'])
+            key = re.match(r'ops:user:(platform-action:[^:]+:[^:]+:(?:base|unknown):[0-9]+:[0-9-]+):', entry.get('dedupe_key') or '')
             try:
                 if key:
                     result=sender(channel,entry['title'],entry['body'],dedupe_key=key[1],outbox_store=store,
@@ -71,6 +71,9 @@ def drain(store, config, *, sender=None):
                 else:
                     result=sender(channel,entry['title'],entry['body'],durable=False)
             except Exception: result={'success':False,'error_code':'transport'}
+            if result.get('suppressed'):
+                retire_account_entry(store, entry['id'])
+                continue
             store.notification_result(entry['id'],result.get('success',False),
                 result.get('error_code',''),next_retry_at=time.time()+300)
 

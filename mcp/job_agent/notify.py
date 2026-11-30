@@ -253,7 +253,7 @@ def send_one(config, title, text, url=None, retries=2, *, durable=True, queue_on
             # Suppressed messages need no credentials, but still get a local receipt.
             identity = hashlib.sha256(json.dumps(config.model_dump(), sort_keys=True).encode()).hexdigest()
         from job_agent.store.notifications import notification_sender
-        from job_agent.user_action import current_account_action
+        from job_agent.user_action import current_account_action, retire_account_entry
         try:
             from contextlib import nullcontext
             # The ops drainer already holds this same sender lock.
@@ -268,6 +268,8 @@ def send_one(config, title, text, url=None, retries=2, *, durable=True, queue_on
                             suppress(store, entry, notify_settings, config)
                 saved = next((e for e in store.notifications(channel=identity) if stable_key and e['dedupe_key']==stable_key),None)
                 if saved and saved['status']=='sent':
+                    if saved['error'] == 'telegram_topic_suppressed':
+                        return {'success': True, 'suppressed': True}
                     return {'success': True}
                 pending = [e for e in store.notifications(channel=identity, pending=True) if e['kind']=='user']
                 current = saved or next((e for e in pending if (e['title'],e['body'],e['url']) == (title,text,url)), None)
@@ -283,6 +285,13 @@ def send_one(config, title, text, url=None, retries=2, *, durable=True, queue_on
                 if queue_only:
                     return {'success': False, 'error_code': 'deferred', 'queued': True}
                 for entry in pending[:10]:
+                    queued_key = entry.get('dedupe_key') or ''
+                    if queued_key.startswith('user:platform-action:') and not current_account_action(
+                            store, queued_key.removeprefix('user:').rsplit(':', 1)[0]):
+                        retire_account_entry(store, entry['id'])
+                        if entry['id'] == current['id']:
+                            return {'success': True, 'suppressed': True}
+                        continue
                     if notify_settings is not None and not allowed(notify_settings, config, entry_topic(entry)):
                         continue
                     result = _attempts(adapter, entry['title'], entry['body'], entry['url'], retries, deadline)

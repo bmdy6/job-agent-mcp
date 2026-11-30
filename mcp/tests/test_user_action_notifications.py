@@ -15,7 +15,7 @@ from job_agent.store import Store
 
 
 class UserActionNotificationTests(unittest.TestCase):
-    def test_account_fault_deduplicates_across_sources_in_both_orders(self):
+    def test_unscoped_self_check_and_verified_space_in_both_orders(self):
         for ops_first in (True, False):
             with self.subTest(ops_first=ops_first), TemporaryDirectory() as home, \
                     patch.dict(os.environ, JOB_AGENT_HOME=home), Store(Path(home)/'jobs.sqlite3') as store, \
@@ -40,15 +40,19 @@ class UserActionNotificationTests(unittest.TestCase):
                 monitor._failure('boss', 'login', reason_code='login_expired')
                 if not ops_first:
                     report()
-                self.assertEqual(transport.call_count, 1)
+                self.assertEqual(transport.call_count, 2 if ops_first else 1)
+                if ops_first:
+                    generic = transport.call_args_list[0].args[2]
+                    self.assertIn('具体 Ego 空间尚未确认', generic)
+                    self.assertNotIn(config.collect.task_space_name, generic)
                 _, title, body, *_ = transport.call_args.args
                 self.assertIn('BOSS', title)
                 self.assertIn('影响：', body)
-                self.assertIn('你要做：在 Ego 空间', body)
+                self.assertIn(f'你要做：在 Ego 空间「{monitor.settings.task_space_name}」', body)
 
                 telegram_alert(config, 'zhilian', 'login_required')
                 telegram_alert(config, 'boss', 'risk_control')
-                self.assertEqual(transport.call_count, 3)
+                self.assertEqual(transport.call_count, 4 if ops_first else 3)
                 self.assertIn('手动解除平台暂停', transport.call_args.args[2])
 
     def test_verified_recovery_rearms_same_day_and_rejects_stale_ops_report(self):
@@ -272,3 +276,67 @@ class UserActionNotificationTests(unittest.TestCase):
             telegram_alert(config, 'liepin', 'login_required')
             sender.assert_called_once()
             self.assertIn('猎聘', sender.call_args.args[2])
+
+    def test_scope_confirmation_replaces_pending_unscoped_retry(self):
+        with TemporaryDirectory() as home, patch.dict(os.environ, JOB_AGENT_HOME=home), \
+                Store(Path(home)/'jobs.sqlite3') as store, \
+                patch('job_agent.notify.channel_identity', return_value='fixture'), \
+                patch('job_agent.notify._attempts', return_value={'success': False, 'error_code': 'transport'}) as transport:
+            config = Settings(notify={'enabled': True, 'telegram_topics': ['user_action'],
+                'channels': {'tg': {'type': 'telegram', 'enabled': True, 'chat_id': 'test'}}})
+            ops = Controller(store, config, home, github=Mock())
+            finding = problem('boss', 'login_required', 'mcp/job_agent/monitor/poller.py', user=True)
+            ops.discover(dict(problems=[finding], run_id='fixture-run'), time.time())
+            drain(store, config)
+            outstanding = [entry for entry in store.notifications() if entry['status'] != 'sent']
+            self.assertEqual({entry['kind'] for entry in outstanding}, {'ops', 'user'})
+
+            transport.reset_mock()
+            transport.return_value = {'success': True}
+            telegram_alert(config, 'boss', 'login_required', '已确认的监听空间')
+            drain(store, config)
+            transport.assert_called_once()
+            self.assertIn('已确认的监听空间', transport.call_args.args[2])
+            obsolete = [entry for entry in store.notifications() if entry['error'] == 'account_action_scope_confirmed']
+            self.assertEqual(len(obsolete), 2)
+            self.assertTrue(all(entry['sent_at'] is None for entry in obsolete))
+
+    def test_ops_retry_does_not_drain_the_same_user_row_twice(self):
+        with TemporaryDirectory() as home, patch.dict(os.environ, JOB_AGENT_HOME=home), \
+                Store(Path(home)/'jobs.sqlite3') as store, \
+                patch('job_agent.notify.channel_identity', return_value='fixture'), \
+                patch('job_agent.notify._attempts', return_value={'success': False, 'error_code': 'transport'}) as transport:
+            config = Settings(notify={'enabled': True, 'telegram_topics': ['user_action'],
+                'channels': {'tg': {'type': 'telegram', 'enabled': True, 'chat_id': 'test'}}})
+            ops = Controller(store, config, home, github=Mock())
+            finding = problem('boss', 'login_required', 'mcp/job_agent/monitor/poller.py', user=True)
+            ops.discover(dict(problems=[finding], run_id='fixture-run'), time.time())
+            drain(store, config)
+            store.connection.execute('UPDATE notifications SET next_retry_at=NULL')
+            self.assertEqual({entry['kind'] for entry in store.notifications(pending=True)}, {'ops', 'user'})
+
+            transport.reset_mock()
+            transport.return_value = {'success': True}
+            drain(store, config)
+            transport.assert_called_once()
+            self.assertFalse(store.notifications(pending=True))
+
+    def test_suppressed_action_does_not_record_delivery_evidence(self):
+        from job_agent.observability import notify_once
+
+        with TemporaryDirectory() as home, patch.dict(os.environ, JOB_AGENT_HOME=home), \
+                Store(Path(home)/'jobs.sqlite3') as store, \
+                patch('job_agent.notify.send_one', return_value={'success': True, 'suppressed': True}) as send:
+            config = Settings(notify={'enabled': True, 'telegram_topics': ['user_action'],
+                'channels': {'tg': {'type': 'telegram', 'enabled': True, 'chat_id': 'test'}}})
+            self.assertTrue(notify_once(config, 'platform-action:retired', '标题', '正文',
+                                        platform='boss', daily=True, topic='user_action'))
+            self.assertFalse(store.alert_receipts())
+
+            monitor = Monitor(None, [], store, config)
+            monitor.state = {}
+            monitor._failure('boss', 'login', reason_code='login_required')
+            self.assertEqual(monitor.state['boss']['notified'], [])
+            send.reset_mock()
+            monitor._success('boss')
+            send.assert_not_called()
