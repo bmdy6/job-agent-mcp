@@ -1,5 +1,4 @@
 """Plain-language operator actions and shared account-incident identities."""
-from contextlib import nullcontext
 from datetime import datetime
 from hashlib import sha256
 import logging
@@ -70,11 +69,11 @@ def account_action(config, store, platform, reason, *, impact, space=None, at=No
     if not canonical:
         return None
     observed = time.time() if at is None else at
+    day = datetime.fromtimestamp(observed, ZoneInfo(config.engine.timezone)).date().isoformat()
     session = canonical in SESSION_REASONS
     scope = (_space_id(space) if space else _UNSCOPED) if session else 'base'
     kind = f'ops_account_recovery:{platform}'
-    sender_lock = _sender_lock(store) if session and space else nullcontext()
-    with sender_lock, (nullcontext() if store.connection.in_transaction else store.transaction()):
+    with _sender_lock(store), store.transaction():
         state = store.latest_run(kind) or {}
         scopes = state.setdefault(canonical, {})
         known = [value for name, value in scopes.items() if name != _UNSCOPED]
@@ -83,7 +82,8 @@ def account_action(config, store, platform, reason, *, impact, space=None, at=No
             return None
         lifecycle = scopes.setdefault(scope, {})
         retired_at = lifecycle.get('retired_at', 0)
-        if observed <= max(retired_at, lifecycle.get('verified_at', 0)):
+        last_observed_at = lifecycle.get('observed_at', 0)
+        if observed < last_observed_at or observed <= max(retired_at, lifecycle.get('verified_at', 0)):
             return None
         unknown = scopes.get(_UNSCOPED, {})
         if not lifecycle.get('active'):
@@ -92,11 +92,10 @@ def account_action(config, store, platform, reason, *, impact, space=None, at=No
                     return None
                 _retire_scope(store, platform, canonical, _UNSCOPED, unknown,
                               observed, 'account_action_scope_confirmed')
-        if observed > lifecycle.get('observed_at', 0):
-            lifecycle.update(active=True, observed_at=observed)
+        if observed > last_observed_at:
+            lifecycle.update(active=True, observed_at=observed, observed_day=day)
             store.save_run(kind, state)
 
-    day = datetime.fromtimestamp(observed, ZoneInfo(config.engine.timezone)).date()
     label = PLATFORM_LABELS[platform]
     problem, next_step = _ACTIONS[canonical]
     scope_line = ''
@@ -121,10 +120,12 @@ def current_account_action(store, key):
     segments = key.split(':')
     if len(segments) != 6:
         return False
-    _, platform, reason, scope, generation, _ = segments
+    _, platform, reason, scope, generation, day = segments
     state = store.latest_run(f'ops_account_recovery:{platform}') or {}
     lifecycle = state.get(reason, {}).get(scope, {})
-    return lifecycle.get('active', False) and generation == str(int(lifecycle.get('retired_at', 0)*1e6))
+    return (lifecycle.get('active', False)
+            and generation == str(int(lifecycle.get('retired_at', 0)*1e6))
+            and lifecycle.get('observed_day') == day)
 
 
 def retire_account_entry(store, ident):

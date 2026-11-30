@@ -284,7 +284,8 @@ def send_one(config, title, text, url=None, retries=2, *, durable=True, queue_on
                     return {'success': True, 'suppressed': True}
                 if queue_only:
                     return {'success': False, 'error_code': 'deferred', 'queued': True}
-                for entry in pending[:10]:
+                attempts = 0
+                for entry in pending:
                     queued_key = entry.get('dedupe_key') or ''
                     if queued_key.startswith('user:platform-action:') and not current_account_action(
                             store, queued_key.removeprefix('user:').rsplit(':', 1)[0]):
@@ -294,6 +295,9 @@ def send_one(config, title, text, url=None, retries=2, *, durable=True, queue_on
                         continue
                     if notify_settings is not None and not allowed(notify_settings, config, entry_topic(entry)):
                         continue
+                    if attempts == 10:
+                        break
+                    attempts += 1
                     result = _attempts(adapter, entry['title'], entry['body'], entry['url'], retries, deadline)
                     permanent = not result['success'] and result['error_code'] != 'transport' and not keep_failed
                     store.notification_result(entry['id'], result['success'], result.get('error_code',''),

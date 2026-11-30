@@ -460,6 +460,8 @@ class UserActionNotificationTests(unittest.TestCase):
             ('old evidence from another space', None, (20,), '另一空间', 10, True, False),
             ('old evidence with unknown space', None, (20,), None, 10, True, False),
             ('older verification arrives after newer fault', 30, (20,), '同一空间', 30, True, True),
+            ('prior-day retry is older than the latest active fault', 86430, (), '同一空间', 20, False, True),
+            ('same observation retry keeps its active key', 86430, (), '同一空间', 86430, True, True),
             ('real recurrence after retiring earlier fault', 10, (20,), '同一空间', 30, True, False),
         )
         for scenario, first, successes, source, observed, expected, old_current in cases:
@@ -511,4 +513,40 @@ class UserActionNotificationTests(unittest.TestCase):
             self.assertIn(monitor.settings.task_space_name, transport.call_args.args[2])
             retired = next(row for row in store.notifications() if row['id'] == generic['id'])
             self.assertEqual(retired['error'], 'account_action_scope_confirmed')
+            self.assertIsNone(retired['sent_at'])
+
+    def test_reconnect_sends_only_latest_day_of_pending_account_alerts(self):
+        from job_agent.notify import send_one
+        from job_agent.user_action import account_action
+
+        with TemporaryDirectory() as home, patch.dict(os.environ, JOB_AGENT_HOME=home), \
+                Store(Path(home)/'jobs.sqlite3') as store, \
+                patch('job_agent.notify.channel_identity', return_value='fixture'), \
+                patch('job_agent.notify._attempts', return_value={'success': False, 'error_code': 'transport'}) as transport:
+            config = Settings(notify={'enabled': True, 'telegram_topics': ['user_action'],
+                'channels': {'tg': {'type': 'telegram', 'enabled': True, 'chat_id': 'test'}}})
+            channel = config.notify.channels['tg']
+            old = account_action(config, store, 'boss', 'login_required',
+                                 impact='旧观察', space='同一空间', at=20)
+            key, title, body = old
+            self.assertFalse(send_one(channel, title, body, dedupe_key=key, keep_failed=True,
+                                      notify_settings=config.notify, topic='user_action')['success'])
+            [old_row] = store.notifications(pending=True)
+            self.assertEqual(account_action(config, store, 'boss', 'login_required',
+                                            impact='旧观察', space='同一空间', at=20), old)
+
+            key, title, body = account_action(config, store, 'boss', 'login_required',
+                                              impact='最新观察', space='同一空间', at=86420)
+            self.assertFalse(send_one(channel, title, body, dedupe_key=key, keep_failed=True,
+                                      notify_settings=config.notify, topic='user_action', queue_only=True)['success'])
+
+            transport.reset_mock()
+            transport.return_value = {'success': True}
+            self.assertTrue(send_one(channel, title, body, dedupe_key=key, keep_failed=True,
+                                     notify_settings=config.notify, topic='user_action')['success'])
+            transport.assert_called_once()
+            self.assertIn('最新观察', transport.call_args.args[2])
+            self.assertFalse(store.notifications(pending=True))
+            retired = next(row for row in store.notifications() if row['id'] == old_row['id'])
+            self.assertEqual(retired['error'], 'account_action_suppressed')
             self.assertIsNone(retired['sent_at'])
