@@ -248,8 +248,8 @@ class DailyRoundTest(DailyQueueTest):
             self.assertIn('🟢 完成',send.call_args_list[-1].args[1])
             self.assertEqual(sum(result['today_success'].values()),3)
             self.assertEqual(len(result['delivery_items']),3)
-            self.assertIn('成功回执',result['delivery_details'])
-            self.assertFalse(any('https://' in line for line in result['delivery_details']))
+            self.assertNotIn('delivery_details', result)
+            self.assertTrue(all(item['status'] == 'sent' for item in result['delivery_items']))
 
     def test_report_separates_preexcluded_from_actual_batch_results(self):
         import os

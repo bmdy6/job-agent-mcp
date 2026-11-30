@@ -1,0 +1,111 @@
+"""Deterministic ops policy; reason taxonomy belongs to configuration, not handlers."""
+from typing import Literal
+import shutil
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+
+class Rules(Strict):
+    zero_success_after: str = Field(default='21:30', pattern=r'^(?:[01]\d|2[0-3]):[0-5]\d$')
+    reason_daily_count: int = Field(default=3, ge=1, le=10000)
+    heartbeat_stale_minutes: int = Field(default=15, ge=1)
+    daily_stale_minutes: int = Field(default=120, ge=1)
+    monitor_failures: int = Field(default=3, ge=1)
+    disk_free_mb: int = Field(default=1024, ge=0)
+    zero_success_workdays: int = Field(default=2, ge=1, le=30)
+    expected: list[str] = Field(default_factory=lambda: [
+        'job_closed','job_unavailable','cooldown','daily_limit','hourly_limit',
+        'outside_hours','disabled','already_applied','followup_ineligible','platform_busy',
+        'not_due','already_running','budget_exhausted','collection_timeout','not_started','freshness_unknown'])
+    actionable: list[str] = Field(default_factory=lambda: [
+        'receipt_unknown','page_structure','unexpected_error','summary_unconfirmed',
+        'contacts_unconfirmed','precheck_error','effect_error','interrupted',
+        'task_space','not_implemented','session_unknown','attachment',
+        'resume_flow_unverified','resume_attachment_required','browser_*','page_timeout',
+        'connection_timeout','connection_error','ego_startup_failed','space_unavailable','summary_*','contacts_*'])
+    # Human account actions must never become automated browser/risk bypass repairs.
+    user_required: list[str] = Field(default_factory=lambda: ['login_required','login_paused','risk_control','risk_control_paused','unexpected_redirect','account_type'])
+
+    @model_validator(mode='after')
+    def disjoint(self):
+        if (set(self.expected)&set(self.actionable) or set(self.user_required)&set(self.actionable)
+                or set(self.expected)&set(self.user_required)):
+            raise ValueError('Reason classes must be disjoint')
+        return self
+
+
+class Fixer(Strict):
+    command: list[str] = Field(default_factory=lambda: ['codex','exec','--full-auto'], min_length=1)
+    max_concurrent: int = Field(default=1, ge=1, le=5)
+    max_daily: int = Field(default=3, ge=1, le=20)
+    max_failed_repairs: int = Field(default=2, ge=1, le=2)
+    timeout_minutes: int = Field(default=120, ge=1, le=1440)
+
+
+class Gate(Strict):
+    mode: Literal['local', 'github'] = 'local'
+    timeout_minutes: int = Field(default=30, ge=1, le=120)
+
+
+class Reviewer(Strict):
+    command: list[str] = Field(default_factory=lambda: [shutil.which('codex') or 'codex', 'exec', '--skip-git-repo-check', '--sandbox', 'read-only'], min_length=1)
+    timeout_minutes: int = Field(default=15, ge=1, le=120)
+    # Empty means the authenticated gh user, resolved on each controller run.
+    login: str = ''
+
+
+class OpsSettings(Strict):
+    enabled: bool = False
+    replies: bool = False
+    deploy: bool = False
+    auto_fix: bool = False
+    auto_merge: bool = False
+    repository: str = Field(default='', pattern=r'^(?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?$')
+    repo_path: str = ''
+    check_times: list[str] = Field(default_factory=lambda: ['13:00','21:30'])
+    reply_times: list[str] = Field(default_factory=lambda: ['09:00','18:00'])
+    poll_seconds: int = Field(default=300, ge=60, le=1800)
+    max_changed_lines: int = Field(default=300, ge=1, le=5000)
+    verify_after_seconds: int = Field(default=600, ge=600, le=86400)
+    required_checks: list[str] = Field(default_factory=lambda: ['CI gate'])
+    review_bot: str = 'github-actions[bot]'
+    protected_paths: list[str] = Field(default_factory=lambda: [
+        'scripts/deploy.py','scripts/ci-checks.py','scripts/ci-package-smoke.py','.github/','**/migrations/**','mcp/job_agent/store/',
+        'mcp/job_agent/config/','mcp/job_agent/ops/','scripts/*ops*',
+        'mcp/job_agent/engine/','mcp/job_agent/browser/', 'mcp/job_agent/platforms/',
+        'mcp/job_agent/approvals.py','mcp/job_agent/service/safety.py',
+        'mcp/job_agent/notify.py','mcp/job_agent/service/settings*',
+        'mcp/job_agent/service/deliver.py','mcp/job_agent/service/automation.py',
+        'mcp/job_agent/service/followup.py','mcp/job_agent/service/scoring.py',
+        'mcp/job_agent/service/llm_usage.py',
+        'skills/','**/*security*','**/*risk*','**/*credential*'])
+    disabled_reasons: dict[str,str] = Field(default_factory=lambda: {
+        'liepin':'11-26 验证不通过：学生版岗位页',
+        'maimai':'网页端没有投递入口，仅采集'})
+    gate: Gate = Field(default_factory=Gate)
+    reviewer: Reviewer = Field(default_factory=Reviewer)
+    rules: Rules = Field(default_factory=Rules)
+    fixer: Fixer = Field(default_factory=Fixer)
+
+    @model_validator(mode='after')
+    def validate_policy(self):
+        import re
+        for value in self.check_times+self.reply_times:
+            if not re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d',value):
+                raise ValueError('Ops times must be HH:MM')
+        if (self.auto_fix or self.auto_merge) and (not self.repository or not self.repo_path):
+            raise ValueError('Automation requires explicit repository and repo_path')
+        if self.gate.mode=='github' and not self.required_checks:
+            raise ValueError('At least one required CI check is mandatory')
+        return self
+
+
+def reason_class(rules, code):
+    from fnmatch import fnmatchcase
+    for group in ('user_required','expected','actionable'):
+        if any(fnmatchcase(code,p) for p in getattr(rules,group)):
+            return group
+    return 'unknown'

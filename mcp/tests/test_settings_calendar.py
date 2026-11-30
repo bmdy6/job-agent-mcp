@@ -12,6 +12,25 @@ def stamp(day, hour=12):
 
 
 class CalendarTests(unittest.TestCase):
+    def test_explicit_null_and_zero_override_platform_defaults_after_roundtrip(self):
+        for platform in Settings().engine.platforms:
+            for limit in (None, 0):
+                with self.subTest(platform=platform, limit=limit):
+                    cfg = Settings(engine={'platforms': {platform: {'daily_limit': limit}}})
+                    restored = Settings.model_validate(cfg.model_dump())
+                    for current in (cfg, restored):
+                        self.assertEqual(current.engine.platforms[platform].daily_limit, limit)
+                        self.assertEqual(effective_limit(current.engine, platform, stamp(29)), limit)
+                        self.assertEqual(delivery_policy(current.engine, platform, stamp(29)).daily_limit, limit)
+
+    def test_explicit_zero_rate_cap_still_blocks_unlimited_platform_after_roundtrip(self):
+        cfg = Settings(engine={'platforms': {'nowcoder': {
+            'daily_limit': None, 'rate': {'daily_limit': 0}}}})
+        for current in (cfg, Settings.model_validate(cfg.model_dump())):
+            self.assertIsNone(current.engine.platforms['nowcoder'].daily_limit)
+            self.assertEqual(effective_limit(current.engine, 'nowcoder', stamp(29)), 0)
+            self.assertEqual(delivery_policy(current.engine, 'nowcoder', stamp(29)).daily_limit, 0)
+
     def test_unlimited_daily_quota_still_honors_explicit_calendar_and_rate_caps(self):
         cfg = Settings(engine={'platforms': {'boss': {'daily_limit': None}}})
         self.assertIsNone(effective_limit(cfg.engine, 'boss', stamp(29)))

@@ -229,7 +229,10 @@ def channel_identity(config):
     return hashlib.sha256(json.dumps([fields, destination], sort_keys=True).encode()).hexdigest()
 
 
-def send_one(config, title, text, url=None, retries=2, *, durable=True, queue_only=False, keep_failed=False):
+def send_one(config, title, text, url=None, retries=2, *, durable=True, queue_only=False, keep_failed=False, dedupe_key=None, topic=None, notify_settings=None):
+    from job_agent.notification_topics import classify, allowed, suppress, entry_topic
+    topic = topic or classify('user', title, text)
+    filtered = notify_settings is not None and not allowed(notify_settings, config, topic)
     from job_agent.observability import current_run_id
     ident = current_run_id()
     if ident and not re.search(r'\n\n运行编号：[0-9a-f]{8}$',text):
@@ -239,23 +242,43 @@ def send_one(config, title, text, url=None, retries=2, *, durable=True, queue_on
     token = _SEND_DEADLINE.set(deadline)
     try:
         if not durable:
+            if filtered: return {'success': True, 'suppressed': True}
             return _attempts(adapter, title, text, url, retries, deadline)
         try:
             identity = channel_identity(config)
         except SendError as error:
-            return {'success': False, 'error_code': error.code}
+            if not filtered:
+                return {'success': False, 'error_code': error.code}
+            # Suppressed messages need no credentials, but still get a local receipt.
+            identity = hashlib.sha256(json.dumps(config.model_dump(), sort_keys=True).encode()).hexdigest()
         from job_agent.store.notifications import notification_sender
         try:
             with notification_sender(deadline) as store:
+                stable_key = 'user:'+dedupe_key+':'+identity if dedupe_key else None
+                entries = store.notifications(channel=identity)
+                if notify_settings is not None:
+                    for entry in entries:
+                        if entry['status'] != 'sent':
+                            suppress(store, entry, notify_settings, config)
+                saved = next((e for e in store.notifications(channel=identity) if stable_key and e['dedupe_key']==stable_key),None)
+                if saved and saved['status']=='sent':
+                    return {'success': True}
                 pending = [e for e in store.notifications(channel=identity, pending=True) if e['kind']=='user']
-                current = next((e for e in pending if (e['title'],e['body'],e['url']) == (title,text,url)), None)
+                current = saved or next((e for e in pending if (e['title'],e['body'],e['url']) == (title,text,url)), None)
                 if current is None:
-                    ident = store.enqueue_notification('user:'+uuid.uuid4().hex, identity, title, text, url)
+                    ident = store.enqueue_notification(stable_key or 'user:'+uuid.uuid4().hex, identity, title, text, url, topic=topic)
                     current = next(e for e in store.notifications(channel=identity, pending=True) if e['id']==ident)
                     pending.append(current)
+                if notify_settings is not None:
+                    for entry in pending:
+                        suppress(store, entry, notify_settings, config)
+                if filtered:
+                    return {'success': True, 'suppressed': True}
                 if queue_only:
                     return {'success': False, 'error_code': 'deferred', 'queued': True}
                 for entry in pending[:10]:
+                    if notify_settings is not None and not allowed(notify_settings, config, entry_topic(entry)):
+                        continue
                     result = _attempts(adapter, entry['title'], entry['body'], entry['url'], retries, deadline)
                     permanent = not result['success'] and result['error_code'] != 'transport' and not keep_failed
                     store.notification_result(entry['id'], result['success'], result.get('error_code',''),
@@ -272,10 +295,10 @@ def send_one(config, title, text, url=None, retries=2, *, durable=True, queue_on
         _SEND_DEADLINE.reset(token)
 
 
-def send_channels(config: NotifySettings, title, text, url=None, retries=2):
+def send_channels(config: NotifySettings, title, text, url=None, retries=2, *, topic=None):
     if not config.enabled:
         return {}
-    return {name: send_one(channel, title, text, url, retries)
+    return {name: send_one(channel, title, text, url, retries, topic=topic, notify_settings=config)
             for name, channel in config.channels.items() if channel.enabled}
 
 

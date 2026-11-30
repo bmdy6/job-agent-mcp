@@ -87,6 +87,101 @@ class Adapters(unittest.TestCase):
             self.assertEqual(len([x for x in p.actions if x[0]=='click']),1)
             self.assertFalse(any(x[0] in ('fill','press') for x in p.actions))
 
+    def test_zhilian_target_recheck_failure_is_not_started_without_replay(self):
+        from job_agent.browser.base import BrowserError
+        for code in ('browser_click_target_recheck', 'browser_error'):
+            with self.subTest(code=code):
+                a,p=self.make(self.cases[1])
+                error=BrowserError('Ego click.target_recheck failed: browser_error')
+                error.code=code
+                def fail(selector):
+                    FakePage.click(p,selector)
+                    raise error
+                p.click=fail
+                with self.assertRaises(Exception) as caught:
+                    a.send_greeting('全文')
+                self.assertEqual(caught.exception.code,'not_started')
+                self.assertTrue(a.attempted)
+                with self.assertRaises(zhilian.PlatformStateError):a.send_greeting('全文')
+                self.assertEqual([x for x in p.actions if x[0]=='click'],[('click',zhilian.START)])
+                self.assertFalse(any(x[0] in ('fill','press') for x in p.actions))
+
+    def test_zhilian_other_click_errors_remain_uncertain_or_safety_stops(self):
+        from job_agent.browser.base import BrowserError, PageTimeout, SpaceUnavailable
+        for code in ('browser_click_mouse_down','browser_click_mouse_up',
+                     'browser_click_post_click_observation','connection_timeout','browser_error',
+                     'browser_fill_target_recheck','risk_control','login_required','task_space'):
+            with self.subTest(code=code):
+                a,p=self.make(self.cases[1])
+                # Even text mentioning the step is not enough for a generic error.
+                error=BrowserError('untrusted target_recheck text')
+                error.code=code
+                def fail(selector):
+                    FakePage.click(p,selector)
+                    raise error
+                p.click=fail
+                with self.assertRaises(BrowserError) as caught:a.send_greeting('全文')
+                self.assertIs(caught.exception,error)
+                self.assertEqual(len([x for x in p.actions if x[0]=='click']),1)
+        for error in (PageTimeout('unknown effect'),SpaceUnavailable('not owned')):
+            a,p=self.make(self.cases[1])
+            def fail(selector):raise error
+            p.click=fail
+            with self.assertRaises(type(error)) as caught:a.send_greeting('全文')
+            self.assertEqual(caught.exception.code,error.code)
+
+    def test_zhilian_post_click_failure_is_not_reclassified_by_step_name(self):
+        from job_agent.browser.base import BrowserError
+        a,p=self.make(self.cases[1])
+        error=BrowserError('Ego click.target_recheck failed: browser_error')
+        error.code='browser_click_target_recheck'
+        def fail(selector):raise error
+        p.wait_for=fail
+        with self.assertRaises(BrowserError) as caught:a.send_greeting('全文')
+        self.assertIs(caught.exception,error)
+        self.assertEqual([x for x in p.actions if x[0]=='click'],[('click',zhilian.START)])
+
+    def test_zhilian_not_started_queue_continues_and_preserves_old_unknown(self):
+        import tempfile
+        from unittest.mock import patch
+        from job_agent.browser.base import BrowserError
+        from job_agent.config.engine import EngineSettings
+        from job_agent.engine.adapters import FakeAdapter
+        from job_agent.engine.models import Status, Reason
+        from job_agent.engine.preflight import FakePreflight
+        from job_agent.engine.queue import DeliveryEngine
+        from job_agent.engine.spaces import FakeTaskSpaces
+        from job_agent.store import SQLiteDeliveryStore
+        a,p=self.make(self.cases[1])
+        error=BrowserError('Ego click.target_recheck failed: browser_error')
+        error.code='browser_click_target_recheck'
+        def fail(selector):
+            FakePage.click(p,selector)
+            raise error
+        p.click=fail
+        fake=FakeAdapter()
+        cfg=EngineSettings(platforms={'zhilian':dict(enabled=True,greeting='全文',
+            greeting_max_length=500,daily_limit=10,interval_seconds=0)})
+        jobs=[a.job,Job('zhilian','next','https://example.invalid/next'),
+              Job('zhilian','old','https://example.invalid/old')]
+        with tempfile.TemporaryDirectory() as home, SQLiteDeliveryStore(Path(home)/'queue.sqlite3') as store:
+            engine=DeliveryEngine(store,cfg,{'zhilian':fake},FakePreflight(),FakeTaskSpaces(),
+                                  clock=lambda:1800000000,sleep=lambda _:None)
+            engine.enqueue(jobs)
+            store.update(jobs[2],Status.UNVERIFIED,Reason.EFFECT_ERROR,1799999999)
+            calls=[]
+            def send(greeting):
+                calls.append(greeting)
+                if len(calls)==1:a.send_greeting(greeting)
+            with patch.object(fake,'send_greeting',side_effect=send):
+                engine.run();engine.run()
+            rows={r.job:r for r in store.records()}
+            self.assertEqual((rows[jobs[0]].status,rows[jobs[0]].reason),(Status.SKIPPED,Reason.NOT_STARTED))
+            self.assertEqual(rows[jobs[1]].status,Status.SENT)
+            self.assertEqual((rows[jobs[2]].status,rows[jobs[2]].reason),(Status.UNVERIFIED,Reason.EFFECT_ERROR))
+            self.assertEqual(len(calls),2)
+            self.assertEqual([x for x in p.actions if x[0]=='click'],[('click',zhilian.START)])
+
     def test_boss_new_owned_chat_observed_not_preexisting_tab(self):
         a,p=self.make(self.cases[0])
         old=FakePage('preexisting',dict(p.responses));old._url=boss.CHAT_URL

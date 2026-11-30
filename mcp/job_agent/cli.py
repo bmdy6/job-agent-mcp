@@ -1,4 +1,5 @@
 """job-agent CLI for owned services and saved-reply notifications."""
+from job_agent.lifecycle import Terminated
 from job_agent.observability import observed, report_error
 import argparse
 import json
@@ -92,7 +93,17 @@ def main(argv=None):
     commands = sub.add_parser('command', help='私有求职指令；只读或修改数据库运行模式')
     commands.add_argument('action', choices=('status','today','pause','resume','only_reply'))
     commands.add_argument('--json', action='store_true')
+    from job_agent.ops.cli import add_parser
+    add_parser(sub)
     args = parser.parse_args(argv)
+    if args.command == 'ops':
+        from job_agent.ops.cli import run
+        try:
+            return run(args)
+        except Exception as error:
+            import sys
+            print('ops failed: '+type(error).__name__, file=sys.stderr)
+            return 1
     if args.command == 'command':
         from job_agent.service.commands import command
         try:
@@ -203,6 +214,8 @@ def main(argv=None):
             print(json.dumps(result, ensure_ascii=False))
             return 0 if (result.get('status') in {'completed', None}
                          or (result.get('status') == 'deferred' and result.get('reason_code', '').startswith('automation_'))) else 1
+        except Terminated:
+            return 0
         except KeyboardInterrupt:
             return 130
         except DailyAlreadyRunning:
