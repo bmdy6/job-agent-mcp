@@ -231,7 +231,8 @@ def job_agent_home() -> Path:
     return path
 
 
-def load_config() -> Settings:
+def load_config_data() -> dict:
+    """Read effective YAML once, before a consumer selects its validation scope."""
     path = job_agent_home() / 'config.yaml'
     try:
         data = yaml.safe_load(path.read_text(encoding='utf-8')) if path.exists() else {}
@@ -259,4 +260,8 @@ def load_config() -> Settings:
             if not isinstance(value, dict) or (keys is not None and value.keys()-keys):
                 raise ValueError('Invalid daily.yaml section')
             data[section] = {**value, **data.get(section, {})}
-    return Settings.model_validate(data)
+    return data
+
+
+def load_config() -> Settings:
+    return Settings.model_validate(load_config_data())
