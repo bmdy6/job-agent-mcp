@@ -427,6 +427,8 @@ class OpsTests(unittest.TestCase):
         self.assertEqual(data['Label'],self.config.deploy.label_prefix+'.job-agent-ops')
         self.assertEqual(len(data['StartCalendarInterval']),4)
         self.assertEqual(data['StartInterval'],300)
+        self.assertEqual(data['StandardOutPath'],os.devnull)
+        self.assertEqual(data['StandardErrorPath'],os.devnull)
         with self.assertRaises(ValueError): Settings(ops={'check_times':['25:99']})
         with self.assertRaises(ValueError): Settings(ops={'auto_fix':True})
         with self.assertRaises(ValueError): Settings(ops={'rules':{'expected':['x'],'actionable':['x']}})

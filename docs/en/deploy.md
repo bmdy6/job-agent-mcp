@@ -123,3 +123,14 @@ uv run --project mcp python scripts/deploy.py --revision origin/main --wait-idle
 ```
 
 `--wait-idle` is a bounded read-only wait on daily.lock. It does not create the lock and it does not send a signal. It is an extra wait before deployment. The original transaction still takes every lock it needs after that wait. If a new task appears between the end of the wait and the real lock acquisition, deployment refuses and restores service state, which is the behavior it already has. Configuration management and directory inventory are in [settings.md](settings.md). The standalone heartbeat installer manages only the extra heartbeat service. It does not build a runtime snapshot and it does not switch one.
+
+
+## Ops poll logs
+
+The scheduled controller records redacted failures in `$JOB_AGENT_HOME/logs/ops.log`.
+It keeps these logs within the configured observability size and backup limits.
+For failures before the controller runs, check `logs/ops-launcher.log` in the
+same directory. This file rotates at 5 MB and keeps five backups. New ops
+LaunchAgent installations discard stdout and stderr. Existing installations
+retain their legacy root-level `ops.log` as history. Manual
+`job-agent ops poll` still prints its result and errors in the terminal.
