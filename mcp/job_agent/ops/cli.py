@@ -69,6 +69,9 @@ def run(args):
                         for fp,i in data['items'].items()}
                 output['local_prs']={key:{k:v[k] for k in ('phase','head','base','rounds','ci','review','repository','repository_unverified') if k in v}
                                      for key,v in data.get('local_prs',{}).items()}
+                for fp, item in data['items'].items():
+                    if 'linear_sync' in item:
+                        output[fp]['linear_sync'] = item['linear_sync']['status']
                 print(json.dumps(output))
             if not (args.ops_action=='check' and args.no_push): drain(store,config)
     return 0

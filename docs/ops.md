@@ -329,7 +329,24 @@ job-agent ops incidents
 
 负责人只有 `auto-ops`、`codex-deep`、`user`。expected 进入 ignored，只计数不开 Issue；actionable 由 auto-ops 排队；未知原因先由 codex-deep 诊断；登录、验证码、风控归 user，首次推一次 user_action，之后只计数。正常过程为 new → assigned → fixing → pr_open → deployed → verifying → resolved，另有 ignored、needs_deep、needs_user；内部 phase 仍保留 worker 预约与不明结果保护。负责人、状态、关联 PR 和失败计数变化进入 history 和事件日志。resolved 后新事件重开原 Issue，保留失败预算；旧事件不重开。
 
-普通修复失败两次、fixer_failed、worker 结果不明、review_failed、部署失败、门禁 ci_not_green / untrusted_or_stale_pr 连续超过一小时、保护路径 PR 均交 codex-deep；Issue 标签为 auto-ops + needs-deep。user 标签为 needs-user。Issue 标题固定为 `[auto-ops] 平台: 原因码`。GitHub Issue 是唯一外部真源，Linear 仅使用其设置里的原生 GitHub Issues 同步；代码不接 Linear API，也不需要新增 key。
+普通修复失败两次、fixer_failed、worker 结果不明、review_failed、部署失败、门禁 ci_not_green / untrusted_or_stale_pr 连续超过一小时、保护路径 PR 均交 codex-deep。Issue 标签为 auto-ops + needs-deep，用户负责的问题使用 needs-user。Issue 标题固定为 `[auto-ops] 平台: 原因码`。修复派发使用本地台账和已有 GitHub Issue。
+
+### 同步到一条已有的 Linear 任务
+
+Linear 评论同步默认关闭。用 Linear 命令菜单里的 **Copy model UUID** 获取已有任务的 UUID，在私人 `config.yaml` 的现有 `ops` 段中加入以下设置。
+
+```yaml
+ops:
+  enabled: true
+  linear:
+    enabled: true
+    issue_id: "<已有任务的 UUID>"
+    mcp_server: linear-personal
+```
+
+运维进程使用同一台机器、同一系统用户下的 Codex CLI。先用 `codex mcp list` 确认 `mcp_server` 对应已登录的 Linear MCP。同步通过 Codex App Server 直接调用该连接中的 Linear 工具，凭据由 Codex 管理。它使用临时线程承载 MCP 请求，无需另外提供 API key，也不启动模型回合。Codex 版本需支持实验性 `mcpServer/tool/call`。
+
+每个故障指纹在该任务下对应一条评论，轮询更新负责人、状态、次数、已确认归属的 GitHub Issue/PR 链接，以及部署和验证时间。同步只创建或更新评论。将处理讨论放在评论回复里，状态仍由本地运维流程决定。已经同步过的评论在恢复或复发时沿用原记录。一次最多处理三条，优先选择最久未尝试的故障。首次创建前记录预约并分页找同一指纹。创建结果不明时显示 `create_unconfirmed`，后续只查证该指纹，找到由当前账号发布的评论后继续更新原记录。GitHub 请求失败时，已登记的本地故障仍可同步。通过 `job-agent ops status` 检查 `linear_sync`，并在 Linear 上核对评论。当前配置授权向一条任务写入。切换目标会暂停原任务下已绑定故障的同步，状态变为 `target_mismatch`，恢复原目标后继续更新原评论。
 
 `ops.deep_fixer.command` 是 argv 数组，默认 `codex exec --full-auto -c 'model_reasoning_effort="xhigh"'`，不复用旧会话。自定义命令也必须使用可用的最高推理档。每天最多启动一次、同时最多一个，预约在启动前持久化。任务书包含该指纹全部历史，要求先停下来重想方案、读取此前失败 PR 与审查意见，再决定换方案、改配置或停用对应范围；不得沿失败方向不断打补丁。子进程不合并、不部署、不改生产，仍用临时数据测试。
 
