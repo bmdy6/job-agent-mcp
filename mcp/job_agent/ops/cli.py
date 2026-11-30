@@ -1,5 +1,6 @@
 """Narrow CLI dispatch, kept outside the shared main command implementation."""
 import json
+import os
 import time
 from job_agent.config import load_config, job_agent_home
 from job_agent.store import Store
@@ -45,7 +46,9 @@ def run(args):
                 print(reply_table(rows))
                 reminder(store,config,at)
             elif args.ops_action=='poll':
-                print(json.dumps(poll(store,config,home,at)))
+                result=poll(store,config,home,at)
+                if os.environ.get('JOB_AGENT_OPS_SCHEDULED')!='1':
+                    print(json.dumps(result))
             else:
                 from job_agent.ops.controller import state
                 # Never print private paths, subprocess logs or freeform API responses.

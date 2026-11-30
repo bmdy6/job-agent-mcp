@@ -15,7 +15,7 @@ def make_plist(home,config):
         StartCalendarInterval=[dict(Hour=int(t[:2]),Minute=int(t[3:]))
             for t in sorted(set(config.ops.check_times+config.ops.reply_times))],
         EnvironmentVariables=dict(JOB_AGENT_HOME=str(home),PATH=str(Path.home()/'.local/bin')+':/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin'),
-        StandardOutPath=str(home/'ops.log'),StandardErrorPath=str(home/'ops.log'))
+        StandardOutPath=os.devnull,StandardErrorPath=os.devnull)
 
 
 def main():
