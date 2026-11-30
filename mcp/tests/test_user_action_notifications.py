@@ -448,3 +448,31 @@ class UserActionNotificationTests(unittest.TestCase):
                 self.assertIn('已确认的监听空间', confirmation.result(timeout=5)[2])
                 self.assertTrue(send().get('suppressed'))
                 sender.assert_called_once()
+
+    def test_verified_watermark_respects_scope_and_observation_order(self):
+        from job_agent.user_action import SESSION_REASONS, account_action, current_account_action, rearm_account_actions
+
+        cases = (
+            ('first successful check before delayed fault', None, (20,), '同一空间', 10, False, False),
+            ('first real fault after success', None, (20,), '同一空间', 30, True, False),
+            ('retry of older evidence after a later healthy check', 5, (10, 30), '同一空间', 20, False, False),
+            ('equal evidence and verification timestamps', None, (20,), '同一空间', 20, False, False),
+            ('old evidence from another space', None, (20,), '另一空间', 10, True, False),
+            ('old evidence with unknown space', None, (20,), None, 10, True, False),
+            ('older verification arrives after newer fault', 30, (20,), '同一空间', 30, True, True),
+            ('real recurrence after retiring earlier fault', 10, (20,), '同一空间', 30, True, False),
+        )
+        for scenario, first, successes, source, observed, expected, old_current in cases:
+            with self.subTest(scenario=scenario), TemporaryDirectory() as home, \
+                    Store(Path(home)/'jobs.sqlite3') as store:
+                config = Settings()
+                original = account_action(config, store, 'boss', 'login_required',
+                                          impact='模拟暂停', space='同一空间', at=first) if first else None
+                for verified in successes:
+                    with patch('job_agent.user_action.time.time', return_value=verified):
+                        rearm_account_actions(store, 'boss', SESSION_REASONS, space='同一空间')
+                action = account_action(config, store, 'boss', 'login_required',
+                                        impact='模拟暂停', space=source, at=observed)
+                self.assertEqual(bool(action), expected)
+                if original:
+                    self.assertEqual(current_account_action(store, original[0]), old_current)

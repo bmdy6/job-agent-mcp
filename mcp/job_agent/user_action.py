@@ -83,14 +83,15 @@ def account_action(config, store, platform, reason, *, impact, space=None, at=No
             return None
         lifecycle = scopes.setdefault(scope, {})
         retired_at = lifecycle.get('retired_at', 0)
-        if observed <= retired_at:
+        if observed <= max(retired_at, lifecycle.get('verified_at', 0)):
             return None
         unknown = scopes.get(_UNSCOPED, {})
         if not lifecycle.get('active'):
             if session and space and unknown.get('active'):
                 _retire_scope(store, platform, canonical, _UNSCOPED, unknown,
                               observed, 'account_action_scope_confirmed')
-            lifecycle['active'] = True
+        if observed > lifecycle.get('observed_at', 0):
+            lifecycle.update(active=True, observed_at=observed)
             store.save_run(kind, state)
 
     day = datetime.fromtimestamp(observed, ZoneInfo(config.engine.timezone)).date()
@@ -137,22 +138,39 @@ def rearm_account_actions(store, platform, reasons, *, space=None):
         return
     kind = f'ops_account_recovery:{platform}'
     space_id = _space_id(space) if space else None
+    verified_at = time.time()
     try:
-        state = store.latest_run(kind) or {}
-        if not _active_scopes(state, reasons, space_id):
-            return
+        with store.transaction():
+            state = store.latest_run(kind) or {}
+            if not _active_scopes(state, reasons, space_id, verified_at):
+                if _record_verification(state, reasons, space_id, verified_at):
+                    store.save_run(kind, state)
+                return
         with _sender_lock(store), store.transaction():
             state = store.latest_run(kind) or {}
-            affected = _active_scopes(state, reasons, space_id)
+            affected = _active_scopes(state, reasons, space_id, verified_at)
             for reason, scope, lifecycle in affected:
-                _retire_scope(store, platform, reason, scope, lifecycle, time.time(), 'account_action_recovered')
-            if affected:
+                _retire_scope(store, platform, reason, scope, lifecycle, verified_at, 'account_action_recovered')
+            if _record_verification(state, reasons, space_id, verified_at) or affected:
                 store.save_run(kind, state)
     except (OSError, RuntimeError, sqlite3.Error):
         logging.getLogger(__name__).warning('account action recovery unavailable platform=%s', platform)
 
 
-def _active_scopes(state, reasons, space):
+def _record_verification(state, reasons, space, verified_at):
+    changed = False
+    for reason in reasons:
+        scope = space if reason in SESSION_REASONS else 'base'
+        if scope is None:
+            continue
+        lifecycle = state.setdefault(reason, {}).setdefault(scope, {})
+        if verified_at > lifecycle.get('verified_at', 0):
+            lifecycle['verified_at'] = verified_at
+            changed = True
+    return changed
+
+
+def _active_scopes(state, reasons, space, verified_at):
     affected = []
     for reason in reasons:
         scopes = state.get(reason, {})
@@ -161,6 +179,6 @@ def _active_scopes(state, reasons, space):
         else:
             scope = 'base'
         lifecycle = scopes.get(scope, {})
-        if lifecycle.get('active'):
+        if lifecycle.get('active') and lifecycle.get('observed_at', 0) <= verified_at:
             affected.append((reason, scope, lifecycle))
     return affected
