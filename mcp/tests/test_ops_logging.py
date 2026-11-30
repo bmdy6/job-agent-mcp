@@ -1,15 +1,10 @@
 """Offline regression coverage for redacted ops and startup logs."""
-from contextlib import redirect_stderr, redirect_stdout
-import io
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
-
-from job_agent.ops.github import GitHub
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -17,25 +12,33 @@ ROOT = Path(__file__).resolve().parents[2]
 
 class OpsLoggingTests(unittest.TestCase):
     def test_scheduled_github_failure_records_status_without_raw_output(self):
-        from job_agent.cli import main
+        # Run the CLI like LaunchAgent does, without logging handlers or uncollected
+        # resources from earlier tests in the same interpreter.
+        script = """
+import subprocess
+from unittest.mock import Mock, patch
+from job_agent.cli import main
+from job_agent.ops.github import GitHub
 
-        secret = 'PRIVATE-RESPONSE'
-        error = subprocess.CalledProcessError(
-            1, ['gh', 'api', secret], output=secret,
-            stderr=f'gh: {secret} (HTTP 404)\n',
-        )
-        github = GitHub('owner/private-repo', runner=Mock(side_effect=error))
+secret = 'PRIVATE-RESPONSE'
+error = subprocess.CalledProcessError(
+    1, ['gh', 'api', secret], output=secret,
+    stderr=f'gh: {secret} (HTTP 404)\\n',
+)
+github = GitHub('owner/private-repo', runner=Mock(side_effect=error))
+with patch('job_agent.ops.cli.run', side_effect=lambda _: github.close_issue(167)):
+    raise SystemExit(main(['ops', 'poll']))
+"""
         with tempfile.TemporaryDirectory() as tmp:
-            stderr, stdout = io.StringIO(), io.StringIO()
-            with patch.dict(os.environ, JOB_AGENT_HOME=tmp, JOB_AGENT_OPS_SCHEDULED='1'):
-                with patch('job_agent.ops.cli.run', side_effect=lambda _: github.close_issue(167)):
-                    with redirect_stderr(stderr), redirect_stdout(stdout):
-                        self.assertEqual(main(['ops', 'poll']), 1)
+            result = subprocess.run([sys.executable, '-c', script],
+                                    capture_output=True, text=True, timeout=5,
+                                    env={**os.environ, 'JOB_AGENT_HOME': tmp, 'JOB_AGENT_OPS_SCHEDULED': '1'})
+            self.assertEqual(result.returncode, 1)
             log = (Path(tmp) / 'logs' / 'ops.log').read_text()
             self.assertIn('action=poll provider=github method=PATCH resource=issue exit_code=1 http_status=404', log)
-            self.assertNotIn(secret, log)
+            self.assertNotIn('PRIVATE-RESPONSE', log)
             self.assertNotIn('owner/private-repo', log)
-            self.assertEqual((stdout.getvalue(), stderr.getvalue()), ('', ''))
+            self.assertEqual((result.stdout, result.stderr), ('', ''))
 
     def test_launch_configuration_error_uses_private_rotating_log(self):
         with tempfile.TemporaryDirectory() as tmp:
