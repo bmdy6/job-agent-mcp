@@ -329,7 +329,23 @@ job-agent ops incidents
 
 负责人只有 `auto-ops`、`codex-deep`、`user`。expected 进入 ignored，只计数不开 Issue；actionable 由 auto-ops 排队；未知原因先由 codex-deep 诊断；登录、验证码、风控归 user，首次推一次 user_action，之后只计数。正常过程为 new → assigned → fixing → pr_open → deployed → verifying → resolved，另有 ignored、needs_deep、needs_user；内部 phase 仍保留 worker 预约与不明结果保护。负责人、状态、关联 PR 和失败计数变化进入 history 和事件日志。resolved 后新事件重开原 Issue，保留失败预算；旧事件不重开。
 
-普通修复失败两次、fixer_failed、worker 结果不明、review_failed、部署失败、门禁 ci_not_green / untrusted_or_stale_pr 连续超过一小时、保护路径 PR 均交 codex-deep；Issue 标签为 auto-ops + needs-deep。user 标签为 needs-user。Issue 标题固定为 `[auto-ops] 平台: 原因码`。GitHub Issue 是唯一外部真源，Linear 仅使用其设置里的原生 GitHub Issues 同步；代码不接 Linear API，也不需要新增 key。
+普通修复失败两次、fixer_failed、worker 结果不明、review_failed、部署失败、门禁 ci_not_green / untrusted_or_stale_pr 连续超过一小时、保护路径 PR 均交 codex-deep。Issue 标签为 auto-ops + needs-deep，用户负责的问题使用 needs-user。Issue 标题固定为 `[auto-ops] 平台: 原因码`。修复派发使用本地台账和已有 GitHub Issue。
+
+### 同步到一条已有的 Linear 任务
+
+Linear 评论同步默认关闭。用 Linear 命令菜单里的 **Copy model UUID** 获取已有任务的 UUID，在私人 `config.yaml` 的现有 `ops` 段中加入以下设置。
+
+```yaml
+ops:
+  enabled: true
+  linear:
+    enabled: true
+    issue_id: "<已有任务的 UUID>"
+```
+
+为个人工作区创建可读取该任务并写评论的 [Linear API 密钥](https://linear.app/developers/graphql#personal-api-keys)，用本地密钥管理流程写入 `$JOB_AGENT_HOME/ops/linear.key`，设为当前用户拥有的 `0600` 普通文件。配置和凭据留在本地。
+
+每个故障指纹在该任务下对应一条评论，轮询更新负责人、状态、次数、已确认归属的 GitHub Issue/PR 链接，以及部署和验证时间。同步只创建或更新评论。将处理讨论放在评论回复里，状态仍由本地运维流程决定。已经同步过的评论在恢复或复发时沿用原记录。一次最多处理三条，优先选择最久未尝试的故障。超时后会按相同评论 ID 先读回再继续。GitHub 请求失败时，已登记的本地故障仍可同步。通过 `job-agent ops status` 检查 `linear_sync`，并在 Linear 上核对评论。切换目标时，已绑定的故障继续保留原绑定。
 
 `ops.deep_fixer.command` 是 argv 数组，默认 `codex exec --full-auto -c 'model_reasoning_effort="xhigh"'`，不复用旧会话。自定义命令也必须使用可用的最高推理档。每天最多启动一次、同时最多一个，预约在启动前持久化。任务书包含该指纹全部历史，要求先停下来重想方案、读取此前失败 PR 与审查意见，再决定换方案、改配置或停用对应范围；不得沿失败方向不断打补丁。子进程不合并、不部署、不改生产，仍用临时数据测试。
 

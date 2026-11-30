@@ -13,6 +13,7 @@ config.yaml
 !config.example.yaml
 resumes/
 .job-agent/
+linear.key
 cookies*
 *.log
 build/
