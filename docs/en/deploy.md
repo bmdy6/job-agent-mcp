@@ -75,6 +75,21 @@ This command is read-only. It does not call launchctl, create a directory, or de
 
 The one-off inventory write-up for old snapshots has been removed. Run inventory again for the current picture.
 
+## Local ops PR reservation recovery
+
+`job-agent ops status` shows held local PR receipts. The controller can recover
+the repository from a matching legacy repair task. It starts fresh checks for
+an inactive, unbound receipt with no repair attempts, and archives receipts
+from other repositories after their workers have finished. Each archived
+receipt remains in the local ops ledger.
+
+For an unresolved reservation, first identify the original PR and task and
+verify that the earlier worker and its subprocesses have stopped. Also check
+the original branch for a push whose result was lost. Then use
+`job-agent ops release-local-pr NUMBER --head STORED_HEAD_SHA --confirm-worker-stopped`.
+The command matches the full stored head, archives the receipt, and frees the
+slot. The next scheduled poll can evaluate the PR afresh.
+
 ## Isolated rehearsal and the full test suite
 
 ```sh
