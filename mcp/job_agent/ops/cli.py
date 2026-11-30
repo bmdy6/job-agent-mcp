@@ -1,5 +1,6 @@
 """Narrow CLI dispatch, kept outside the shared main command implementation."""
 import json
+import re
 import time
 from job_agent.config import load_config, job_agent_home
 from job_agent.store import Store
@@ -15,6 +16,10 @@ def add_parser(sub):
     action.add_parser('poll')
     action.add_parser('replies')
     action.add_parser('status')
+    release=action.add_parser('release-local-pr',help='Archive a held receipt after verifying the old worker stopped')
+    release.add_argument('number',type=int)
+    release.add_argument('--head',required=True)
+    release.add_argument('--confirm-worker-stopped',action='store_true',required=True)
     ledger=action.add_parser('incidents')
     ledger.add_argument('--owner',choices=['auto-ops','codex-deep','user'])
     ledger.add_argument('--open',action='store_true',dest='opened')
@@ -26,6 +31,12 @@ def run(args):
         if not acquired: return 0
         with Store(home/'jobs.sqlite3') as store:
             at=time.time()
+            if args.ops_action=='release-local-pr':
+                if args.number<1 or not re.fullmatch('[a-f0-9]{40}',args.head):
+                    raise ValueError('Expected positive PR number and full stored head SHA')
+                Controller(store,config,home).release_local_receipt(args.number,args.head)
+                print(json.dumps({'status':'released','number':args.number}))
+                return 0
             if args.ops_action=='incidents':
                 from job_agent.ops import incidents
                 from job_agent.ops.controller import state

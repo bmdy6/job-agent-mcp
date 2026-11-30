@@ -346,6 +346,45 @@ class OpsTests(unittest.TestCase):
         gh.pr.assert_not_called()
         self.assertEqual(c.local_checks.mock_calls,[])
 
+    def test_legacy_local_pr_receipt_migrates_only_with_original_task_provenance(self):
+        from job_agent.store import ops as journal
+
+        c=Controller(self.store,self.config,self.home,github=Mock())
+        task=self.home/'ops'/'tasks'/'pr-17'/(SHA+'-'+BASE)/'pr-17-repair-2'
+        task.mkdir(parents=True)
+        number=17
+        (task/'task.md').write_text(f'Fix local CI for owner/repo PR #{number}, head {SHA}, branch repair. ')
+        receipt=dict(phase='repairing',rounds=2,task=str(task),head=SHA,base=BASE,started_at=AT)
+        c.data['local_prs']={'17':receipt}
+        c.recover_local_receipts()
+        self.assertIs(c.local_receipt(17),receipt)
+        self.assertEqual((receipt['rounds'],c.local_active()),(2,1))
+
+        c.data['local_prs']['17']=dict(receipt,repository='owner/old')
+        c.recover_local_receipts()
+        self.assertEqual(c.local_receipt(17),{})
+        self.assertEqual(c.local_active(),1)
+        journal.save_result(self.store,journal.task_id(task),{'finished_at':AT+1,'exit_code':0})
+        c.recover_local_receipts()
+        self.assertEqual(c.local_active(),0)
+        self.assertEqual(c.data['local_pr_history']['17'][0]['finished_at'],AT+1)
+        self.assertNotIn('17',c.data['local_prs'])
+
+    def test_legacy_inactive_receipts_run_fresh_and_uncertain_workers_need_explicit_release(self):
+        c=Controller(self.store,self.config,self.home,github=Mock())
+        c.data['local_prs']={'17':dict(phase='ready',rounds=0,head=SHA,base=BASE,ci=True),
+                            '18':dict(phase='reserved',head=SHA,base=BASE,ci=True)}
+        c.recover_local_receipts()
+        self.assertNotIn('17',c.data['local_prs'])
+        self.assertEqual(c.data['local_pr_history']['17'][0]['release_reason'],'independent_checks_required')
+        self.assertTrue(c.data['local_prs']['18']['repository_unverified'])
+        self.assertEqual(c.local_active(),1)
+        with self.assertRaises(ValueError):
+            c.release_local_receipt(18,BASE)
+        c.release_local_receipt(18,SHA)
+        self.assertEqual(c.local_active(),0)
+        self.assertEqual(c.data['local_pr_history']['18'][0]['release_reason'],'operator_verified_worker_stopped')
+
     def test_verification_uses_postdeploy_window_and_needs_new_success(self):
         f=problem('boss','receipt_unknown','mcp/job_agent/service/daily.py')
         c=Controller(self.store,self.config,self.home,github=Mock())

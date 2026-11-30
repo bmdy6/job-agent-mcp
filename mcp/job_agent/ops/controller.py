@@ -464,16 +464,84 @@ class Controller:
             return result
         return self.github.evidence(pr)
 
+    LOCAL_WORKER_PHASES = ('repairing', 'reserved', 'held_running')
+
     def local_active(self):
-        return sum(v.get('phase') in ('repairing', 'reserved', 'held_running')
+        return sum(v.get('phase') in self.LOCAL_WORKER_PHASES
                    for v in self.data.get('local_prs', {}).values())
 
     def local_receipt(self, number):
         receipt=self.data.get('local_prs',{}).get(str(number),{})
         return receipt if receipt.get('repository')==self.config.ops.repository else {}
 
+    def archive_local_receipt(self, key, reason):
+        receipt=self.data['local_prs'].pop(key)
+        self.data.setdefault('local_pr_history',{}).setdefault(key,[]).append(
+            dict(receipt,release_reason=reason))
+        self.persist()
+
+    def release_local_receipt(self, number, head):
+        """An operator has checked the original task and confirmed the worker stopped."""
+        key=str(number)
+        receipt=self.data.get('local_prs',{}).get(key)
+        if not receipt or receipt.get('head')!=head:
+            raise ValueError('Local PR reservation changed or does not exist')
+        if not receipt.get('repository_unverified') and receipt.get('phase') not in self.LOCAL_WORKER_PHASES:
+            raise ValueError('Local PR reservation is not held')
+        self.archive_local_receipt(key,'operator_verified_worker_stopped')
+
+    def recover_local_receipts(self):
+        for key,receipt in list(self.data.get('local_prs',{}).items()):
+            if self.local_receipt(key): continue
+            repository=receipt.get('repository')
+            task=self.local_repair_task(key,receipt)
+            if not repository and task:
+                try:
+                    with (task/'task.md').open() as prompt:
+                        header=prompt.readline(1024)
+                except OSError:
+                    header=''
+                match=re.match(r'Fix local CI for ([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+) PR #'
+                               +re.escape(key)+r', head '+re.escape(receipt['head'])+r', branch ',header)
+                if match:
+                    repository=match[1]
+                    receipt['repository']=repository
+            if self.local_receipt(key):
+                receipt.pop('repository_unverified',None)
+                self.persist()
+                continue
+
+            active=receipt.get('phase') in self.LOCAL_WORKER_PHASES
+            if active and task and receipt.get('started_at'):
+                result=journal.result(self.store,task)
+                if (result.get('finished_at') or 0)>=receipt['started_at']:
+                    active=False
+                    receipt.update(phase='halted',finished_at=result['finished_at'])
+            if not active and (repository or not receipt.get('rounds')):
+                self.archive_local_receipt(key,'independent_checks_required')
+            else:
+                receipt['repository_unverified']=True
+                self.persist()
+
+    def local_repair_task(self, key, receipt):
+        head,base=receipt.get('head',''),receipt.get('base','')
+        rounds=receipt.get('rounds',0)
+        if (not key.isdecimal() or type(rounds) is not int or rounds<1
+                or not all(re.fullmatch('[a-f0-9]{40}',sha) for sha in (head,base))):
+            return None
+        root=self.home/'ops'/'tasks'
+        task=root/('pr-'+key)/(head+'-'+base)/f'pr-{key}-repair-{rounds}'
+        if receipt.get('repository'):
+            scope=receipt['repository'].lower().replace('/','@')
+            scoped=root/f'pr-{scope}-{key}'/(head+'-'+base)/f'pr-{scope}-{key}-repair-{rounds}'
+            if str(scoped)==receipt.get('task'): task=scoped
+        if str(task)==receipt.get('task') and task.resolve().is_relative_to(root.resolve()):
+            return task
+        return None
+
     def poll_local(self, prs, at):
         self.at=at
+        self.recover_local_receipts()
         options=self.config.ops
         if not options.review_login:
             options.review_login=self.github.api('/user')['login']
@@ -481,10 +549,7 @@ class Controller:
         for listed in prs:
             if 'auto-ops' not in {v['name'] for v in listed.get('labels', [])}: continue
             key=str(listed['number'])
-            if key in receipts and not self.local_receipt(key):
-                receipts[key]['repository_unverified']=True
-                self.persist()
-                continue
+            if key in receipts and not self.local_receipt(key): continue
             pr=self.github.pr(listed['number'])
             evidence=self.evidence(pr)
             # Reuse all existing trust/path/size policy before executing PR tests.
@@ -566,7 +631,7 @@ class Controller:
                 if used>=options.fixer.max_daily: continue
                 # Existing fixer owns the PR branch in its own worktree and pushes only this branch.
                 receipt['rounds']+=1
-                repair=task/('pr-'+key+'-repair-'+str(receipt['rounds'])); repair.mkdir(mode=0o700)
+                repair=task/(f'pr-{scope}-{key}-repair-'+str(receipt['rounds'])); repair.mkdir(mode=0o700)
                 branch=pr['head'].get('ref','')
                 if not re.fullmatch(r'[A-Za-z0-9_./-]+',branch):
                     receipt['phase']='halted'; self.persist(); continue
