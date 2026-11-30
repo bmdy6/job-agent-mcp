@@ -373,3 +373,78 @@ class UserActionNotificationTests(unittest.TestCase):
             Monitor(browser, [source], store, config).poll_once()
             self.assertEqual(len(source.calls), 2)
             self.assertEqual(transport.call_count, 2)
+
+    def test_recovery_falls_back_to_active_unscoped_incident_after_a_prior_scoped_one(self):
+        from job_agent.user_action import SESSION_REASONS, rearm_account_actions
+
+        with TemporaryDirectory() as home, patch.dict(os.environ, JOB_AGENT_HOME=home), \
+                Store(Path(home)/'jobs.sqlite3') as store, \
+                patch('job_agent.notify.channel_identity', return_value='fixture'), \
+                patch('job_agent.notify._attempts', return_value={'success': False, 'error_code': 'transport'}):
+            config = Settings(notify={'enabled': True, 'telegram_topics': ['user_action'],
+                'channels': {'tg': {'type': 'telegram', 'enabled': True, 'chat_id': 'test'}}})
+            name = '已确认的监听空间'
+            telegram_alert(config, 'boss', 'login_required', name)
+            rearm_account_actions(store, 'boss', SESSION_REASONS, space=name)
+            ops = Controller(store, config, home, github=Mock())
+            finding = problem('boss', 'login_required', 'mcp/job_agent/monitor/poller.py', user=True)
+            ops.discover(dict(problems=[finding], run_id='unscoped-later'), time.time())
+            [unscoped] = store.notifications(pending=True)
+            self.assertIn('具体 Ego 空间尚未确认', unscoped['body'])
+
+            rearm_account_actions(store, 'boss', SESSION_REASONS, space=name)
+            self.assertEqual(store.notifications(pending=True), [])
+            retired = next(row for row in store.notifications() if row['id'] == unscoped['id'])
+            self.assertEqual(retired['error'], 'account_action_recovered')
+            self.assertIsNone(retired['sent_at'])
+
+    def test_scope_confirmation_waits_for_the_existing_generic_transport(self):
+        from concurrent.futures import ThreadPoolExecutor, TimeoutError
+        from threading import Event
+
+        from job_agent.notify import send_one
+        from job_agent.user_action import account_action
+
+        with TemporaryDirectory() as home, patch.dict(os.environ, JOB_AGENT_HOME=home), \
+                Store(Path(home)/'jobs.sqlite3') as store, \
+                patch('job_agent.notify.channel_identity', return_value='fixture'):
+            config = Settings(notify={'enabled': True, 'telegram_topics': ['user_action'],
+                'channels': {'tg': {'type': 'telegram', 'enabled': True, 'chat_id': 'test'}}})
+            key, title, body = account_action(config, store, 'boss', 'login_required', impact='模拟暂停')
+            sending, release, confirming = Event(), Event(), Event()
+
+            def transport(*_args):
+                sending.set()
+                if not release.wait(5):
+                    raise AssertionError('transport release timed out')
+                return {'success': True}
+
+            def send():
+                return send_one(config.notify.channels['tg'], title, body, dedupe_key=key,
+                                topic='user_action', notify_settings=config.notify)
+
+            def confirm_scope():
+                with Store(Path(home)/'jobs.sqlite3') as other:
+                    confirming.set()
+                    return account_action(config, other, 'boss', 'login_required',
+                                          impact='模拟暂停', space='已确认的监听空间')
+
+            with patch('job_agent.notify._attempts', side_effect=transport) as sender, ThreadPoolExecutor(2) as workers:
+                delivery = workers.submit(send)
+                try:
+                    self.assertTrue(sending.wait(5))
+                    confirmation = workers.submit(confirm_scope)
+                    self.assertTrue(confirming.wait(5))
+                    with self.assertRaises(TimeoutError):
+                        confirmation.result(timeout=.15)
+                    # The confirming worker must not hold a DB write lock while
+                    # it waits for the existing transport to finish.
+                    store.connection.execute('PRAGMA busy_timeout=150')
+                    with store.transaction():
+                        self.assertTrue(store.latest_run('ops_account_recovery:boss'))
+                finally:
+                    release.set()
+                self.assertTrue(delivery.result(timeout=5)['success'])
+                self.assertIn('已确认的监听空间', confirmation.result(timeout=5)[2])
+                self.assertTrue(send().get('suppressed'))
+                sender.assert_called_once()

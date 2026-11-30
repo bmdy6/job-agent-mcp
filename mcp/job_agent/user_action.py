@@ -54,6 +54,16 @@ def _retire_scope(store, platform, reason, scope, lifecycle, at, error):
     lifecycle.update(active=False, retired_at=at)
 
 
+def _sender_lock(store):
+    # Network senders can write receipts. Always take their lock before
+    # starting our own write transaction.
+    from job_agent.notify import SEND_BUDGET_SECONDS
+    from job_agent.store.notifications import notification_sender
+    if store.connection.in_transaction:
+        raise RuntimeError('account action sender lock requires no open write transaction')
+    return notification_sender(time.monotonic()+SEND_BUDGET_SECONDS+5, store)
+
+
 def account_action(config, store, platform, reason, *, impact, space=None, at=None):
     """Register a fault and return the current scope's notification key and copy."""
     canonical = account_reason(platform, reason)
@@ -63,7 +73,8 @@ def account_action(config, store, platform, reason, *, impact, space=None, at=No
     session = canonical in SESSION_REASONS
     scope = (_space_id(space) if space else _UNSCOPED) if session else 'base'
     kind = f'ops_account_recovery:{platform}'
-    with (nullcontext() if store.connection.in_transaction else store.transaction()):
+    sender_lock = _sender_lock(store) if session and space else nullcontext()
+    with sender_lock, (nullcontext() if store.connection.in_transaction else store.transaction()):
         state = store.latest_run(kind) or {}
         scopes = state.setdefault(canonical, {})
         known = [value for name, value in scopes.items() if name != _UNSCOPED]
@@ -124,22 +135,20 @@ def rearm_account_actions(store, platform, reasons, *, space=None):
     """Retire only the verified scope, even while notification delivery is disabled."""
     if platform not in PLATFORM_LABELS:
         return
-    from job_agent.notify import SEND_BUDGET_SECONDS
-    from job_agent.store.notifications import notification_sender
     kind = f'ops_account_recovery:{platform}'
     space_id = _space_id(space) if space else None
     try:
         state = store.latest_run(kind) or {}
         if not _active_scopes(state, reasons, space_id):
             return
-        with notification_sender(time.monotonic()+SEND_BUDGET_SECONDS+5, store), store.transaction():
+        with _sender_lock(store), store.transaction():
             state = store.latest_run(kind) or {}
             affected = _active_scopes(state, reasons, space_id)
             for reason, scope, lifecycle in affected:
                 _retire_scope(store, platform, reason, scope, lifecycle, time.time(), 'account_action_recovered')
             if affected:
                 store.save_run(kind, state)
-    except (OSError, sqlite3.Error):
+    except (OSError, RuntimeError, sqlite3.Error):
         logging.getLogger(__name__).warning('account action recovery unavailable platform=%s', platform)
 
 
@@ -147,7 +156,10 @@ def _active_scopes(state, reasons, space):
     affected = []
     for reason in reasons:
         scopes = state.get(reason, {})
-        scope = (space if space in scopes else _UNSCOPED) if reason in SESSION_REASONS else 'base'
+        if reason in SESSION_REASONS:
+            scope = space if scopes.get(space, {}).get('active') else _UNSCOPED
+        else:
+            scope = 'base'
         lifecycle = scopes.get(scope, {})
         if lifecycle.get('active'):
             affected.append((reason, scope, lifecycle))
