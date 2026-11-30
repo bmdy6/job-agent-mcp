@@ -138,11 +138,12 @@ def recover_alerts(config, platform):
         log.warning('alert recovery unavailable platform=%s', safe_token(platform,'all'))
 
 
-def notify_once(config, key, title, text, *, telegram_only=False, platform='all', daily=False):
+def notify_once(config, key, title, text, *, telegram_only=False, platform='all', daily=False, topic=None):
     """Best-effort alert with per-channel cooldown and the existing durable outbox."""
     from job_agent.notify import send_one
     if not config.notify.enabled:
         return True
+    topic = topic or classify('user',title,text,user_required=config.ops.rules.user_required)
     channels = {n:c for n,c in config.notify.channels.items()
                 if c.enabled and (not telegram_only or c.type=='telegram')}
     if not channels:
@@ -157,7 +158,7 @@ def notify_once(config, key, title, text, *, telegram_only=False, platform='all'
                 sent_at = previous.get('alert_at')
                 if sent_at is not None and (daily or time.time()-sent_at < config.observability.heartbeat_cooldown_minutes*60):
                     continue
-                outcome = send_one(channel,title,text,keep_failed=True,topic=classify('user',title,text,user_required=config.ops.rules.user_required),notify_settings=config.notify,**({'dedupe_key':key} if daily else {}))
+                outcome = send_one(channel,title,text,keep_failed=True,topic=topic,notify_settings=config.notify,**({'dedupe_key':key} if daily else {}))
                 if outcome['success']:
                     store.save_alert_receipt(key, name, dict(event=key,job=key,channel=name,
                         alert_at=time.time(),platform=platform))
@@ -172,7 +173,7 @@ def notify_once(config, key, title, text, *, telegram_only=False, platform='all'
         log.warning('alert receipts unavailable; deferring notification')
         for channel in channels.values():
             try:
-                send_one(channel,title,text,queue_only=True,keep_failed=True,topic=classify('user',title,text,user_required=config.ops.rules.user_required),notify_settings=config.notify,**({'dedupe_key':key} if daily else {}))
+                send_one(channel,title,text,queue_only=True,keep_failed=True,topic=topic,notify_settings=config.notify,**({'dedupe_key':key} if daily else {}))
             except Exception:
                 log.warning('alert outbox unavailable')
         return False
@@ -182,8 +183,19 @@ def _alert(details, config):
     from job_agent.monitor.receipts import digest
     from datetime import datetime
     from zoneinfo import ZoneInfo
-    day = datetime.fromtimestamp(time.time(), ZoneInfo(config.engine.timezone)).date().isoformat()
+    from job_agent.user_action import account_action, account_reason
+    if account_reason(details['platform'], details['reason_code']):
+        from job_agent.store import Store
+        with Store() as store:
+            action = account_action(config, store, details['platform'], details['reason_code'],
+                                    impact='最近一次自动操作遇到账号问题，可能暂停或跳过。')
+        if not action:
+            return True
+        key, title, text = action
+        return notify_once(config, key, title, text, telegram_only=True,
+                           platform=details['platform'], daily=True, topic='user_action')
     # Daily identity survives successful jobs, recovery resets and source-line changes.
+    day = datetime.fromtimestamp(time.time(), ZoneInfo(config.engine.timezone)).date().isoformat()
     key = 'daily_error:'+digest(details['platform'], details['reason_code'], day)
     from job_agent.textfmt import kv
     from job_agent.platforms.spec import PLATFORM_LABELS

@@ -1,5 +1,6 @@
 """Read-only polling coordinator. Sources own temporary pages; Browser owns space."""
 from job_agent.notification_topics import classify
+from job_agent.user_action import account_action, rearm_account_actions, SESSION_REASONS
 from job_agent.observability import observed, report_error
 from job_agent.browser.platform_lock import platform_lock, PlatformBusy
 from job_agent.engine.rate import RateDeferred
@@ -37,7 +38,12 @@ class Monitor:
                      stage=stage, reason_code=reason_code or kind)
         if increment or not state.get('last_failure_at'):
             state['last_failure_at'] = time.time()
-        key = stage + ':' + state['reason_code']
+        action = None
+        if self.config.notify.enabled:
+            action = account_action(self.config, self.store, platform, state['reason_code'],
+                                    impact='机器人暂时无法读取该平台的新 HR 消息。',
+                                    space=self.settings.task_space_name)
+        key = action[0] if action else stage + ':' + state['reason_code']
         receipts = state.setdefault('reason_notified', {})
         # Migrate old coarse receipts without repeating the same generic alert.
         if not receipts and state.get('notified') and 'stage' not in state.get('last_failure', {}):
@@ -45,14 +51,21 @@ class Monitor:
         state['notified'] = receipts.setdefault(key, [])
         state['last_failure'] = dict(stage=stage, reason_code=state['reason_code'], at=state['last_failure_at'])
         self._save()
-        if kind == 'fetch' and state['count'] < self.settings.for_platform(platform).failure_threshold:
+        if not action and kind == 'fetch' and state['count'] < self.settings.for_platform(platform).failure_threshold:
             return
         if not self.config.notify.enabled:
             return
         for name, channel in self.config.notify.channels.items():
             if not channel.enabled or name in state['notified']:
                 continue
-            outcome = notify.send_one(channel, 'job-agent 监听告警', alert_body(platform, state),topic=classify('user','',state['reason_code'],user_required=self.config.ops.rules.user_required),notify_settings=self.config.notify)
+            if action and channel.type == 'telegram':
+                incident, title, body = action
+                outcome = notify.send_one(channel, title, body, topic='user_action',
+                                          notify_settings=self.config.notify, dedupe_key=incident, keep_failed=True)
+            else:
+                outcome = notify.send_one(channel, 'job-agent 监听告警', alert_body(platform, state),
+                                          topic=classify('user','',state['reason_code'],user_required=self.config.ops.rules.user_required),
+                                          notify_settings=self.config.notify)
             if outcome['success']:
                 state['notified'].append(name)
                 self._save()
@@ -64,6 +77,8 @@ class Monitor:
         state.setdefault('reason_code', state['kind'] if state.get('count') else 'ok')
         pending = state.setdefault('recovery_pending', [])
         if state.get('count', 0):
+            if self.config.notify.enabled:
+                rearm_account_actions(self.store, platform, SESSION_REASONS, space=self.settings.task_space_name)
             for name in state.get('notified', []) + [n for names in state.get('reason_notified', {}).values() for n in names]:
                 if name not in pending:
                     pending.append(name)

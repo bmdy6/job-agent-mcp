@@ -229,7 +229,8 @@ def channel_identity(config):
     return hashlib.sha256(json.dumps([fields, destination], sort_keys=True).encode()).hexdigest()
 
 
-def send_one(config, title, text, url=None, retries=2, *, durable=True, queue_only=False, keep_failed=False, dedupe_key=None, topic=None, notify_settings=None):
+def send_one(config, title, text, url=None, retries=2, *, durable=True, queue_only=False, keep_failed=False, dedupe_key=None, topic=None, notify_settings=None, outbox_store=None):
+    """Send or queue a message. A supplied outbox store must hold the sender lock."""
     from job_agent.notification_topics import classify, allowed, suppress, entry_topic
     topic = topic or classify('user', title, text)
     filtered = notify_settings is not None and not allowed(notify_settings, config, topic)
@@ -253,7 +254,9 @@ def send_one(config, title, text, url=None, retries=2, *, durable=True, queue_on
             identity = hashlib.sha256(json.dumps(config.model_dump(), sort_keys=True).encode()).hexdigest()
         from job_agent.store.notifications import notification_sender
         try:
-            with notification_sender(deadline) as store:
+            from contextlib import nullcontext
+            # The ops drainer already holds this same sender lock.
+            with (nullcontext(outbox_store) if outbox_store is not None else notification_sender(deadline)) as store:
                 stable_key = 'user:'+dedupe_key+':'+identity if dedupe_key else None
                 entries = store.notifications(channel=identity)
                 if notify_settings is not None:

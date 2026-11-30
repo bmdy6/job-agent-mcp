@@ -5,19 +5,33 @@ from job_agent.engine.rate import RateDeferred
 from job_agent.store.automation import AutomationRepository
 
 from job_agent.platforms.spec import PLATFORM_LABELS as LABELS
+from job_agent.user_action import (
+    PAUSE_REASONS, SESSION_REASONS, account_action, account_reason, rearm_account_actions,
+)
 
 
 def telegram_alert(config,platform,reason,space_name=None):
     if not config.notify.enabled:
         return
+    from job_agent.observability import notify_once
+    canonical = account_reason(platform, reason)
+    if canonical:
+        from job_agent.store import Store
+        impact = '该平台的自动操作已暂停。' if canonical in PAUSE_REASONS else '本轮需要该账号的自动操作已跳过。'
+        with Store() as store:
+            action = account_action(config, store, platform, reason,
+                                    space=space_name or config.collect.task_space_name, impact=impact)
+        if not action:
+            return True
+        key, title, text = action
+        return notify_once(config, key, title, text, platform=platform, daily=True, topic='user_action')
     from job_agent.textfmt import kv
     from job_agent.service.delivery_report import reason_label
     space=space_name or config.collect.task_space_name
-    if reason in {'login_required','account_type','session_unknown'}:
+    if reason == 'session_unknown':
         text=kv([('平台',LABELS[platform]),('问题',reason_label(reason)),('处理',f'在 Ego 空间「{space}」登录')])
     else:
         text=kv([('平台',LABELS[platform]),('状态','已停止'),('原因',reason_label(reason))])+'\n处理：检查登录后手动解除风控暂停。'
-    from job_agent.observability import notify_once
     from job_agent.monitor.receipts import digest
     key='platform-error:'+digest(platform,reason,space_name or config.collect.task_space_name)
     return notify_once(config,key,'job-agent 平台检查',text,
@@ -51,6 +65,8 @@ class PlatformSafety:
         else:
             from job_agent.observability import recover_alerts
             recover_alerts(self.config,platform)
+            if self.config.notify.enabled:
+                rearm_account_actions(self.repo.store, platform, SESSION_REASONS, space=self.space_name)
             self.alert_failed.discard(platform)
         return result
 
@@ -75,6 +91,8 @@ class PlatformSafety:
         if not result.ok:
             return {'resumed':False,**result.as_dict()}
         resumed=self.repo.resume(platform,expected=original)
+        if resumed and self.config.notify.enabled:
+            rearm_account_actions(self.repo.store, platform, PAUSE_REASONS)
         return {**result.as_dict(),'resumed':resumed,**({'reason':'pause_changed'} if not resumed else {})}
 
 
