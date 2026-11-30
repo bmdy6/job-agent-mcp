@@ -82,7 +82,14 @@ class GreetingGenerateSettings(ConfigModel):
         return values
 
 
+class SalutationSettings(ConfigModel):
+    enabled: bool = True
+    title_priority: list[str] = Field(default_factory=lambda: ['经理', '总监', '主管', '女士', '先生'])
+    default: str = Field(default='您好，', min_length=1, max_length=30)
+
+
 class GreetingSettings(ConfigModel):
+    salutation: SalutationSettings = Field(default_factory=SalutationSettings)
     generate: GreetingGenerateSettings = Field(default_factory=GreetingGenerateSettings)
     top_n: int = Field(default=20, ge=0, le=100, strict=True)
 

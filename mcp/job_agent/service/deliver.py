@@ -165,7 +165,7 @@ def confirm(store, config, token, *, notify=False, exclude_ids=None, should_stop
         deps = (adapters, FakePreflight(attachments=sorted({s.attachment_name for s in cfg.platforms.values() if s.attachment_name})), FakeTaskSpaces())
     else:
         from job_agent.service.runtime import dependencies
-        deps = dependencies(cfg, browser_settings=config.browser, notify_settings=config.notify)
+        deps = dependencies(cfg, browser_settings=config.browser, notify_settings=config.notify, salutation_settings=config.greetings.salutation)
     adapters, preflight, spaces = deps
     safety=None
     if not cfg.dry_run:
