@@ -8,6 +8,7 @@ After Python 3.10+ and uv are installed, `uv sync --project mcp` is enough to us
 
 Run the commands below from the repository root. `JOB_AGENT_HOME` points at a newly created temporary directory. The demo configuration and the jobs are created by the example.
 
+<!-- ci-offline -->
 ```sh
 export JOB_AGENT_HOME="$(mktemp -d)"
 cat > "$JOB_AGENT_HOME/config.yaml" <<'YAML'
@@ -20,6 +21,7 @@ uv run --project mcp job-agent collect --once --dry-run --platform boss
 
 Collection dry-run uses FakeBrowser / FakeSource and writes only `collect-dry-run.sqlite3`. To try the read tools, the next block creates a separate synthetic job in the temporary directory's `jobs.sqlite3`. It was not collected from a recruiting site, and it was not scored by a model.
 
+<!-- ci-offline -->
 ```sh
 uv run --project mcp python - <<'PY'
 import json
@@ -48,3 +50,7 @@ Point `JOB_AGENT_HOME` at a local data directory that already exists and has alr
 `preview_scoring` only estimates the requests and checks the configuration. For a real score, first set the model, the resume, and the credential references as described in [scoring configuration](usage.md). The Agent then shows the preview, and after the user authorizes it, call `start_scoring(confirm=true)`. This can incur an API charge. Scoring goes through service/store and does not depend on Ego Lite. Without model credentials you can still search the jobs you already have, read historical scores, extract the original JD sentences, and view the statistics.
 
 `setup_check` includes a browser login preflight. Without Ego Lite the corresponding items fail. That does not block the local features above. Delivery dry-run also has its own database and a FakeAdapter. The preview and confirmation flow is in the [delivery guide](usage.md). A real delivery is still held by the default-off switch, batch confirmation, and the receipt guardrails.
+
+CI executes the marked shell blocks above verbatim with synthetic data in a temporary
+`JOB_AGENT_HOME`. Ubuntu CI verifies local Linux behavior. WSL has not been tested
+in a real WSL environment; native Windows is unsupported (POSIX locks are required).

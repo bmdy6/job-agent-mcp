@@ -45,4 +45,50 @@ These privileged scripts must first be reviewed and merged into the trusted defa
 
 Use the Actions page to dispatch `Bounded PR repair` from the default branch with a canonical `pr_number` to inspect a PR. This never resets attempts. Do not delete the bot ledger to hide failed attempts. For a stuck reservation, first inspect the model request outcome, branch and commit state, and dispatched checks; resume verification manually. After three attempts, review the design instead of repeatedly rerunning the workflow. A new repair cycle requires an explicit owner decision and an auditable recovery change, not another PR event.
 
-Reviewers should follow [REVIEW.md](../REVIEW.md) and the PR evidence template. The deterministic gate covers correctness lint, both platform test/build jobs, installed-wheel resources and CLI. Unit-test logs are retained for seven days. Model review and automatic repair remain separate from owner approval and production acceptance.
+Reviewers should follow [REVIEW.md](../REVIEW.md) and the PR evidence template. The deterministic gate covers correctness lint, both platform test/build jobs, separately installed wheel/sdist resources, CLI and stdio query. No failure-log or
+data-directory artifacts are uploaded. Model review and automatic repair remain separate from owner approval and production acceptance.
+
+
+## Public CI evidence
+
+The shared `scripts/ci-checks.py` gates fatal lint, full business/CI-tool tests,
+public hygiene, local Markdown targets/heading anchors, the offline demo and the
+marked commands in [the offline guide](en/offline.md). Those commands run verbatim
+in a temporary data directory and must produce a dashboard and one synthetic job.
+The existing full suite gates budget claims, approval expiry/one-use, and process
+death at the send boundary; unknown deliveries remain blocked after restart.
+
+Both wheel and sdist are built from the selected source checkout, then independently
+installed from those exact local artifacts outside the checkout. Python import
+path overrides are removed; isolated-mode stdio must expose all 40 tools, query a
+synthetic job and leave business tables unchanged; the sole allowed change is a
+validated, redacted audit event. Runtime resources and CLI
+help are checked for each artifact. Core installation never invokes launchd.
+No registry upload, floating main installation, site login or paid API is involved.
+
+Public `public-v6.sql` and frozen old settings in `test_public_recovery.py` do not
+require private commits. They test explicit v6 upgrade, state-file import, uncertain
+history protection, future-schema rejection, failure recovery, and rollback refusal
+until database restore is explicit. The backup of newer writes remains readable.
+FakeLaunchd replaces all service operations; these are transaction/database tests,
+not evidence of macOS service installation. Private-history comparisons and the two
+opt-in archive rehearsals remain a separate layer and may still skip on public clones.
+
+| Required runner | Evidence and cost rationale |
+| --- | --- |
+| Ubuntu / Python 3.10 | Declared minimum Python; local Linux behavior |
+| macOS / Python 3.13 | Existing macOS/POSIX regression coverage |
+| Ubuntu / Python 3.14 | Locally validated runtime family; one added full job |
+
+This is three pairs, not an OS/version Cartesian product. The declared Python
+range is 3.10+; unlisted newer versions have no CI evidence until added and run.
+WSL has no real-environment evidence here. Ubuntu and Markdown checks cannot mark
+WSL verified. Native Windows is unsupported because of POSIX locks. Real recruiting
+sites, paid models and background service acceptance require separate authorization.
+
+Existing leaf Protocol modules have a lightweight import-direction check. Contracts
+introduced by I08-I12 must add their own behavior tests and extend that check when
+merged; this ticket does not invent their future interfaces. `CI gate` still fails
+on failure, cancellation or skip of any required job. Model review remains advisory
+and does not replace owner approval. No CI artifacts contain databases/configuration;
+console output comes only from temporary synthetic inputs, never owner data.
