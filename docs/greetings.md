@@ -31,6 +31,24 @@ BOSS 使用 Shift+Enter 换行；空行连按两次。回执核对继续忽略�
 
 51job、牛客配置 `greeting_mode: none`，不生成、不发送招呼语。模式不被本次更新自动改变。
 
+## 51job 桌面核查（2026-11-30）
+
+本次通过已登录的 Ego Lite 只读检查以下入口。复用 job-agent 任务空间，并以只读文件描述符持有既有 `51job.automation.lock` 的独占锁；持锁期间没有其他 51job 自动化访问。未填写、保存、申请或发送消息。
+
+| 入口 | DOM 和界面证据 | 判断 |
+| --- | --- | --- |
+| [个人中心](https://we.51job.com/pc/my/myjob)及头像菜单 | 菜单为我的51job、投递记录、隐私设置、账号设置；个人中心提示“扫码关注服务号，打开微信通知” | 未发现默认招呼语或沟通设置入口 |
+| [账号设置](https://i.51job.com/userset/security_center.php) | 登录密码、手机、邮箱、第三方账号 | 未发现招呼语编辑器 |
+| [隐私设置](https://we.51job.com/pc/my/privacysetting) | 个性化推荐、对外展示先生/女士、屏蔽公司 | 未发现招呼语编辑器；没有操作开关 |
+| [简历中心](https://www.51job.com/resume/center)及“简历设置”弹窗 | 弹窗只有简历名称、公开状态；“编辑求职意向”表单为工作类型、城市、职位、月薪、行业 | 求职意向不是招呼语；个人优势属于简历正文，没有证据证明会作为首条聊天消息 |
+| [已有投递记录](https://i.51job.com/userset/my_apply.php?lang=c)的“立即沟通” | `.apox .gtbox .but` 为 `span`；悬停显示 `.init_fixed` HR 卡片和 `img.icode` 二维码；二维码指向官方 `jobs.51job.com/ajax/getqr_code.php` | 当前入口提供扫码桥接，无网页聊天正文输入框、发送按钮或发送回执 |
+
+投递页加载的官方样式 `https://js.51jobcdn.com/in/css/2017/my/my51.css?20250618` 含 `.apox .gtbox:hover .init_fixed{display:block}`，与实际悬停截图一致。没有点击“立即沟通”、扫码或调用消息接口。截图、完整 DOM 和所加载的静态资源仅保存在私有任务目录；公开仓库只保留上述去标识的选择器及结论，不包含账号、HR 或岗位详情。
+
+在本次检查的桌面入口中，两种可执行路径均未找到，因此保留 `greeting_mode: none`，继续由平台处理投递后的默认行为。**这不代表已核实平台实际发送了什么默认消息，也不代表移动端没有相关设置。** 未找到招呼语编辑器，字数上限及换行能力均为未知；现有 `greeting_max_length: 301` 配置不能当作网站编辑器上限。
+
+`sync-default-greeting --platform 51job` 保持 `supported: false, changed: false`，并说明二维码桥接和本文的证据范围；即使带 `--confirm` 也不会加载配置、打开浏览器或写入。不能通过复制智联的压缩文案、修改求职意向或开启 `send_message` 来宣称同步完成。以后取得真实桌面编辑器及回读证据，或网页聊天编辑器及发送回执后，才可重新实现相应路径；当前没有需要执行的生产写入命令。
+
 ## 后台 API 生成
 
 ```yaml

@@ -4,6 +4,11 @@ from job_agent.platforms.greeting import prepare_greeting
 
 def sync_default_greeting(platform, confirm=False):
     if type(confirm) is not bool: raise ValueError('confirm must be boolean')
+    if platform == '51job':
+        return {'platform': platform, 'supported': False, 'changed': False,
+                'reason': '2026-11-30 桌面只读核查未找到默认招呼语设置；'
+                          '已投递记录的立即沟通仅展示二维码，无网页消息编辑器与发送回执。'
+                          '继续 greeting_mode: none；证据范围见 docs/greetings.md。'}
     if platform!='zhilian':
         return {'platform':platform,'supported':False,'changed':False,
                 'reason':'未取得桌面默认招呼语编辑器与回读证据'}
