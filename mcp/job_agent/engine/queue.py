@@ -83,6 +83,10 @@ class DeliveryEngine:
                 job = record.job
                 if batch_token and job not in (self.store.execution_jobs(batch_token) if hasattr(self.store, 'execution_jobs') else self.store.batch_jobs(batch_token)):
                     continue
+                from job_agent.runtime_policy import describe
+                if any(not describe(r.reason).known for r in self.store.records() if r.job in self._run_jobs):
+                    # Unknown persisted reasons require diagnosis, even with stop_on_unverified=False.
+                    break
                 if record.status != Status.PENDING:
                     continue
                 if any(r.reason == Reason.TASK_SPACE and (not batch_token or r.job in self.store.batch_jobs(batch_token)) for r in self.store.records()):
@@ -135,7 +139,7 @@ class DeliveryEngine:
                     if checked[job.platform]:
                         self._inactive_platforms.add(job.platform)
                         code=checked[job.platform]
-                        self.store.update(job,Status.PENDING,Reason(code) if code in Reason._value2member_map_ else Reason.SESSION_UNKNOWN)
+                        self.store.update(job,Status.PENDING,Reason(code))
                         continue
                 rows = [r for r in self.store.records() if r.job.platform == job.platform]
                 if any(((cfg.stop_on_unverified and r.status == Status.UNVERIFIED) or r.reason == Reason.RISK_CONTROL or (r.reason == Reason.LOGIN_REQUIRED and r.status != Status.PENDING))

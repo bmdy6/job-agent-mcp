@@ -1,5 +1,6 @@
 """Deterministic ops policy; reason taxonomy belongs to configuration, not handlers."""
 from typing import Literal
+from job_agent.runtime_policy import describe, patterns
 import shutil
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -16,18 +17,9 @@ class Rules(Strict):
     monitor_failures: int = Field(default=3, ge=1)
     disk_free_mb: int = Field(default=1024, ge=0)
     zero_success_workdays: int = Field(default=2, ge=1, le=30)
-    expected: list[str] = Field(default_factory=lambda: [
-        'job_closed','job_unavailable','cooldown','daily_limit','hourly_limit',
-        'outside_hours','disabled','already_applied','followup_ineligible','platform_busy',
-        'not_due','already_running','budget_exhausted','collection_timeout','not_started','freshness_unknown'])
-    actionable: list[str] = Field(default_factory=lambda: [
-        'receipt_unknown','page_structure','unexpected_error','summary_unconfirmed',
-        'contacts_unconfirmed','precheck_error','effect_error','interrupted',
-        'task_space','not_implemented','session_unknown','attachment',
-        'resume_flow_unverified','resume_attachment_required','browser_*','page_timeout',
-        'connection_timeout','connection_error','ego_startup_failed','space_unavailable','summary_*','contacts_*'])
-    # Human account actions must never become automated browser/risk bypass repairs.
-    user_required: list[str] = Field(default_factory=lambda: ['login_required','login_paused','risk_control','risk_control_paused','unexpected_redirect','account_type'])
+    expected: list[str] = Field(default_factory=lambda: patterns('expected'))
+    actionable: list[str] = Field(default_factory=lambda: patterns('actionable'))
+    user_required: list[str] = Field(default_factory=lambda: patterns('user_required'))
 
     @model_validator(mode='after')
     def disjoint(self):
@@ -169,6 +161,9 @@ class OpsSettings(Strict):
 def reason_class(rules, code):
     from fnmatch import fnmatchcase
     for group in ('user_required','expected','actionable'):
-        if any(fnmatchcase(code,p) for p in getattr(rules,group)):
-            return group
+        for pattern in getattr(rules, group):
+            if fnmatchcase(code, pattern):
+                if pattern in patterns(group) and '*' in pattern and not describe(code).known:
+                    return 'unknown'
+                return group
     return 'unknown'

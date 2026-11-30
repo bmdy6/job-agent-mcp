@@ -56,7 +56,9 @@ class SessionResult:
     logged_in: bool = False
     account_type: str = 'unknown'
 
-    def as_dict(self): return asdict(self)
+    def as_dict(self):
+        from job_agent.runtime_policy import describe
+        return {**asdict(self), 'reason_info': describe(self.reason, stage='session_preflight', platform=self.platform).as_dict()}
 
 
 def check_session(browser,platform,space_name='job-agent 采集',expected_account_type='any'):
@@ -81,7 +83,10 @@ def check_session(browser,platform,space_name='job-agent 采集',expected_accoun
     except Exception as exc:
         from job_agent.collect.deadline import CollectionTimeout
         if isinstance(exc,CollectionTimeout):raise
-        return SessionResult(platform,False,'risk_control' if getattr(exc,'code','')=='risk_control' else 'session_unknown')
+        from job_agent.browser.base import BrowserError
+        from job_agent.runtime_policy import describe
+        code = getattr(exc, 'code', '')
+        return SessionResult(platform, False, describe(code).code if isinstance(exc, BrowserError) else 'session_unknown')
     finally:
         if page is not None:
             page.close()
