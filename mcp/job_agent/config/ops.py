@@ -37,7 +37,23 @@ class Rules(Strict):
         return self
 
 
-class Fixer(Strict):
+class ModelInvocation(Strict):
+    model: str = ''
+    model_arg: list[str] | str = Field(default_factory=lambda: ['-m', '{model}'])
+
+    @model_validator(mode='after')
+    def validate_model_arg(self):
+        import re
+        if isinstance(self.model_arg, str):
+            if not re.fullmatch(r'env:[A-Za-z_][A-Za-z0-9_]*', self.model_arg):
+                raise ValueError('model_arg must be an argv template or env:VARIABLE')
+        elif (not self.model_arg or not any('{model}' in a for a in self.model_arg)
+              or any(not a or '\x00' in a for a in self.model_arg)):
+            raise ValueError('model_arg argv must include {model}')
+        return self
+
+
+class Fixer(ModelInvocation):
     command: list[str] = Field(default_factory=lambda: ['codex','exec','--full-auto'], min_length=1)
     max_concurrent: int = Field(default=1, ge=1, le=5)
     max_daily: int = Field(default=3, ge=1, le=20)
@@ -57,24 +73,19 @@ class Gate(Strict):
     timeout_minutes: int = Field(default=30, ge=1, le=120)
 
 
-class Reviewer(Strict):
+class Reviewer(ModelInvocation):
+    name: str = Field(pattern=r'^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$')
+    lane: Literal['general', 'security', 'cross'] = 'general'
     command: list[str] = Field(default_factory=lambda: [shutil.which('codex') or 'codex', 'exec', '--skip-git-repo-check', '--sandbox', 'read-only'], min_length=1)
+    prompt_mode: Literal['arg', 'dir_arg'] = 'arg'
     timeout_minutes: int = Field(default=15, ge=1, le=120)
-    # Empty means the authenticated gh user, resolved on each controller run.
-    login: str = ''
+    required: bool = True
+    enabled: bool = True
 
 
-class CrossReviewer(Strict):
-    enabled: bool = False
-    command: list[str] = Field(default_factory=list)
-    model: str = ''
-    timeout_minutes: int = Field(default=15, ge=1, le=120)
-
-    @model_validator(mode='after')
-    def configured(self):
-        if self.enabled and (not self.command or not self.model.strip()):
-            raise ValueError('Cross reviewer requires explicit command and model')
-        return self
+def default_reviewers():
+    return [Reviewer(name='general'), Reviewer(name='security', lane='security'),
+            Reviewer(name='cross', lane='cross', enabled=False)]
 
 
 class OpsSettings(Strict):
@@ -106,15 +117,45 @@ class OpsSettings(Strict):
         'liepin':'11-26 验证不通过：学生版岗位页',
         'maimai':'网页端没有投递入口，仅采集'})
     gate: Gate = Field(default_factory=Gate)
-    reviewer: Reviewer = Field(default_factory=Reviewer)
-    cross_reviewer: CrossReviewer = Field(default_factory=CrossReviewer)
+    review_login: str = ''
+    reviewers: list[Reviewer] = Field(default_factory=default_reviewers)
     rules: Rules = Field(default_factory=Rules)
     fixer: Fixer = Field(default_factory=Fixer)
     deep_fixer: DeepFixer = Field(default_factory=DeepFixer)
 
+    @model_validator(mode='before')
+    @classmethod
+    def migrate_reviewers(cls, value):
+        if not isinstance(value, dict):
+            return value
+        data = dict(value)
+        legacy = data.pop('reviewer', None)
+        cross = data.pop('cross_reviewer', None)
+        if legacy is not None:
+            legacy = dict(legacy)
+            data.setdefault('review_login', legacy.pop('login', ''))
+        # Explicit new-format lists take precedence, including an empty list.
+        if 'reviewers' not in data and (legacy is not None or cross is not None):
+            entries = [r.model_dump() for r in default_reviewers()]
+            if legacy is not None:
+                for entry in entries[:2]:
+                    entry.update(legacy)
+            if cross is not None:
+                cross = dict(cross)
+                if cross.get('enabled') and (not cross.get('command') or not cross.get('model', '').strip()):
+                    raise ValueError('Legacy cross reviewer requires command and model')
+                entries[2].update(cross, model_arg='env:AGY_ASK_MODEL', prompt_mode='dir_arg')
+                # A disabled legacy reviewer may have an empty command.
+                if not entries[2]['command']:
+                    entries[2]['command'] = ['agy-ask']
+            data['reviewers'] = entries
+        return data
+
     @model_validator(mode='after')
     def validate_policy(self):
         import re
+        if len({r.name for r in self.reviewers}) != len(self.reviewers):
+            raise ValueError('Reviewer names must be unique')
         for value in self.check_times+self.reply_times:
             if not re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d',value):
                 raise ValueError('Ops times must be HH:MM')

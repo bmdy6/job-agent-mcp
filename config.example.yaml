@@ -333,11 +333,47 @@ daily:
 # engine.monitor.classification_batch_limit: 20  # 每轮每个平台批量；积压持久保留到下一轮
 # analytics.greeting_min_samples: 20  # 版本样本数不足时只显示“样本不足”
 
-# Optional independent Gemini review: choose an available account model first.
-# Merge stays blocked on unavailable/invalid results when enabled.
+# Named reviewers: model changes only require job-agent settings set ops.reviewers '<JSON list>'.
+# This replaces the entire list; preview first, then repeat with --confirm.
+# Keep other entries from settings show ops.reviewers when replacing Gemini's model.
+# Example Gemini change: model: gemini-3.8-flash-high -> model: other-model
+# (other-model must be available to the authenticated account).
 # ops:
-#   cross_reviewer:
-#     enabled: false
-#     command: []  # absolute agy-ask path, argv only
+#   review_login: ''  # empty resolves the authenticated gh user
+#   reviewers:
+#     - name: general
+#       lane: general
+#       command: [codex, exec, --skip-git-repo-check, --sandbox, read-only]
+#       model: ''  # use the tool default
+#       model_arg: [-m, '{model}']
+#       prompt_mode: arg
+#       timeout_minutes: 15
+#       required: true
+#       enabled: true
+#     - name: security
+#       lane: security
+#       command: [codex, exec, --skip-git-repo-check, --sandbox, read-only]
+#       model: ''
+#       model_arg: [-m, '{model}']
+#       prompt_mode: arg
+#       timeout_minutes: 15
+#       required: true
+#       enabled: true
+#     - name: gemini
+#       lane: cross
+#       command: [~/.local/bin/agy-ask]
+#       model: gemini-3.8-flash-high
+#       model_arg: env:AGY_ASK_MODEL
+#       prompt_mode: dir_arg
+#       timeout_minutes: 15
+#       required: true
+#       enabled: false  # cross reviewers are off by default
+#   fixer:
+#     command: [codex, exec, --full-auto]
 #     model: ''
-#     timeout_minutes: 15
+#     model_arg: [-m, '{model}']
+#   deep_fixer:  # existing deep-recovery budgets and escalation remain unchanged
+#     command: [codex, exec, --full-auto, -c, 'model_reasoning_effort="xhigh"']
+#     model: ''
+#     model_arg: [-m, '{model}']
+# Legacy reviewer/cross_reviewer are converted on read; settings show uses the new list.

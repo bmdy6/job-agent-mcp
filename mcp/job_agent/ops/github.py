@@ -148,7 +148,8 @@ def merge_gate(pr, evidence, options):
         return False,'incomplete_files'
     high_risk=any(protected(p,options.protected_paths) for f in files
                   for p in (f['filename'],f.get('previous_filename',f['filename'])))
-    if high_risk and (options.gate.mode!='local' or not options.cross_reviewer.enabled):
+    required_lanes={r.lane for r in options.reviewers if r.enabled and r.required}
+    if high_risk and (options.gate.mode!='local' or not {'general','security','cross'} <= required_lanes):
         return False,'protected_path'
     size=sum(f.get('additions',0)+f.get('deletions',0) for f in files)
     if size>options.max_changed_lines or pr.get('additions',0)+pr.get('deletions',0)!=size:
@@ -164,8 +165,8 @@ def merge_gate(pr, evidence, options):
         local = [s for s in statuses.get('statuses', []) if s.get('context') == 'job-agent/local-ci']
         if not local: return False, 'missing_ci'
         latest_status = max(local, key=lambda s: s.get('id', 0))
-        if (latest_status.get('state') != 'success' or not options.reviewer.login
-                or latest_status.get('creator', {}).get('login') != options.reviewer.login):
+        if (latest_status.get('state') != 'success' or not options.review_login
+                or latest_status.get('creator', {}).get('login') != options.review_login):
             return False, 'ci_not_green'
     else:
         # Keep latest check for each context; all contexts must pass, even optional ones.
@@ -202,22 +203,26 @@ def merge_gate(pr, evidence, options):
             latest_reviews[r['user']['login']]=r
     if any(r['state']=='CHANGES_REQUESTED' for r in latest_reviews.values()): return False,'changes_requested'
     if options.gate.mode == 'local':
-        for lane in ('general', 'security', *(('cross',) if options.cross_reviewer.enabled else ())):
+        for reviewer in options.reviewers:
+            if not reviewer.enabled: continue
+            lane = reviewer.lane
             try:
-                policy = policy_id(options, lane)
+                policy = policy_id(options, reviewer)
             except (OSError, ValueError):
                 return False, 'review_policy_unavailable'
-            result = review_latest(comments, options.reviewer.login, lane, policy, head=head['sha'], base=base)
-            name = 'model' if lane == 'general' else lane
+            result = review_latest(comments, options.review_login, lane, policy, head=head['sha'], base=base, reviewer=reviewer.name)
+            name = 'model' if reviewer.name == 'general' else reviewer.name
             if result is None:
                 return False, 'missing_' + name + '_review'
             if any(f['path'] not in paths for f in result['findings']):
                 return False, 'invalid_' + name + '_review'
             if any(important(f) for f in result['findings']):
                 return False, 'blocking_' + name + '_review'
+            if result['status'] == 'skipped' and reviewer.required:
+                return False, 'missing_' + name + '_review'
         return True, 'ready'
     results=[review_result(c.get('body',''),head['sha'],base) for c in comments
-             if (c.get('user',{}).get('login') == options.reviewer.login and bool(options.reviewer.login)
+             if (c.get('user',{}).get('login') == options.review_login and bool(options.review_login)
                  if options.gate.mode == 'local' else
                  c.get('user',{}).get('login')==options.review_bot and c.get('user',{}).get('type')=='Bot')]
     results=[r for r in results if r is not None]

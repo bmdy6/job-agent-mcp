@@ -426,7 +426,8 @@ print(json.dumps([out] if '--slurp' in args else out))
         self.config.ops.gate.mode='local'
         reviewer=self.home/'reviewer.py'
         reviewer.write_text('import sys\nassert sys.stdin.read()==""\nassert "UNTRUSTED GIT DIFF" in sys.argv[1]\nprint(dict(findings=[]).__repr__().replace(chr(39),chr(34)))\n')
-        self.config.ops.reviewer.command=[sys.executable,str(reviewer)]
+        for entry in self.config.ops.reviewers:
+            entry.command=[sys.executable,str(reviewer)]
         local=LocalChecks(GitHub('owner/repo'),self.config.ops)
         def local_run(command,**kw):
             if command[0]=='git':
@@ -464,7 +465,7 @@ print(json.dumps([out] if '--slurp' in args else out))
         self.assertEqual((self.home/'runtime/current').resolve().name,MERGE[:12])
         self.assertEqual(deployment_health(self.home),'healthy')
         self.store.save_run('monitor',{'platforms':{'boss':{'count':0,'last_success_at':clock+500}}})
-        c.verify(clock+603)
+        c.verify(item['verify_at']+1)
         self.assertEqual(item['phase'],'resolved')
         self.assertEqual(len(json.loads(ghstate.read_text())['issues']),1)
         self.assertEqual(self.store.schema_version,7)

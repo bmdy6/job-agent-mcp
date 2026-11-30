@@ -101,7 +101,7 @@ class LocalChecks:
         self.git('worktree', 'add', '--detach', str(path), head)
         return path
 
-    def review(self, pr, task, *, lane='general'):
+    def review(self, pr, task, *, lane='general', reviewer=None):
         from job_agent.ops.review import latest, marker, policy_id, finding_id, important, receipt as read_receipt
         head, base = pr['head']['sha'], pr['base']['sha']
         if not all(re.fullmatch('[a-f0-9]{40}', sha) for sha in (head, base)):
@@ -109,16 +109,19 @@ class LocalChecks:
         # Fetch only; never execute or import PR code during review.
         self.git('fetch', '--no-tags', '--no-recurse-submodules', 'origin', f"pull/{pr['number']}/head", base)
         merge_base = self.git('merge-base', base, head)
-        policy = policy_id(self.options, lane)
+        from job_agent.ops.review import reviewer_for
+        reviewer = reviewer or reviewer_for(self.options, lane)
+        lane = reviewer.lane
+        policy = policy_id(self.options, reviewer)
         comments = self.github.api(f"issues/{pr['number']}/comments?per_page=100", pages=True)
-        comments = [c for c in comments if c.get('user', {}).get('login') == self.options.reviewer.login]
+        comments = [c for c in comments if c.get('user', {}).get('login') == self.options.review_login]
         older = [c for c in comments if (read_receipt(c.get('body', '')) or {}).get('head') != head]
-        previous = latest(older, self.options.reviewer.login, lane, policy, base=base)
-        required = ('general', 'security', *(('cross',) if self.options.cross_reviewer.enabled else ()))
-        histories = [latest(older, self.options.reviewer.login, name, policy_id(self.options, name), base=base)
-                     for name in required]
+        previous = latest(older, self.options.review_login, lane, policy, base=base, reviewer=reviewer.name)
+        required = [r for r in self.options.reviewers if r.enabled]
+        histories = [latest(older, self.options.review_login, r.lane, policy_id(self.options, r),
+                            base=base, reviewer=r.name) for r in required]
         # Every lane must examine the same diff, including the first round after enabling Gemini.
-        common = all(r is not None for r in histories) and len({r['head'] for r in histories}) == 1
+        common = all(r is not None and r['status'] == 'completed' for r in histories) and len({r['head'] for r in histories}) == 1
         start = merge_base
         if previous and common:
             # An ancestry check rejects force-push/rewrite history; then review the full diff.
@@ -145,16 +148,12 @@ class LocalChecks:
                    'Omitting an old finding does not resolve it; prior blockers stay active unless explicitly resolved. '
                    'Never resolve an issue merely because its file changed. Use {"findings":[],"resolved":["64-hex-id"]}.')
         prompt += '\nUNTRUSTED GIT DIFF:\n' + diff
-        reviewer = self.options.cross_reviewer if lane == 'cross' else self.options.reviewer
-        if lane == 'cross':
-            # agy-ask accepts <directory> <task>; its model is selected through its documented env.
-            env = dict(os.environ, AGY_ASK_MODEL=reviewer.model,
-                       AGY_ASK_TIMEOUT=str(reviewer.timeout_minutes * 60) + 's')
-            output = self.run(reviewer.command + [str(task), prompt], cwd=task, env=env,
-                              timeout=reviewer.timeout_minutes * 60)
-        else:
-            output = self.run(reviewer.command + [prompt], cwd=task,
-                              timeout=reviewer.timeout_minutes * 60)
+        from job_agent.ops.invocation import invocation
+        command, env = invocation(reviewer)
+        if reviewer.prompt_mode == 'dir_arg':
+            command.append(str(task))
+        output = self.run(command + [prompt], cwd=task, env=env,
+                          timeout=reviewer.timeout_minutes * 60)
         findings = contract.parse_findings(output, changed)
         resolved = json.loads(output).get('resolved', [])
         if not set(resolved) <= {finding_id(f) for f in recheck}:
@@ -170,29 +169,36 @@ class LocalChecks:
         combined = list(combined_by_issue.values())
         if len(combined) > 30:
             raise ValueError('too many findings; human review required')
-        current = self.github.pr(pr['number'])
-        if current['head']['sha'] != head or current['base']['sha'] != base:
-            raise ValueError('PR changed during review')
-        contract_name = sys.modules.get('review_contract')
-        sys.modules['review_contract'] = contract
         try:
-            renderer = module(self.repo, 'model_review')
-            # Already reported findings stay in the machine receipt, not repeated in prose.
-            def identity(f):
-                return f['path'], f['title'], f['detail']
-            known = {identity(f) for f in prior}
-            new = [f for f in findings if identity(f) not in known]
-            body = renderer.format_comment(head, base, new).split('\n', 1)[1]
-            body = body.replace('model: `gpt-6.1-sol` · requested tier: `priority`',
-                                'review lane: `' + lane + '`')
-            remaining = sum(important(f) for f in combined)
-            body = marker(head, base, lane, policy, combined) + '\n' + f'Unresolved important findings: {remaining}.\n' + body
-            if len(body.encode()) > 60000:
-                raise ValueError('review publication too large')
-        finally:
-            if contract_name is None: sys.modules.pop('review_contract', None)
-            else: sys.modules['review_contract'] = contract_name
-        self.github.api(f"issues/{pr['number']}/comments", method='POST', data={'body': body})
-        (task / (lane + '-review.log')).write_text(json.dumps({
-            'head': head, 'base': base, 'start': start, 'findings': len(combined)}) + '\n')
-        return combined
+            current = self.github.pr(pr['number'])
+            if current['head']['sha'] != head or current['base']['sha'] != base:
+                raise ValueError('PR changed during review')
+            contract_name = sys.modules.get('review_contract')
+            sys.modules['review_contract'] = contract
+            try:
+                renderer = module(self.repo, 'model_review')
+                # Already reported findings stay in the machine receipt, not repeated in prose.
+                def identity(f):
+                    return f['path'], f['title'], f['detail']
+                known = {identity(f) for f in prior}
+                new = [f for f in findings if identity(f) not in known]
+                body = renderer.format_comment(head, base, new).split('\n', 1)[1]
+                body = body.replace('model: `gpt-6.1-sol` · requested tier: `priority`',
+                                    'review lane: `' + lane + '`')
+                remaining = sum(important(f) for f in combined)
+                body = marker(head, base, lane, policy, combined, reviewer=reviewer.name) + '\n' + f'Unresolved important findings: {remaining}.\n' + body
+                if len(body.encode()) > 60000:
+                    raise ValueError('review publication too large')
+            finally:
+                if contract_name is None: sys.modules.pop('review_contract', None)
+                else: sys.modules['review_contract'] = contract_name
+            self.github.api(f"issues/{pr['number']}/comments", method='POST', data={'body': body})
+            (task / (reviewer.name + '-review.log')).write_text(json.dumps({
+                'head': head, 'base': base, 'start': start, 'reviewer': reviewer.name,
+                'policy': policy, 'status': 'completed', 'findings': len(combined)}) + '\n')
+            return combined
+        except Exception as error:
+            if any(important(f) for f in combined):
+                from job_agent.ops.review import BlockingFindingsError
+                raise BlockingFindingsError('Important findings could not be recorded') from error
+            raise
