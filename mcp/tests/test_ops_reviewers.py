@@ -218,3 +218,39 @@ print(json.dumps({'findings': []}))
         self.c.poll_prs(AT)
         self.assertEqual(self.c.data['local_prs']['17']['grok_review'], 'failed')
         self.assertFalse(self.c.current_gate(self.pr)[0])
+
+    def test_optional_valid_important_survives_combination_and_resolution_errors(self):
+        import json
+        from job_agent.ops.local import LocalChecks
+        from job_agent.ops.review import marker, policy_id
+        from test_auto_ops import AT, BASE
+        self.configure()
+        r = self.config.ops.reviewers[-1]
+        for kind in ('combined_limit', 'resolution_scope'):
+            with self.subTest(kind=kind):
+                self.comments.clear()
+                self.c.data['local_prs'] = {}
+                prior = [dict(priority=3, category='nit', path='example.py', line=i+1,
+                              title=f'old nit {i}', detail='nonblocking old finding') for i in range(30)]
+                self.comments.append({'body': marker('e'*40, BASE, r.lane, policy_id(self.config.ops, r),
+                    prior, reviewer=r.name), 'user': {'login': 'owner'}})
+                new = dict(priority=2, category='important', path='example.py', line=1,
+                           title='new blocker', detail='must never disappear on a later validation error')
+                payload = {'findings': [new]}
+                if kind == 'resolution_scope': payload['resolved'] = ['0'*64]
+                for entry in self.config.ops.reviewers: entry.command = [entry.name]
+                # Refresh prior policy after command selection.
+                self.comments[0]['body'] = marker('e'*40, BASE, r.lane, policy_id(self.config.ops, r), prior, reviewer=r.name)
+                def runner(command, **kw):
+                    if command[0] == 'git':
+                        if '--name-only' in command: return 'example.py\0'
+                        if 'diff' in command: return 'diff --git a/example.py b/example.py\n+pass\n'
+                        if 'merge-base' in command: return BASE
+                        return ''
+                    return json.dumps(payload if command[0] == 'grok' else {'findings': []})
+                checks = LocalChecks(self.gh, self.config.ops, runner=runner)
+                checks.ci = self.local.ci
+                self.c.local_checks = checks
+                self.c.poll_prs(AT)
+                self.assertEqual(self.c.data['local_prs']['17']['grok_review'], 'failed')
+                self.assertFalse(self.c.current_gate(self.pr)[0])

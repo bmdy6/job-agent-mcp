@@ -155,21 +155,22 @@ class LocalChecks:
         output = self.run(command + [prompt], cwd=task, env=env,
                           timeout=reviewer.timeout_minutes * 60)
         findings = contract.parse_findings(output, changed)
-        resolved = json.loads(output).get('resolved', [])
-        if not set(resolved) <= {finding_id(f) for f in recheck}:
-            raise ValueError('resolution outside changed prior findings')
-        carried = [f for f in prior if f['path'] in paths and finding_id(f) not in resolved]
-        combined_by_issue = {finding_id(f): f for f in carried}
-        for f in findings:
-            key = finding_id(f)
-            old = combined_by_issue.get(key)
-            # A new nit cannot downgrade an unresolved important finding.
-            if old is None or not important(old) or important(f):
-                combined_by_issue[key] = f
-        combined = list(combined_by_issue.values())
-        if len(combined) > 30:
-            raise ValueError('too many findings; human review required')
+        has_blockers=any(important(f) for f in findings + prior)
         try:
+            resolved = json.loads(output).get('resolved', [])
+            if not set(resolved) <= {finding_id(f) for f in recheck}:
+                raise ValueError('resolution outside changed prior findings')
+            carried = [f for f in prior if f['path'] in paths and finding_id(f) not in resolved]
+            combined_by_issue = {finding_id(f): f for f in carried}
+            for f in findings:
+                key = finding_id(f)
+                old = combined_by_issue.get(key)
+                # A new nit cannot downgrade an unresolved important finding.
+                if old is None or not important(old) or important(f):
+                    combined_by_issue[key] = f
+            combined = list(combined_by_issue.values())
+            if len(combined) > 30:
+                raise ValueError('too many findings; human review required')
             current = self.github.pr(pr['number'])
             if current['head']['sha'] != head or current['base']['sha'] != base:
                 raise ValueError('PR changed during review')
@@ -198,7 +199,7 @@ class LocalChecks:
                 'policy': policy, 'status': 'completed', 'findings': len(combined)}) + '\n')
             return combined
         except Exception as error:
-            if any(important(f) for f in combined):
+            if has_blockers:
                 from job_agent.ops.review import BlockingFindingsError
                 raise BlockingFindingsError('Important findings could not be recorded') from error
             raise
