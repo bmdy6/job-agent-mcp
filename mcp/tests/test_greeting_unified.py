@@ -108,7 +108,18 @@ class DefaultSyncTests(unittest.TestCase):
         self.assertIn(((site.SAVE,),{}),page.click.call_args_list)
     def test_51job_unsupported_never_writes_or_sends(self):
         from job_agent.service.greeting_sync import sync_default_greeting
-        self.assertFalse(sync_default_greeting('51job',True)['supported'])
+        from unittest.mock import patch
+        for confirm in (False, True):
+            with self.subTest(confirm=confirm), \
+                    patch('job_agent.service.greeting_sync.load_config',
+                          side_effect=AssertionError('Unsupported sync must not access config')), \
+                    patch('job_agent.browser.ego.EgoBrowser') as browser:
+                result = sync_default_greeting('51job', confirm)
+                self.assertFalse(result['supported'])
+                self.assertFalse(result['changed'])
+                self.assertIn('二维码', result['reason'])
+                self.assertIn('docs/greetings.md', result['reason'])
+                browser.assert_not_called()
     def test_51job_message_mode_rejected_before_application(self):
         from job_agent.platforms.job51.apply import Job51Adapter
         from job_agent.platforms.job51.pages import NotStarted
