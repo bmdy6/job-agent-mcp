@@ -101,7 +101,9 @@ class MonitorConfigConsumerTests(unittest.TestCase):
         self.assertEqual(full.llm, monitor.llm)
         self.data['collect'] = {'future_collection_option': True}
         self.data['engine']['future_delivery_option'] = True
-        self.data['engine']['platforms']['boss']['future_delivery_option'] = True; self.save()
+        self.data['engine']['platforms']['boss']['future_delivery_option'] = True
+        self.data['engine']['platforms']['boss']['expected_account_type_override'] = 'student'
+        self.save()
         self.assertEqual(load_settings()[0].llm, monitor.llm)
         self.assertIn('future_collection_option', (self.home/'config.yaml').read_text())
         (self.home/'daily.yaml').write_text('llm: {budget: {daily_calls: 10}}\n')
@@ -123,6 +125,31 @@ class MonitorConfigConsumerTests(unittest.TestCase):
             full, monitor = load_config(), load_settings()[0]
             for purpose in ('reply_classification', 'draft_reply'):
                 self.assertEqual(resolve_model(full, purpose), resolve_model(monitor, purpose))
+
+    def test_shared_identity_and_timezone_typos_fail_before_defaults(self):
+        for section, expected in (
+            ({'platforms': {'boss': {'expected_account_typ': 'professional'}}}, 'expected_account_type'),
+            ({'timezon': 'UTC'}, 'timezone'),
+        ):
+            with self.subTest(section=section):
+                (self.home/'config.yaml').write_text(yaml.safe_dump({'engine': section}))
+                with self.assertRaisesRegex(ValueError, expected):
+                    load_settings()
+
+    def test_unused_daily_extension_cannot_block_monitor(self):
+        self.data['collect'] = False
+        self.save()
+        for extension in (
+            'collect: {refresh_daily: true}\n',
+            'daily: {enabled: true}\n'
+            'engine: {cooldown: {days: 4}, future_delivery_option: true}\n'
+            'future_daily_section: {enabled: true}\n',
+        ):
+            with self.subTest(extension=extension):
+                (self.home/'daily.yaml').write_text(extension)
+                cfg, _ = load_settings()
+                self.assertEqual(cfg.engine.platforms['boss'].expected_account_type, 'professional')
+                self.assertEqual(cfg.engine.timezone, 'UTC')
 
     def test_classification_cap_claim_before_network_and_unknown_no_replay(self):
         cfg = load_settings()[0]
