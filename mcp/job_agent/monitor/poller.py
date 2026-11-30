@@ -8,6 +8,7 @@ import fcntl
 import os
 import time
 import logging
+import sqlite3
 from job_agent.browser.base import Browser, SpaceUnavailable
 from job_agent.platforms.base import ReplySource
 from job_agent.config import job_agent_home
@@ -38,27 +39,33 @@ class Monitor:
                      stage=stage, reason_code=reason_code or kind)
         if increment or not state.get('last_failure_at'):
             state['last_failure_at'] = time.time()
-        action = None
-        requires_account_action = account_reason(platform, state['reason_code'])
-        channels = self.config.notify.channels
-        has_telegram = any(channel.enabled and channel.type == 'telegram' for channel in channels.values())
-        if self.config.notify.enabled and requires_account_action and has_telegram:
-            action = account_action(self.config, self.store, platform, state['reason_code'],
-                                    impact='机器人暂时无法读取该平台的新 HR 消息。',
-                                    space=self.settings.task_space_name, at=state['last_failure_at'])
         key = stage + ':' + state['reason_code']
         receipts = state.setdefault('reason_notified', {})
         # Migrate old coarse receipts without repeating the same generic alert.
-        if not receipts and state.get('notified') and 'stage' not in state.get('last_failure', {}):
+        migrated = not receipts and state.get('notified') and 'stage' not in state.get('last_failure', {})
+        if migrated:
             receipts[key] = list(state['notified'])
-            if action:
-                receipts[action[0]] = [name for name in state['notified']
-                                       if name in channels and channels[name].type == 'telegram']
         state['notified'] = receipts.setdefault(key, [])
         state['last_failure'] = dict(stage=stage, reason_code=state['reason_code'], at=state['last_failure_at'])
         self._save()
         if not self.config.notify.enabled:
             return
+
+        action = None
+        requires_account_action = account_reason(platform, state['reason_code'])
+        channels = self.config.notify.channels
+        has_telegram = any(channel.enabled and channel.type == 'telegram' for channel in channels.values())
+        if requires_account_action and has_telegram:
+            try:
+                action = account_action(self.config, self.store, platform, state['reason_code'],
+                                        impact='机器人暂时无法读取该平台的新 HR 消息。',
+                                        space=self.settings.task_space_name, at=state['last_failure_at'])
+            except (OSError, sqlite3.Error):
+                logging.getLogger(__name__).warning('account alert registration unavailable platform=%s', platform)
+            if migrated and action:
+                receipts[action[0]] = [name for name in state['notified']
+                                       if name in channels and channels[name].type == 'telegram']
+                self._save()
         below_threshold = kind == 'fetch' and state['count'] < self.settings.for_platform(platform).failure_threshold
         for name, channel in channels.items():
             if not channel.enabled:

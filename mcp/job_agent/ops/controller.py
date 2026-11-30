@@ -3,9 +3,11 @@ from contextlib import contextmanager, nullcontext
 from datetime import datetime
 import fcntl
 import json
+import logging
 import os
 from pathlib import Path
 import re
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -271,20 +273,31 @@ class Controller:
                 self.fail(item,at,'recurrence')
                 item['reopen_issue']=True
                 item['issue_closed']=False
-            if amount and item['owner']=='user':
+            pending_notice = item.get('pending_account_notice_at')
+            if item['owner'] != 'user' or (not amount and pending_notice is None):
+                continue
+            if not self.config.notify.enabled:
+                continue
+            observed = f.get('last_seen', at) if amount else pending_notice
+            try:
                 action = account_action(self.config, self.store, safe['platform'], safe['reason_code'],
                                         impact='该平台的自动操作已遇到账号问题，可能暂停或跳过。',
-                                        at=f.get('last_seen', at))
-                if action:
-                    key, title, body = action
-                elif account_reason(safe['platform'], safe['reason_code']):
-                    continue  # The self-check may replay an incident verified as recovered.
-                else:
-                    label = PLATFORM_LABELS.get(safe['platform'], 'job-agent 运维')
-                    key, title = safe['fingerprint'], f'需要你处理｜{label}：运维异常'
-                    body = (f"影响：该平台或功能的最近一次运行出现异常。\n原因码：{safe['reason_code']}"
-                            f"\n你要做：打开工作台的运维记录，按原因码确认受影响的任务。\n运维记录：{self.issue_link(item)}")
-                self.notify('user:'+key, body, title=title)
+                                        at=observed)
+            except (OSError, sqlite3.Error):
+                item['pending_account_notice_at'] = observed
+                logging.getLogger(__name__).warning('account alert registration unavailable platform=%s', safe['platform'])
+                continue
+            item.pop('pending_account_notice_at', None)
+            if action:
+                key, title, body = action
+            elif account_reason(safe['platform'], safe['reason_code']):
+                continue  # The self-check may replay an incident verified as recovered.
+            else:
+                label = PLATFORM_LABELS.get(safe['platform'], 'job-agent 运维')
+                key, title = safe['fingerprint'], f'需要你处理｜{label}：运维异常'
+                body = (f"影响：该平台或功能的最近一次运行出现异常。\n原因码：{safe['reason_code']}"
+                        f"\n你要做：打开工作台的运维记录，按原因码确认受影响的任务。\n运维记录：{self.issue_link(item)}")
+            self.notify('user:'+key, body, title=title)
         self.persist()
 
     def assign_issues(self,*,create=True):

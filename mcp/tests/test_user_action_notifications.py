@@ -586,3 +586,118 @@ class UserActionNotificationTests(unittest.TestCase):
             self.assertEqual(transport.call_count, 2)
             self.assertEqual(transport.call_args.args[0].type, 'webhook')
             self.assertEqual(transport.call_args.args[1], 'job-agent 监听告警')
+
+    def test_monitor_persists_failure_when_account_alert_registration_fails(self):
+        import sqlite3
+
+        from job_agent.browser.base import FakeBrowser
+        from test_monitor import Source
+
+        class LoginRequired(RuntimeError):
+            code = 'login_required'
+
+        for error in (TimeoutError('fixture busy'), sqlite3.OperationalError('fixture projection write')):
+            with self.subTest(error=type(error).__name__), TemporaryDirectory() as home, \
+                    patch.dict(os.environ, JOB_AGENT_HOME=home), Store(Path(home)/'jobs.sqlite3') as store, \
+                    patch('job_agent.notify.send_one', return_value={'success': True}) as transport:
+                config = Settings(notify={'enabled': True, 'channels': {
+                    'tg': {'type': 'telegram', 'enabled': True, 'chat_id': 'test'},
+                    'hook': {'type': 'webhook', 'enabled': True, 'url_env': 'TEST_WEBHOOK'},
+                }})
+                blocked = Source('boss', error=LoginRequired())
+                healthy = Source('liepin')
+                monitor = Monitor(FakeBrowser(), [blocked, healthy], store, config)
+
+                save_run = store.save_run
+                def store_projection(kind, *args, **kwargs):
+                    if kind == 'ops_account_recovery:boss':
+                        raise error
+                    return save_run(kind, *args, **kwargs)
+
+                failure = (patch('job_agent.user_action._sender_lock', side_effect=error)
+                           if isinstance(error, TimeoutError) else
+                           patch.object(store, 'save_run', side_effect=store_projection))
+                with failure:
+                    result = monitor.poll_once()
+                self.assertEqual(result['platforms']['boss']['status'], 'login_required')
+                self.assertEqual(result['platforms']['liepin']['status'], 'ok')
+                persisted = store.monitor_state()['boss']
+                self.assertEqual(persisted['count'], 1)
+                self.assertEqual(persisted['last_failure']['reason_code'], 'login_required')
+                transport.assert_called_once()
+                self.assertEqual(transport.call_args.args[0].type, 'webhook')
+
+                transport.reset_mock()
+                monitor.poll_once()
+                self.assertEqual(len(blocked.calls), 1)
+                transport.assert_called_once()
+                self.assertEqual(transport.call_args.args[0].type, 'telegram')
+
+    def test_safety_keeps_webhook_and_pause_when_telegram_registration_fails(self):
+        import sqlite3
+
+        from job_agent.platforms.session import SessionResult
+        from job_agent.service.safety import PlatformSafety
+
+        original_save = Store.save_run
+        for error in (TimeoutError('fixture busy'), sqlite3.OperationalError('fixture projection write')):
+            with self.subTest(error=type(error).__name__), TemporaryDirectory() as home, \
+                    patch.dict(os.environ, JOB_AGENT_HOME=home), Store(Path(home)/'jobs.sqlite3') as store, \
+                    patch('job_agent.notify.send_one', return_value={'success': True}) as transport:
+                config = Settings(notify={'enabled': True, 'channels': {
+                    'tg': {'type': 'telegram', 'enabled': True, 'chat_id': 'test'},
+                    'hook': {'type': 'webhook', 'enabled': True, 'url_env': 'TEST_WEBHOOK'},
+                }})
+                safety = PlatformSafety(None, store, config,
+                    check=lambda *_args: SessionResult('boss', False, 'risk_control'))
+
+                def store_projection(db, kind, *args, **kwargs):
+                    if kind == 'ops_account_recovery:boss':
+                        raise error
+                    return original_save(db, kind, *args, **kwargs)
+
+                failure = (patch('job_agent.user_action._sender_lock', side_effect=error)
+                           if isinstance(error, TimeoutError) else
+                           patch.object(Store, 'save_run', new=store_projection))
+                with failure:
+                    self.assertFalse(safety.inspect('boss').ok)
+                self.assertEqual(store.paused_platforms()['boss'], 'risk_control')
+                self.assertIn('boss', safety.alert_failed)
+                transport.assert_called_once()
+                self.assertEqual(transport.call_args.args[0].type, 'webhook')
+                self.assertEqual(transport.call_args.args[1], 'job-agent 平台检查')
+
+    def test_monitor_core_state_store_failure_is_not_treated_as_an_alert_error(self):
+        import sqlite3
+
+        from job_agent.browser.base import FakeBrowser
+        from test_monitor import Source
+
+        with TemporaryDirectory() as home, patch.dict(os.environ, JOB_AGENT_HOME=home), \
+                Store(Path(home)/'jobs.sqlite3') as store:
+            monitor = Monitor(FakeBrowser(), [Source('boss')], store, Settings())
+            with patch.object(store, 'save_monitor_state', side_effect=sqlite3.OperationalError('fixture core write')):
+                with self.assertRaisesRegex(sqlite3.OperationalError, 'fixture core write'):
+                    monitor.poll_once()
+
+    def test_ops_ledger_survives_account_registration_failure_and_retries_notice(self):
+        with TemporaryDirectory() as home, patch.dict(os.environ, JOB_AGENT_HOME=home), \
+                Store(Path(home)/'jobs.sqlite3') as store, \
+                patch('job_agent.notify.channel_identity', return_value='fixture'), \
+                patch('job_agent.notify._attempts', return_value={'success': True}) as transport:
+            config = Settings(notify={'enabled': True, 'telegram_topics': ['user_action'],
+                'channels': {'tg': {'type': 'telegram', 'enabled': True, 'chat_id': 'test'}}})
+            at = time.time()
+            finding = dict(problem('boss', 'login_required', 'mcp/job_agent/monitor/poller.py', user=True),
+                           source_window='fixture-window', last_seen=at)
+            controller = Controller(store, config, home, github=Mock())
+            with patch('job_agent.user_action._sender_lock', side_effect=TimeoutError('fixture busy')):
+                controller.discover(dict(problems=[finding], run_id='first'), at)
+            self.assertFalse(store.notifications(pending=True))
+
+            restarted = Controller(store, config, home, github=Mock())
+            self.assertEqual(restarted.data['items'][finding['fingerprint']]['count'], 1)
+            restarted.discover(dict(problems=[finding], run_id='later-ops-report'), at+1)
+            drain(store, config)
+            transport.assert_called_once()
+            self.assertEqual(restarted.data['items'][finding['fingerprint']]['count'], 1)

@@ -1,5 +1,6 @@
 """Session skips, durable risk pause, and explicit login-guarded resume."""
 import logging
+import sqlite3
 from job_agent.platforms.session import check_session
 from job_agent.engine.rate import RateDeferred
 from job_agent.store.automation import AutomationRepository
@@ -21,12 +22,17 @@ def telegram_alert(config,platform,reason,space_name=None):
     if canonical and 'telegram' in types:
         from job_agent.store import Store
         impact = '该平台的自动操作已暂停。' if canonical in PAUSE_REASONS else '本轮需要该账号的自动操作已跳过。'
-        with Store() as store:
-            action = account_action(config, store, platform, reason, space=space, impact=impact)
-        if action:
-            key, title, text = action
-            telegram_ok = notify_once(config, key, title, text, platform=platform, daily=True,
-                                      topic='user_action', channel_type='telegram')
+        try:
+            with Store() as store:
+                action = account_action(config, store, platform, reason, space=space, impact=impact)
+        except (OSError, sqlite3.Error):
+            logging.getLogger(__name__).warning('account alert registration unavailable platform=%s', platform)
+            telegram_ok = False
+        else:
+            if action:
+                key, title, text = action
+                telegram_ok = notify_once(config, key, title, text, platform=platform, daily=True,
+                                          topic='user_action', channel_type='telegram')
     if canonical and 'webhook' not in types:
         return telegram_ok
 
