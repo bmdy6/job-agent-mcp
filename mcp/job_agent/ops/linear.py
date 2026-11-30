@@ -130,7 +130,7 @@ def sync(controller, at, *, client=None):
         fingerprint = row['fingerprint']
         item = items[fingerprint]
         receipt = item.get('linear_sync', {})
-        if row['status'] == 'ignored' or (row['status'] == 'resolved' and not receipt):
+        if row['status'] in incidents.TERMINAL and not receipt:
             continue
         if receipt.get('target', target) != target or receipt.get('retry_at', 0) > at:
             continue

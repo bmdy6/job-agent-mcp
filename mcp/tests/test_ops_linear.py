@@ -142,6 +142,21 @@ class LinearTests(unittest.TestCase):
         sync(controller, AT, client=client)
         client.find.assert_not_called()
 
+    def test_published_incident_updates_to_ignored(self):
+        self.enable()
+        controller = self.control()
+        item = self.item(controller)
+        client = Mock()
+        client.find.return_value = None
+        sync(controller, AT, client=client)
+        ident, body = client.create.call_args.args[1:]
+        client.find.return_value = {'id': ident, 'body': body, 'archivedAt': None}
+        item['phase'] = 'ignored'
+        sync(controller, AT + 1, client=client)
+        client.create.assert_called_once()
+        self.assertEqual(client.update.call_args.args[0], ident)
+        self.assertIn('ignored', client.update.call_args.args[1])
+
     def test_retry_cooldown_and_changed_target_do_not_duplicate(self):
         self.enable()
         controller = self.control()
