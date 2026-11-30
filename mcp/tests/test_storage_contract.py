@@ -182,3 +182,30 @@ finally:
                 with self.assertRaises(OSError):
                     asyncio.run(mcp.call_tool('status', {}))
                 tool.assert_not_called()
+
+    def test_bootstrap_partial_record_blocks_later_dispatch(self):
+        from job_agent.store.connections import BootstrapAudit
+        from job_agent.server import mcp
+        from job_agent.service import read_tools
+        journal = BootstrapAudit()
+        real_write = os.write
+        writes = 0
+        def partial_then_full(fd, data):
+            nonlocal writes
+            writes += 1
+            if writes == 1:
+                return real_write(fd, data[:8])
+            raise OSError('synthetic disk full')
+        try:
+            with patch('job_agent.store.connections.os.write', side_effect=partial_then_full):
+                with self.assertRaises(OSError):
+                    journal.append_event({'time':'synthetic','tool':'status'})
+        finally:
+            journal.close()
+        path = self.home/'logs/mcp-activity.jsonl'
+        fragment = path.read_bytes()
+        with patch.object(read_tools, 'status') as tool:
+            with self.assertRaisesRegex(OSError, 'incomplete'):
+                asyncio.run(mcp.call_tool('status', {}))
+            tool.assert_not_called()
+        self.assertEqual(path.read_bytes(), fragment)

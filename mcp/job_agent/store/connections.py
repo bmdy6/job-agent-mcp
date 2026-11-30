@@ -70,7 +70,7 @@ class BootstrapAudit:
         logs = home/'logs'
         logs.mkdir(exist_ok=True, mode=0o700)
         self.fd = os.open(logs/'mcp-activity.jsonl',
-                          os.O_APPEND | os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+                          os.O_APPEND | os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
         try:
             if not stat.S_ISREG(os.fstat(self.fd).st_mode):
                 raise OSError('Audit journal must be a regular file')
@@ -92,6 +92,9 @@ class BootstrapAudit:
         data = (json.dumps(record, ensure_ascii=False, allow_nan=False)+'\n').encode('utf-8')
         fcntl.flock(self.fd, fcntl.LOCK_EX)
         try:
+            size = os.fstat(self.fd).st_size
+            if size and os.pread(self.fd, 1, size-1) != b'\n':
+                raise OSError('Audit journal has an incomplete trailing record; preserve and inspect it locally')
             while data:
                 written = os.write(self.fd, data)
                 if written <= 0:

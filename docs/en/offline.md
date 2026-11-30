@@ -74,3 +74,5 @@ database or a business import source. Job queries still request initialization.
 Bootstrap auditing persists a started record before execution and a result with
 the same call_id afterwards. A started record without a final result means an
 unknown outcome, never success or permission to replay effects.
+An incomplete trailing record blocks later bootstrap calls; preserve and inspect
+the journal locally rather than automatically truncating unknown evidence.
