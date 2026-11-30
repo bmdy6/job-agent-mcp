@@ -3,6 +3,8 @@
 A configured attachment or an imported sent flag is not delivery evidence.
 Never edit history, requeue a job, contact a site, or clear a platform pause.
 """
+from job_agent.store.connections import read_connection
+
 from collections import Counter
 from contextlib import closing
 from datetime import date
@@ -44,7 +46,7 @@ def resume_status(*, database=None, before=None, include_jobs=False, limit=200):
     if type(limit) is not int or not 1 <= limit <= 1000:
         raise ValueError('limit must be 1..1000')
     path = Path(database) if database is not None else job_agent_home() / 'jobs.sqlite3'
-    with closing(sqlite3.connect(path.expanduser().resolve().as_uri()+'?mode=ro', uri=True, timeout=5)) as db:
+    with closing(read_connection(path)) as db:
         db.row_factory = sqlite3.Row
         db.execute('PRAGMA query_only=ON')
         db.execute('BEGIN')

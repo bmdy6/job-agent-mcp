@@ -5,32 +5,16 @@ Only the cache stores text; call rows contain bounded metrics and error codes.
 """
 from datetime import datetime
 import json
-import os
-import sqlite3
 import uuid
 from zoneinfo import ZoneInfo
 
-from job_agent.config import job_agent_home
+from job_agent.store.connections import generation_connection
 from job_agent.service.scoring import digest
 
 
 class GreetingCache:
     def __enter__(self):
-        home = job_agent_home()
-        home.mkdir(parents=True, exist_ok=True, mode=0o700)
-        path = home / 'greeting-generation.sqlite3'
-        fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
-        os.close(fd)
-        self.db = sqlite3.connect(path, timeout=5)
-        self.db.execute('CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, text TEXT, trace TEXT)')
-        self.db.execute('''CREATE TABLE IF NOT EXISTS calls (
-            id TEXT PRIMARY KEY, key TEXT NOT NULL, run_id TEXT NOT NULL, day TEXT NOT NULL,
-            model TEXT NOT NULL, status TEXT NOT NULL, prompt_tokens INTEGER, completion_tokens INTEGER,
-            total_tokens INTEGER, duration_ms INTEGER, error TEXT)''')
-        columns={r[1] for r in self.db.execute('PRAGMA table_info(calls)')}
-        if 'usage_json' not in columns:
-            self.db.execute("ALTER TABLE calls ADD COLUMN usage_json TEXT NOT NULL DEFAULT '{}'")
-        self.db.commit()
+        self.db = generation_connection()
         return self
 
     def __exit__(self, *args):

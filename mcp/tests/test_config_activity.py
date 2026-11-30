@@ -11,6 +11,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import job_agent.server as server
 from job_agent.config import load_config, job_agent_home
+from job_agent.store import Store
 
 
 class ConfigTest(unittest.TestCase):
@@ -43,6 +44,8 @@ class ConfigTest(unittest.TestCase):
 class AuditTest(unittest.IsolatedAsyncioTestCase):
     async def test_every_call_and_no_payloads(self):
         with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {'JOB_AGENT_HOME': home, 'JOB_AGENT_CALLER': 'unit'}):
+            with Store():
+                pass
             with patch.object(server.own, 'search_jobs', return_value={'items': [{'id': 'fake', 'jd': 'PRIVATE-JD'}], 'total': 1}):
                 await server.mcp.call_tool('search_jobs', {'query': 'PRIVATE-RESUME'})
             for name, args in [('start_scoring', {'job_ids': ['fake']}),
@@ -65,6 +68,8 @@ class AuditTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_unknown_caller_and_cancellation(self):
         with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {'JOB_AGENT_HOME': home}, clear=True):
+            with Store():
+                pass
             with patch.object(server.own, 'status', side_effect=asyncio.CancelledError):
                 with self.assertRaises(asyncio.CancelledError):
                     await server.mcp.call_tool('status', {})
@@ -74,8 +79,9 @@ class AuditTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_log_unavailable_prevents_tool_execution(self):
         with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {'JOB_AGENT_HOME': home}):
-            Path(home, 'activity.jsonl').mkdir()
-            with patch.object(server.own, 'search_jobs') as api:
-                with self.assertRaises(OSError):
+            with Store() as store:
+                store.connection.execute("CREATE TRIGGER audit_unavailable BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT,'audit unavailable'); END")
+            with patch.object(server.own, 'status') as api:
+                with self.assertRaises(Exception):
                     await server.mcp.call_tool('status', {})
                 api.assert_not_called()

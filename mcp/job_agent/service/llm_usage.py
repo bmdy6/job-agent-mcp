@@ -1,9 +1,10 @@
 """Private shared dispatch ledger. No prompts, messages, credentials or URLs."""
-from contextlib import closing, contextmanager
+from job_agent.store.connections import read_connection, usage_ledger as ledger
+
+from contextlib import closing
 from datetime import datetime, timedelta
 from decimal import Decimal
 import json
-import os
 import sqlite3
 import uuid
 from zoneinfo import ZoneInfo
@@ -37,20 +38,6 @@ def metrics(usage, model):
                 pricing=model.pricing.model_dump() if model.pricing else None)
 
 
-@contextmanager
-def ledger():
-    home=job_agent_home();home.mkdir(parents=True,exist_ok=True,mode=0o700)
-    path=home/'llm-usage.sqlite3'
-    fd=os.open(path,os.O_CREAT|os.O_RDWR,0o600);os.close(fd)
-    with closing(sqlite3.connect(path,timeout=10,isolation_level=None)) as db:
-        db.row_factory=sqlite3.Row
-        db.execute('''CREATE TABLE IF NOT EXISTS calls (
-            id TEXT PRIMARY KEY,run_id TEXT NOT NULL,purpose TEXT NOT NULL,day TEXT NOT NULL,
-            model TEXT NOT NULL,status TEXT NOT NULL,usage_json TEXT NOT NULL,
-            cost REAL,currency TEXT)''')
-        db.execute('CREATE INDEX IF NOT EXISTS usage_day ON calls(day,purpose)')
-        db.execute('CREATE TABLE IF NOT EXISTS alerts(day TEXT PRIMARY KEY)')
-        yield db
 
 
 def day_for(config, now=None):
@@ -136,7 +123,7 @@ def historical_rows(config, known_ids, start, end):
                              cost=value.get('cost'),currency=value.get('currency')))
     path=job_agent_home()/'greeting-generation.sqlite3'
     if path.exists():
-        with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True)) as db:
+        with closing(read_connection(path)) as db:
             db.row_factory=sqlite3.Row
             columns={r[1] for r in db.execute('PRAGMA table_info(calls)')}
             if {'day','prompt_tokens','completion_tokens','total_tokens'}<=columns:
@@ -146,7 +133,7 @@ def historical_rows(config, known_ids, start, end):
                     add('greetings',row['day'],usage)
     path=job_agent_home()/'jobs.sqlite3'
     if path.exists():
-        with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True)) as db:
+        with closing(read_connection(path)) as db:
             tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             if {'scoring_runs','scoring_items'}<=tables:
                 for created,usage in db.execute("""SELECT r.created_at,i.usage_json FROM scoring_items i
@@ -160,7 +147,7 @@ def summary(config, *, now=None):
     today=day_for(config,now);start=today-timedelta(days=6)
     path=job_agent_home()/'llm-usage.sqlite3';rows=[]
     if path.exists():
-        with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True)) as db:
+        with closing(read_connection(path)) as db:
             db.row_factory=sqlite3.Row
             rows=[dict(r) for r in db.execute('SELECT * FROM calls WHERE day>=? AND day<=?',(start.isoformat(),today.isoformat()))]
     rows.extend(historical_rows(config,{r['id'] for r in rows},start.isoformat(),today.isoformat()))

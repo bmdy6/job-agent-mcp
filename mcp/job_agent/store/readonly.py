@@ -1,7 +1,7 @@
 """Strict, consistent read-only snapshots for public projections."""
 from contextlib import contextmanager
-import sqlite3
 import json
+import sqlite3
 import uuid
 from contextlib import closing
 from job_agent.store.database import Store, default_path, SCHEMA_VERSION
@@ -10,8 +10,10 @@ from job_agent.store.database import Store, default_path, SCHEMA_VERSION
 class ReadStore(Store):
     def __init__(self):
         self.path = default_path().resolve()
-        self.connection = sqlite3.connect(self.path.as_uri()+'?mode=ro', uri=True)
-        self.connection.row_factory = sqlite3.Row
+        if not self.path.exists():
+            raise sqlite3.OperationalError('Own store requires initialization; follow the documented initialization procedure')
+        from job_agent.store.connections import read_connection
+        self.connection = read_connection(self.path)
         self.connection.execute('BEGIN')  # one consistent snapshot per tool
         try:
             if self.schema_version != SCHEMA_VERSION:

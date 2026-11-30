@@ -10,7 +10,8 @@ def read_state_file(path):
     path = Path(path)
     with Store(path.parent/'jobs.sqlite3') as store:
         if path.name == 'activity.jsonl':
-            return ''.join(json.dumps(row, ensure_ascii=False)+'\n' for row in store.events())
+            bootstrap = path.parent/'logs/mcp-activity.jsonl'
+            return (bootstrap.read_text() if bootstrap.exists() else '') + ''.join(json.dumps(row, ensure_ascii=False)+'\n' for row in store.events())
         if path.name == 'notify-outbox.jsonl':
             return ''.join(json.dumps(dict(id=r['id'],channel=r['channel'],title=r['title'],text=r['body'],url=r['url']))+'\n' for r in store.notifications(pending=True) if r['kind']=='user')
         if path.name == 'notified.jsonl':

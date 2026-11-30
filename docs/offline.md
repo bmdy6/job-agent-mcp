@@ -48,3 +48,19 @@ uv run --project mcp job-agent dashboard --out "$JOB_AGENT_HOME/dashboard.html"
 `preview_scoring` 只估算请求和检查配置。需要真实评分时，先按 [评分配置](usage.md) 设置模型、简历和凭证引用，再由 Agent 展示预览，获得用户授权后调用 `start_scoring(confirm=true)`；可能产生 API 费用。评分走 service/store，不依赖 Ego Lite。没有模型凭证时仍可搜索已有岗位、读历史评分、提取 JD 原句和查看统计。
 
 `setup_check` 包含浏览器登录预检，没有 Ego Lite 时相应项会失败；这不妨碍上述本地功能。投递 dry-run 也有独立数据库和 FakeAdapter，具体预览及确认流程见 [投递说明](usage.md)；真实投递仍受默认关闭、批次确认与回执护栏约束。
+
+## 存储与只读审计
+
+存储层拥有三个数据库的连接和建表入口：`jobs.sqlite3` 保存业务与脱敏事件，
+`llm-usage.sqlite3` 保存共享模型预算 claim，`greeting-generation.sqlite3` 保存生成
+claim 和缓存。物理文件、表和 claim 事务保持兼容；service 只通过 store 的打开入口访问。
+
+首次使用先执行上面的显式初始化示例。业务查询只打开已存在的当前 schema，
+缺库提示初始化，旧 schema 提示通过部署迁移入口升级，未来 schema 拒绝执行；
+查询不会创建业务库、迁移、改变业务表或游标。分发器允许在同库 `events` 表追加
+工具名、参数数量/长度和结果计数等脱敏审计，不保存参数值、正文或异常消息。
+审计写入探测失败会阻止工具执行；最终事件写入失败也不会返回成功。
+旧库迁移仍沿用受保护的部署流程，不能用只读调用触发升级。
+
+缺库时，不依赖岗位库的诊断仍可运行，脱敏审计追加到私有 `logs/mcp-activity.jsonl`；
+这不是第四个数据库，也不会在初始化时导入业务表。岗位查询仍明确提示初始化。
