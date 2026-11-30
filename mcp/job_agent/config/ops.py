@@ -45,6 +45,13 @@ class Fixer(Strict):
     timeout_minutes: int = Field(default=120, ge=1, le=1440)
 
 
+class DeepFixer(Fixer):
+    command: list[str] = Field(default_factory=lambda: ['codex', 'exec', '--full-auto', '-c', 'model_reasoning_effort="xhigh"'], min_length=1)
+    max_concurrent: int = Field(default=1, ge=1, le=1)
+    max_daily: int = Field(default=1, ge=1, le=1)
+    max_failed_repairs: int = Field(default=2, ge=2, le=2)
+
+
 class Gate(Strict):
     mode: Literal['local', 'github'] = 'local'
     timeout_minutes: int = Field(default=30, ge=1, le=120)
@@ -103,6 +110,7 @@ class OpsSettings(Strict):
     cross_reviewer: CrossReviewer = Field(default_factory=CrossReviewer)
     rules: Rules = Field(default_factory=Rules)
     fixer: Fixer = Field(default_factory=Fixer)
+    deep_fixer: DeepFixer = Field(default_factory=DeepFixer)
 
     @model_validator(mode='after')
     def validate_policy(self):

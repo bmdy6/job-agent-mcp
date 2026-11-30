@@ -96,14 +96,14 @@ class TelegramTopicsTests(unittest.TestCase):
             self.assertEqual(transport.call_count, 4)
         self.assertEqual({entry_topic(r) for r in self.store.notifications()}, {'alert','user_action'})
 
-    def test_failed_twice_needs_user(self):
+    def test_failed_twice_needs_deep_without_user_notification(self):
         controller = Controller(self.store, self.config, Path(self.tmp.name), github=Mock())
         item = {'finding':{'fingerprint':'fixture','reason_code':'page_timeout'}}
         controller.fail(item, 1, 'fixture')
         self.assertEqual(self.store.notifications(), [])
         controller.fail(item, 2, 'fixture')
-        self.assertEqual(item['phase'], 'halted')
-        self.assertEqual(entry_topic(self.store.notifications()[0]), 'user_action')
+        self.assertEqual(item['owner'], 'codex-deep')
+        self.assertEqual(self.store.notifications(), [])
 
     def test_evening_funnel_separate_from_ops(self):
         # 21:30 UTC; report remains fully local, only the funnel reaches delivery topic.

@@ -99,6 +99,12 @@ def render_ops(data):
         parts.append('<p>暂无自动运维部署版本记录</p>')
     parts.append('<h3>' + counts_caption + '</h3>' + table(['平台','成功','不明','失败'],
         [[platform(r['platform']),e(r['sent']),e(r['unknown']),e(r['failed'])] for r in ops['counts']], '暂无投递自检记录'))
+    for owner in ('auto-ops','codex-deep','user'):
+        entries=[r for r in ops.get('incidents',[]) if r['owner']==owner]
+        parts.append('<h3>待处理问题 · '+e(owner)+' · '+str(len(entries))+'</h3>'+table(
+            ['指纹','平台','原因码','状态','次数','Issue','PR'],
+            [[e(r['fingerprint']),platform(r['platform']),e(r['reason_code']),e(r['status']),str(r['count']),
+              e(r.get('issue')),e(r.get('pr'))] for r in entries],'暂无待处理问题'))
     tasks = ops['tasks']
     parts.append(f'<h3>事项及 PR 记录 · {ops["task_count"]}</h3>' + table(['Issue','PR','修复阶段','本地检查阶段'],
         [[e('#'+str(r['issue']) if r['issue'] else None),e('#'+str(r['pr']) if r['pr'] else None),

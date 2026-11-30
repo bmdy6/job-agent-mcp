@@ -147,7 +147,7 @@ class OpsTests(unittest.TestCase):
         report=collect(self.store,self.config,self.home,AT,free_mb=9999)
         control=Controller(self.store,self.config,self.home,github=Mock())
         control.discover(report,AT)
-        self.assertFalse(control.data['items'])
+        self.assertEqual({i['owner'] for i in control.data['items'].values()},{'user'})
         self.assertIn('需要本人处理',self.store.notifications()[0]['body'])
 
     def test_pending_qa_without_paid_call_and_outbound_removal(self):
@@ -261,11 +261,11 @@ class OpsTests(unittest.TestCase):
         active=next(i for i in c.data['items'].values() if i['phase']=='fixing')
         c.fail(active,AT,'test')
         c.start_queue(AT); self.assertEqual(fixer.call_count,3)
-        self.assertTrue(any(i['phase']=='halted' for i in c.data['items'].values()))
+        self.assertTrue(any(i.get('owner')=='codex-deep' for i in c.data['items'].values()))
         c.start_queue(AT+86400); self.assertEqual(fixer.call_count,4)
         again=Controller(self.store,self.config,self.home,github=gh)
-        self.assertTrue(any(i['phase']=='halted' for i in again.data['items'].values()))
-        self.assertTrue(any('这个问题自动修不好' in r['body'] for r in self.store.notifications()))
+        self.assertTrue(any(i.get('owner')=='codex-deep' for i in again.data['items'].values()))
+        self.assertFalse(self.store.notifications())
 
     def test_issue_dedup_and_ambiguous_create_held(self):
         gh=Mock(); gh.prs.return_value=[]
@@ -275,6 +275,9 @@ class OpsTests(unittest.TestCase):
         c.discover({'run_id':'r','problems':[f]},AT); c.assign_issues(); c.assign_issues()
         gh.create_issue.assert_not_called()
         self.assertEqual(next(iter(c.data['items'].values()))['issue'],9)
+        # A known durable Issue is reused even when list results omit it.
+        c.assign_issues(); gh.create_issue.assert_not_called()
+        next(iter(c.data['items'].values())).pop('issue')
         gh.issues.return_value=[]; gh.create_issue.side_effect=TimeoutError
         with self.assertRaises(TimeoutError): c.assign_issues()
         c.assign_issues()
@@ -297,7 +300,7 @@ class OpsTests(unittest.TestCase):
         self.store.record_delivery(jid,status='unverified',reason_code='receipt_unknown',created_at=stamp(AT-10))
         c.verify(AT); self.assertEqual(item['failed_repairs'],1)
         item.update(phase='verifying',verify_at=AT-1)
-        c.verify(AT); self.assertEqual(item['phase'],'halted')
+        c.verify(AT); self.assertEqual(item['owner'],'codex-deep')
 
     def test_deploy_main_command_and_clean_checkout_preconditions(self):
         calls=[]
@@ -364,6 +367,8 @@ elif endpoint.startswith('statuses/'):
     e[4]['statuses']=[{**request,'id':1,'creator':{'login':'local-owner'}}]; out={}
 elif '/comments' in endpoint and method=='POST':
     e[2].append({**request,'user':{'login':'local-owner','type':'User'}}); out={}
+elif endpoint.startswith('labels?'):
+    out=[{'name':name} for name in ('auto-ops','needs-deep','needs-user')]
 elif endpoint.startswith('issues?'):
     out=data['issues']
 elif endpoint=='issues' and method=='POST':
@@ -470,8 +475,9 @@ print(json.dumps([out] if '--slurp' in args else out))
         c.discover({'run_id':'r','problems':[f]},AT)
         item=c.data['items'][f['fingerprint']]; item['issue']=9
         c.perform_deploy(item,MERGE,AT)
-        self.assertEqual(item['phase'],'held'); c.deployer.assert_called_once()
-        self.assertTrue(any('回滚' in n['body'] for n in self.store.notifications()))
+        self.assertEqual(item['owner'],'codex-deep'); c.deployer.assert_called_once()
+        self.assertFalse(self.store.notifications())
+        self.assertTrue(any(i['finding']['reason_code']=='deploy_failed' for i in c.data['items'].values()))
 
     def test_monitor_stale_respects_hours_and_daily_defer(self):
         self.assertNotIn('monitor_stale',self.reasons())  # 21:30 after default close
@@ -505,10 +511,11 @@ print(json.dumps([out] if '--slurp' in args else out))
         c.discover({'run_id':'r','problems':[f]},AT)
         item=c.data['items'][f['fingerprint']];item.update(phase='awaiting_pr',issue=9,updated_at=AT)
         c.poll_prs(AT)
-        self.assertEqual(item['phase'],'held');gh.merge.assert_not_called()
+        self.assertEqual(item['owner'],'codex-deep');gh.merge.assert_not_called()
         item.update(phase='starting',task=str(self.home/'9'/'1'),started_at=AT-10000)
         c.reconcile_fixers(AT)
-        self.assertEqual(item['phase'],'held_running')
+        self.assertEqual(item['owner'],'codex-deep')
+        self.assertTrue(item['uncertain_workers'])
         c.start_queue(AT);gh.merge.assert_not_called()
 
     def test_coverage_verification_needs_delivery_even_after_midnight(self):

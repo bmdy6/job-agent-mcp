@@ -64,6 +64,7 @@ def diagnostics(home, since, until):
             except (ValueError,TypeError):
                 continue
             if not isinstance(data,dict): continue
+            if not (data.get('reason_code') or data.get('error_type') or data.get('error')): continue
             stamp=epoch(data.get('time') or data.get('timestamp'))
             if stamp is None:
                 # Existing logging prefix is local wall clock, with milliseconds.
@@ -74,7 +75,7 @@ def diagnostics(home, since, until):
             if not since<=stamp<=until: continue
             frames=data.get('frames') or []
             where=data.get('location') or (frames[-1] if isinstance(frames,list) and frames else '')
-            result.append((token(data.get('platform'),'all'),token(data.get('reason_code')),
+            result.append((token(data.get('platform'),'all'),token(data.get('reason_code') or data.get('error_type')),
                            location(where),token(data.get('run_id'),''),stamp))
     return result
 
@@ -103,7 +104,7 @@ def collect(store, config, home, at, *, since=None, free_mb=None):
         # by the final outcome and must not be reported as a problem.
         current=latest.get(d['job_id'])==d['id']
         p=jobs.get(d['job_id'],{}).get('platform','unknown')
-        if since<=stamp and (current or d['reason_code']!='interrupted'):
+        if since<=stamp and d['reason_code'] and (current or d['reason_code']!='interrupted'):
             raw.append((p,token(d['reason_code']),f'mcp/job_agent/platforms/{p}/apply.py','',stamp))
         if current and datetime.fromtimestamp(stamp,zone).date()==day:
             counts.setdefault(p,Counter())[d['status']]+=1
@@ -171,7 +172,38 @@ def collect(store, config, home, at, *, since=None, free_mb=None):
         max_alert=max(max_alert,row['id'])
         if row['id']>watermark: alerts.append(safe)
         raw.append((safe['platform'],safe['reason_code'],location(meta.get('location')),'',stamp))
+    for row in store.connection.execute("SELECT * FROM notifications WHERE status='failed' AND kind<>'ops'"):
+        stamp=epoch(row['created_at'])
+        if stamp is not None and since<=stamp<=at:
+            meta=read_receipt(row['receipt'])
+            raw.append((token(meta.get('platform'),'all'),'notification_failed','mcp/job_agent/notify.py','',stamp))
     raw.extend(diagnostics(home,since,at))
+    # Include persisted worker errors even below actionable reporting thresholds.
+    for row in store.connection.execute("SELECT run_id,kind,reason,summary,updated_at FROM runs WHERE kind NOT LIKE 'ops_%'"):
+        data=read_receipt(row['summary'])
+        code=data.get('reason_code') or row['reason']
+        stamp=epoch(data.get('finished_at')) or epoch(data.get('last_failure_at')) or epoch(row['updated_at'])
+        if code and stamp is not None and since<=stamp<=at:
+            raw.append((token(data.get('platform'),'all'),token(code),location(data.get('location')),token(row['run_id'],''),stamp))
+    for p,row in monitor.get('platforms',{}).items():
+        code=row.get('reason_code')
+        failure=row.get('last_failure') or {}
+        stamp=epoch(failure.get('at'))
+        if code and stamp is not None and since<=stamp<=at:
+            raw.append((p,token(code),'mcp/job_agent/monitor/poller.py','',stamp))
+    all_grouped={}
+    for p,code,where,rid,stamp in raw:
+        if code in ('none','ok','sent','success','completed'): continue
+        entry=all_grouped.setdefault((p,code,where),dict(count=0,run_id=rid,last_seen=stamp))
+        entry['count']+=1; entry['last_seen']=max(entry['last_seen'],stamp)
+    ledger=[]
+    for (p,code,where),entry in all_grouped.items():
+        f=problem(p,code,where,entry['count'],run_id=entry['run_id'],user=reason_class(rules,code)=='user_required')
+        f.update(last_seen=entry['last_seen'],source_window=day.isoformat())
+        ledger.append(f)
+    for f in found:
+        if not any(v['fingerprint']==f['fingerprint'] for v in ledger):
+            ledger.append(dict(f,last_seen=at,source_window=day.isoformat()))
     grouped={}
     for p,code,where,rid,stamp in raw:
         if reason_class(rules,code) not in ('actionable','user_required'): continue
@@ -185,6 +217,7 @@ def collect(store, config, home, at, *, since=None, free_mb=None):
             found.append(finding)
     dedup={f['fingerprint']:f for f in found}
     return dict(started_at=at,status='completed',platforms=rows,problems=list(dedup.values()),
+        incidents=ledger,
         daily=dict(status=token(daily.get('status')),last_progress_at=progress or None,
                    current_step=token(daily.get('current_step')),reason_code=token(daily.get('reason_code')),
                    next_resume_at=epoch(daily.get('next_resume_at'))),
@@ -218,4 +251,7 @@ def render(report):
         lines+=['求职漏斗',*table(['投递','新回复（分类）','待回复','面试邀约','近7天回复率'],[
             (str(f['applied']),json.dumps(f['replies'],ensure_ascii=False),str(f['pending']),str(f['interviews']),
              f'{rate:.1%}' if rate is not None else '无投递')])]
+    if 'funnel' in report:
+        counts=report.get('incident_counts',{})
+        lines.append(f"待处理问题：Codex 深度 {counts.get('codex-deep',0)} 个 / 你 {counts.get('user',0)} 个")
     return '\n'.join(lines)

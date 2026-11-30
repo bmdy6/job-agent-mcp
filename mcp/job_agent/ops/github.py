@@ -11,7 +11,7 @@ from job_agent.ops.review import important, latest as review_latest, policy_id
 
 class GitHub:
     def __init__(self, repository, *, runner=subprocess.run):
-        self.repo=repository; self.runner=runner
+        self.repo=repository; self.runner=runner; self._labels_ready=False
 
     def api(self, endpoint, *, method='GET', data=None, pages=False):
         command=['gh','api','user' if endpoint == '/user' else f'repos/{self.repo}/{endpoint}']
@@ -24,9 +24,18 @@ class GitHub:
         return [v for page in value for v in page] if pages else value
 
     def issues(self):
-        return [i for i in self.api('issues?state=open&labels=auto-ops&per_page=100',pages=True) if 'pull_request' not in i]
+        return [i for i in self.api('issues?state=all&labels=auto-ops&per_page=100',pages=True) if 'pull_request' not in i]
+
+    def ensure_labels(self):
+        if self._labels_ready: return
+        existing={label['name'] for label in self.api('labels?per_page=100',pages=True)}
+        for name,color in (('auto-ops','0366d6'),('needs-deep','5319e7'),('needs-user','d93f0b')):
+            if name not in existing:
+                self.api('labels',method='POST',data={'name':name,'color':color})
+        self._labels_ready=True
 
     def create_issue(self, finding, run_id):
+        self.ensure_labels()
         body=(f"<!-- job-agent-ops:{finding['fingerprint']} -->\n"
               f"原因码: `{finding['reason_code']}`\n平台: `{finding['platform']}`\n"
               f"次数: {finding['count']}\nrun_id: `{run_id}`\n代码位置: `{finding['location']}`\n\n"
@@ -34,7 +43,21 @@ class GitHub:
               '仅代码修复；不得重试不明投递、绕过风控或代替用户回复。')
         return self.api('issues',method='POST',data={
             'title':f"[auto-ops] {finding['platform']}: {finding['reason_code']}",
-            'body':body,'labels':['auto-ops']})
+            'body':body,'labels':['auto-ops']+({'codex-deep':['needs-deep'],'user':['needs-user']}.get(finding.get('owner'),[]))})
+
+    def incident_labels(self,number,owner):
+        self.ensure_labels()
+        labels=self.api(f'issues/{number}/labels')
+        keep=[v['name'] for v in labels if v['name'] not in ('needs-deep','needs-user','needs-claude')]
+        desired=list(dict.fromkeys(keep+['auto-ops']+({'codex-deep':['needs-deep'],'user':['needs-user']}.get(owner,[]))))
+        if sorted(v['name'] for v in labels)!=sorted(desired):
+            self.api(f'issues/{number}/labels',method='PUT',data={'labels':desired})
+
+    def close_issue(self,number):
+        return self.api(f'issues/{number}',method='PATCH',data={'state':'closed'})
+
+    def reopen_issue(self,number):
+        return self.api(f'issues/{number}',method='PATCH',data={'state':'open'})
 
     def issue(self, number):
         return self.api(f'issues/{number}')
@@ -123,14 +146,15 @@ def merge_gate(pr, evidence, options):
         return False,'untrusted_or_stale_pr'
     if not files or len(files)!=pr.get('changed_files'):
         return False,'incomplete_files'
-    for f in files:
-        if any(protected(p,options.protected_paths) for p in [f['filename'],f.get('previous_filename',f['filename'])]):
-            return False,'protected_path'
+    high_risk=any(protected(p,options.protected_paths) for f in files
+                  for p in (f['filename'],f.get('previous_filename',f['filename'])))
+    if high_risk and (options.gate.mode!='local' or not options.cross_reviewer.enabled):
+        return False,'protected_path'
     size=sum(f.get('additions',0)+f.get('deletions',0) for f in files)
     if size>options.max_changed_lines or pr.get('additions',0)+pr.get('deletions',0)!=size:
         return False,'change_size'
     paths = {p for f in files for p in (f['filename'], f.get('previous_filename', f['filename']))}
-    if (any(p.startswith('mcp/job_agent/') for p in paths)
+    if ((high_risk or any(p.startswith('mcp/job_agent/') for p in paths))
             and not any(f['filename'].startswith('mcp/tests/')
                         and f.get('status') != 'removed' and f.get('additions', 0) > 0 for f in files)):
         return False, 'missing_regression_test'
@@ -157,6 +181,21 @@ def merge_gate(pr, evidence, options):
         if statuses.get('sha')!=head['sha'] or statuses.get('total_count',0)>len(statuses.get('statuses',[])):
             return False,'incomplete_statuses'
         if statuses.get('statuses') and statuses.get('state')!='success': return False,'status_not_green'
+    if high_risk:
+        latest_checks={}
+        for check in checks:
+            if check.get('head_sha')!=head['sha']: return False,'stale_check'
+            if check.get('id',0)>latest_checks.get(check['name'],{}).get('id',-1): latest_checks[check['name']]=check
+        if not set(options.required_checks)<=set(latest_checks): return False,'missing_ci'
+        if any(c.get('status')!='completed' or c.get('conclusion')!='success'
+               or c.get('app',{}).get('slug')!='github-actions' for c in latest_checks.values()):
+            return False,'ci_not_green'
+        latest_statuses={}
+        for entry in statuses.get('statuses',[]):
+            context=entry.get('context')
+            if entry.get('id',0)>latest_statuses.get(context,{}).get('id',-1): latest_statuses[context]=entry
+        if any(entry.get('state')!='success' for entry in latest_statuses.values()):
+            return False,'ci_not_green'
     latest_reviews={}
     for r in reviews:
         if r.get('state') in ('APPROVED','CHANGES_REQUESTED','DISMISSED'):
