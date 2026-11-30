@@ -71,6 +71,8 @@ for name,data in {'monitor-state.json':diag,'monitor-runtime.json':dict(state='r
             after['dashboard_html']=re.sub(r'<section><h2>模型调用与费用</h2>.*?</section>','',after['dashboard_html'])
             # The cohort note dropped an internal ticket number; the meaning is unchanged.
             before=json.loads(json.dumps(before,ensure_ascii=False).replace('（复用 #'+'59）','（与招呼语版本哈希相同）'))
+            # A new read-only config diagnostic is additive, not persisted state.
+            self.assertEqual(after['setup_check'].pop('collection_budget'),{'ok':True,'warnings':[]})
             for key in before:
                 self.assertEqual(before[key],after[key],key)
             # Optional local evidence contains synthetic data only.

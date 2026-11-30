@@ -68,6 +68,8 @@ scoring:
 notify:
   enabled: false
   interval_minutes: 5
+  # Omit for legacy all-topic behavior; [] keeps all Telegram notices local.
+  telegram_topics: [reply, reply_reminder, delivery_summary, user_action, alert, ops, daily_other]
   delivery_summary: true # completed/failed deliver summaries to enabled Telegram channels
   channels:
     telegram:
@@ -111,6 +113,8 @@ engine:
   live_send_enabled: false # true AND dry_run:false AND immutable confirmed batch required
   company_exclude: []        # 投递时跳过公司名含这些词的岗位（如大厂），对已入库岗位也生效
   title_exclude: []          # 岗位名含这些词就跳过（如 实习、Intern）
+  # AI 应用 / Agent 求职建议（按个人方向确认后设置，包含匹配）：
+  # title_exclude: [Android, 机床, 医疗器械算法, 讲师, 培训, 测试]
   salary_floor_max_k: null   # 起薪（月薪下限，K）高于此值的岗位跳过；null 不限
   weekend_daily_limit: null  # 兼容旧配置：周六日上限，与 day_limits 及平台 daily_limit 取小
   day_limits: {}             # 例如 {sat: 2, sun: 2}；mon..sun，0 表示当天不投

@@ -1,4 +1,5 @@
 """Read-only polling coordinator. Sources own temporary pages; Browser owns space."""
+from job_agent.notification_topics import classify
 from job_agent.observability import observed, report_error
 from job_agent.browser.platform_lock import platform_lock, PlatformBusy
 from job_agent.engine.rate import RateDeferred
@@ -51,7 +52,7 @@ class Monitor:
         for name, channel in self.config.notify.channels.items():
             if not channel.enabled or name in state['notified']:
                 continue
-            outcome = notify.send_one(channel, 'job-agent 监听告警', alert_body(platform, state))
+            outcome = notify.send_one(channel, 'job-agent 监听告警', alert_body(platform, state),topic=classify('user','',state['reason_code'],user_required=self.config.ops.rules.user_required),notify_settings=self.config.notify)
             if outcome['success']:
                 state['notified'].append(name)
                 self._save()
@@ -73,7 +74,7 @@ class Monitor:
             for name in list(pending):
                 channel = self.config.notify.channels.get(name)
                 if channel and channel.enabled:
-                    outcome = notify.send_one(channel, 'job-agent 监听已恢复', alert_body(platform, state, recovered=True))
+                    outcome = notify.send_one(channel, 'job-agent 监听已恢复', alert_body(platform, state, recovered=True),topic='alert',notify_settings=self.config.notify)
                     if outcome['success']:
                         pending.remove(name)
                         self._save()

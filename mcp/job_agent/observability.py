@@ -1,4 +1,5 @@
 """Run correlation and bounded diagnostics. No schema or provider payload tracing."""
+from job_agent.notification_topics import classify
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import wraps
@@ -137,7 +138,7 @@ def recover_alerts(config, platform):
         log.warning('alert recovery unavailable platform=%s', safe_token(platform,'all'))
 
 
-def notify_once(config, key, title, text, *, telegram_only=False, platform='all'):
+def notify_once(config, key, title, text, *, telegram_only=False, platform='all', daily=False):
     """Best-effort alert with per-channel cooldown and the existing durable outbox."""
     from job_agent.notify import send_one
     if not config.notify.enabled:
@@ -154,9 +155,9 @@ def notify_once(config, key, title, text, *, telegram_only=False, platform='all'
             for name,channel in channels.items():
                 previous = receipts.get((key,name), {})
                 sent_at = previous.get('alert_at')
-                if sent_at is not None and time.time()-sent_at < config.observability.heartbeat_cooldown_minutes*60:
+                if sent_at is not None and (daily or time.time()-sent_at < config.observability.heartbeat_cooldown_minutes*60):
                     continue
-                outcome = send_one(channel,title,text,keep_failed=True)
+                outcome = send_one(channel,title,text,keep_failed=True,topic=classify('user',title,text,user_required=config.ops.rules.user_required),notify_settings=config.notify,**({'dedupe_key':key} if daily else {}))
                 if outcome['success']:
                     store.save_alert_receipt(key, name, dict(event=key,job=key,channel=name,
                         alert_at=time.time(),platform=platform))
@@ -171,7 +172,7 @@ def notify_once(config, key, title, text, *, telegram_only=False, platform='all'
         log.warning('alert receipts unavailable; deferring notification')
         for channel in channels.values():
             try:
-                send_one(channel,title,text,queue_only=True,keep_failed=True)
+                send_one(channel,title,text,queue_only=True,keep_failed=True,topic=classify('user',title,text,user_required=config.ops.rules.user_required),notify_settings=config.notify,**({'dedupe_key':key} if daily else {}))
             except Exception:
                 log.warning('alert outbox unavailable')
         return False
@@ -179,8 +180,11 @@ def notify_once(config, key, title, text, *, telegram_only=False, platform='all'
 
 def _alert(details, config):
     from job_agent.monitor.receipts import digest
-    origin = details['frames'][-1:] if details['error_message'].startswith('异常内容') else []
-    key = 'error:'+digest(*(details[k] for k in ('platform','stage','error_type','reason_code','error_message')),origin)
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    day = datetime.fromtimestamp(time.time(), ZoneInfo(config.engine.timezone)).date().isoformat()
+    # Daily identity survives successful jobs, recovery resets and source-line changes.
+    key = 'daily_error:'+digest(details['platform'], details['reason_code'], day)
     from job_agent.textfmt import kv
     from job_agent.platforms.spec import PLATFORM_LABELS
     platform = '全部' if details['platform'] == 'all' else PLATFORM_LABELS.get(details['platform'], details['platform'])
@@ -188,12 +192,12 @@ def _alert(details, config):
                ('原因码', details['reason_code']), ('说明', details['error_message'])]) + \
         '\n处理：按运行编号查看该阶段日志和连接配置。'
     return notify_once(config,key,'job-agent 运行告警',text,telegram_only=True,
-                       platform=details['platform'])
+                       platform=details['platform'], daily=True)
 
 
 # Incomplete-but-healthy outcomes: the round stops early and resumes later.
 # They are logged as warnings and never alert (collection keeps saved jobs).
-NON_ALERT_CODES = frozenset({'collection_timeout', 'daily_limit'})
+NON_ALERT_CODES = frozenset({'collection_timeout', 'daily_limit', 'not_started', 'terminated'})
 
 
 def report_error(error, *, platform=None, stage=None, config=None, alert=True):

@@ -66,18 +66,39 @@ class LoginRequired(Unverified):
 class RiskControl(Unverified):
     code = 'risk_control'
 
+# WAF challenges have no Apply control or Vue application state. Observe them
+# during readiness, before waiting for the ordinary job page or account data.
+PREFLIGHT_JS = r'''() => { /* job51.preflight */
+ const visible=e=>!!e.getClientRects().length && getComputedStyle(e).visibility!=='hidden';
+ const challenges=[...document.querySelectorAll('[role="dialog"],.geetest_panel,.nc-container,.waf-nc-h5-wrapper,.waf-nc-h5-panel')].filter(visible);
+ const text=document.body?.innerText||'';
+ return {unavailable:/(?:职位|岗位)(?:已)?(?:关闭|下线|下架|失效|不存在)|停止招聘|招聘已结束|该职位已结束/.test(text),
+   risk:challenges.some(e=>/滑动验证|安全验证|操作频繁|访问异常|账号异常|验证码|请进行验证/.test(e.innerText))
+   || (challenges.length>0 && /为了更好的访问体验，请进行验证/.test(text)),
+   login_required:/passport|login/.test(location.pathname)};
+}'''
+
+
+def preflight_guard(data):
+    if not isinstance(data, dict):
+        return  # Unknown readiness still times out; it is not positive evidence.
+    if data.get('risk'):
+        raise RiskControl('验证码或风控提示，停止平台')
+    if data.get('login_required'):
+        raise LoginRequired('51job 登录失效或账号未就绪')
+
+
 # Inspect only booleans, never return account credentials from Vuex.
 JOB_JS = r'''() => { /* job51.job */
- const visible=e=>!!e.getClientRects().length;
  const app=document.querySelector('#app')?.__vue__;
  const common=app?.$store?.state?.commonStore;
  const v=[...document.querySelectorAll('*')].map(e=>e.__vue__).find(v=>v?.$options?.name==='ApplyjobBtn');
- const dialogs=[...document.querySelectorAll('[role="dialog"],.geetest_panel,.nc-container')].filter(visible).map(e=>e.innerText).join('\n');
+ const preflight=(%s)();
  return {ready:!!v?.detailData?.jobId && typeof v.detailData.isApply==='boolean' && !common?.isshowGlobalLoading,
  loggedIn:!!common?.accountId,jobId:v?.detailData?.jobId,isApply:v?.detailData?.isApply,
  controls:[...document.querySelectorAll('.apply-btn-new.big')].map(e=>({text:e.innerText.trim(),class:e.className})),
- login:/passport|login/.test(location.pathname),risk:/滑动验证|安全验证|操作频繁|访问异常|账号异常|验证码/.test(dialogs)};
-}'''
+ login:preflight.login_required,risk:preflight.risk};
+}''' % PREFLIGHT_JS
 # The account-personalized isApply flag can lag the first paint. A positive
 # applied state blocks immediately; a negative requires stable loaded state.
 JOB_JS = '''async () => { const read = %s;

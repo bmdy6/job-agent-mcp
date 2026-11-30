@@ -1,9 +1,13 @@
 from job_agent.platforms.availability import wait_job_ready
 """One visible application effect; verify the official history independently of chat UI."""
 from time import time
-from job_agent.browser.base import Browser, Page, PageTimeout
+from job_agent.browser.base import Browser, Page, PageTimeout, BrowserError
 from job_agent.engine.models import Job
 from job_agent.platforms.zhilian import pages, receipt_reader
+
+
+class ApplicationNotStarted(pages.PlatformStateError):
+    code = 'not_started'
 
 
 class ZhilianAdapter:
@@ -87,6 +91,15 @@ class ZhilianAdapter:
         except PageTimeout as exc:
             # The effect acknowledgement itself is unknown. No action replay.
             raise PageTimeout(f'zhilian.submit_application: {exc.code}') from None
+        except BrowserError as exc:
+            # Ego checks the hit target before mouse.down. Only this proven
+            # pre-effect failure is a skip; never replay or reset attempted.
+            # Older drivers exposed the same fixed diagnostic with a generic code.
+            if (exc.code == 'browser_click_target_recheck'
+                    or (type(exc) is BrowserError and exc.code == 'browser_error'
+                        and str(exc) == 'Ego click.target_recheck failed: browser_error')):
+                raise ApplicationNotStarted('申请按钮命中校验失败，未点击；不重放申请') from None
+            raise
         if before:
             from urllib.parse import urlsplit
             for tab in self.space.tabs():

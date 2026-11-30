@@ -4,6 +4,7 @@
 
 | 技能 | 作用 |
 | --- | --- |
+| [job-agent-ops](job-agent-ops/SKILL.md) | 每日巡检、原因码排障、保护性续跑与审查后部署的唯一运维入口 |
 | [jd-digest](jd-digest/SKILL.md) | 把多份 JD 汇总成共性要求，每项附原句 |
 | [resume-expand](resume-expand/SKILL.md) | 按 JD 汇总扩写主简历，只用已有经历 |
 | [platform-sync](platform-sync/SKILL.md) | 主简历写入四个平台并回读 |

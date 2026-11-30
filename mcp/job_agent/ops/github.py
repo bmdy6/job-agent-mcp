@@ -1,0 +1,163 @@
+"""Bounded gh adapter and fail-closed head/base-bound merge policy."""
+import base64
+from fnmatch import fnmatchcase
+import json
+from pathlib import PurePosixPath
+import re
+import subprocess
+
+
+class GitHub:
+    def __init__(self, repository, *, runner=subprocess.run):
+        self.repo=repository; self.runner=runner
+
+    def api(self, endpoint, *, method='GET', data=None, pages=False):
+        command=['gh','api','user' if endpoint == '/user' else f'repos/{self.repo}/{endpoint}']
+        if pages: command+=['--paginate','--slurp']
+        if method!='GET': command+=['--method',method]
+        if data is not None: command+=['--input','-']
+        result=self.runner(command,input=json.dumps(data) if data is not None else None,
+            text=True,capture_output=True,timeout=60,check=True)
+        value=json.loads(result.stdout)
+        return [v for page in value for v in page] if pages else value
+
+    def issues(self):
+        return [i for i in self.api('issues?state=open&labels=auto-ops&per_page=100',pages=True) if 'pull_request' not in i]
+
+    def create_issue(self, finding, run_id):
+        body=(f"<!-- job-agent-ops:{finding['fingerprint']} -->\n"
+              f"原因码: `{finding['reason_code']}`\n平台: `{finding['platform']}`\n"
+              f"次数: {finding['count']}\nrun_id: `{run_id}`\n代码位置: `{finding['location']}`\n\n"
+              '日志摘录（结构化字段白名单；原文已丢弃）:\n```json\n'+json.dumps(finding,ensure_ascii=False)+'\n```\n'
+              '仅代码修复；不得重试不明投递、绕过风控或代替用户回复。')
+        return self.api('issues',method='POST',data={
+            'title':f"[auto-ops] {finding['platform']}: {finding['reason_code']}",
+            'body':body,'labels':['auto-ops']})
+
+    def issue(self, number):
+        return self.api(f'issues/{number}')
+
+    def prs(self):
+        return self.api('pulls?state=open&base=main&per_page=100',pages=True)
+
+    def pr(self, number):
+        return self.api(f'pulls/{number}')
+
+    def evidence(self, pr, *, local=False):
+        n=pr['number']; sha=pr['head']['sha']
+        files=self.api(f'pulls/{n}/files?per_page=100',pages=True)
+        if len(files)!=pr.get('changed_files'): raise ValueError('Incomplete changed-file evidence')
+        checks={'total_count':0,'check_runs':[]} if local else self.api(f'commits/{sha}/check-runs?per_page=100')
+        if checks.get('total_count',0)>len(checks.get('check_runs',[])):
+            raise ValueError('Incomplete checks; human review required')
+        comments=self.api(f'issues/{n}/comments?per_page=100',pages=True)
+        reviews=self.api(f'pulls/{n}/reviews?per_page=100',pages=True)
+        statuses=self.api(f'commits/{sha}/status')
+        if local:
+            # The combined status omits creator; the local gate must know who posted job-agent/local-ci.
+            statuses={**statuses,'sha':statuses.get('sha',sha),
+                      'statuses':self.api(f'commits/{sha}/statuses?per_page=100',pages=True)}
+        base=self.api('git/ref/heads/main')['object']['sha']
+        return files,checks['check_runs'],comments,reviews,statuses,base
+
+    def update_branch(self, pr):
+        # GitHub refuses if the head moved since we looked, so this never overwrites new work.
+        return self.api(f"pulls/{pr['number']}/update-branch",method='PUT',
+            data={'expected_head_sha':pr['head']['sha']})
+
+    def merge(self, pr):
+        return self.api(f"pulls/{pr['number']}/merge",method='PUT',
+            data={'sha':pr['head']['sha'],'merge_method':'squash'})
+
+
+def protected(path, patterns):
+    if not isinstance(path,str) or path.startswith('/') or '..' in PurePosixPath(path).parts:
+        return True
+    return any((path==p.rstrip('/') or path.startswith(p) if p.endswith('/') else fnmatchcase(path,p))
+               for p in patterns)
+
+
+def review_result(body, head, base):
+    match=re.match(r'\A<!-- job-agent-review-result:([A-Za-z0-9+/=]{1,100000}) -->',body)
+    if not match: return None
+    try:
+        data=json.loads(base64.b64decode(match[1],validate=True))
+        if data.get('version')!=1 or data.get('head')!=head or data.get('base')!=base:
+            return None
+        findings=data['findings']
+        if not isinstance(findings,list) or len(findings)>30: return None
+        for f in findings:
+            if (not isinstance(f,dict) or set(f)!={'priority','path','line','title','detail'}
+                    or type(f['priority']) is not int or f['priority'] not in (1,2,3)
+                    or type(f['line']) is not int or f['line']<1
+                    or any(not isinstance(f[k],str) or not f[k] for k in ('path','title','detail'))):
+                return None
+        return findings
+    except (ValueError,KeyError,TypeError): return None
+
+
+def trusted(pr, options):
+    head=pr.get('head',{}); target=pr.get('base',{})
+    return not ('auto-ops' not in {l['name'] for l in pr.get('labels',[])} or pr.get('draft')
+            or pr.get('state')!='open' or target.get('ref')!='main'
+            or (head.get('repo') or {}).get('full_name')!=options.repository
+            or (target.get('repo') or {}).get('full_name')!=options.repository
+            or pr.get('author_association') not in ('OWNER','MEMBER','COLLABORATOR'))
+
+
+def stale_base(pr, base, options):
+    """A trusted PR whose only problem is that main moved on: safe to update, not to merge."""
+    return trusted(pr, options) and pr.get('base',{}).get('sha')!=base and pr.get('mergeable') is not False
+
+
+def merge_gate(pr, evidence, options):
+    files,checks,comments,reviews,statuses,base=evidence
+    head=pr.get('head',{}); target=pr.get('base',{})
+    if (not trusted(pr, options)
+            or target.get('sha')!=base or pr.get('mergeable') is not True
+            or pr.get('mergeable_state') not in ('clean','unstable')):
+        return False,'untrusted_or_stale_pr'
+    if not files or len(files)!=pr.get('changed_files'):
+        return False,'incomplete_files'
+    for f in files:
+        if any(protected(p,options.protected_paths) for p in [f['filename'],f.get('previous_filename',f['filename'])]):
+            return False,'protected_path'
+    size=sum(f.get('additions',0)+f.get('deletions',0) for f in files)
+    if size>options.max_changed_lines or pr.get('additions',0)+pr.get('deletions',0)!=size:
+        return False,'change_size'
+    if options.gate.mode == 'local':
+        if statuses.get('sha') != head['sha']:
+            return False, 'stale_local_ci'
+        local = [s for s in statuses.get('statuses', []) if s.get('context') == 'job-agent/local-ci']
+        if not local: return False, 'missing_ci'
+        latest_status = max(local, key=lambda s: s.get('id', 0))
+        if (latest_status.get('state') != 'success' or not options.reviewer.login
+                or latest_status.get('creator', {}).get('login') != options.reviewer.login):
+            return False, 'ci_not_green'
+    else:
+        # Keep latest check for each context; all contexts must pass, even optional ones.
+        latest={}
+        for c in checks:
+            if c.get('head_sha')!=head['sha']: return False,'stale_check'
+            key=c['name']
+            if c.get('id',0)>latest.get(key,{}).get('id',-1): latest[key]=c
+        if not set(options.required_checks)<=set(latest): return False,'missing_ci'
+        if any(c.get('status')!='completed' or c.get('conclusion')!='success'
+               or c.get('app',{}).get('slug')!='github-actions' for c in latest.values()):
+            return False,'ci_not_green'
+        if statuses.get('sha')!=head['sha'] or statuses.get('total_count',0)>len(statuses.get('statuses',[])):
+            return False,'incomplete_statuses'
+        if statuses.get('statuses') and statuses.get('state')!='success': return False,'status_not_green'
+    latest_reviews={}
+    for r in reviews:
+        if r.get('state') in ('APPROVED','CHANGES_REQUESTED','DISMISSED'):
+            latest_reviews[r['user']['login']]=r
+    if any(r['state']=='CHANGES_REQUESTED' for r in latest_reviews.values()): return False,'changes_requested'
+    results=[review_result(c.get('body',''),head['sha'],base) for c in comments
+             if (c.get('user',{}).get('login') == options.reviewer.login and bool(options.reviewer.login)
+                 if options.gate.mode == 'local' else
+                 c.get('user',{}).get('login')==options.review_bot and c.get('user',{}).get('type')=='Bot')]
+    results=[r for r in results if r is not None]
+    if not results: return False,'missing_model_review'
+    if any(f['priority']<=2 for r in results for f in r): return False,'blocking_model_review'
+    return True,'ready'
