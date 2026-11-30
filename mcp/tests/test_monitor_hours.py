@@ -1,5 +1,6 @@
+import time
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from pydantic import ValidationError
 import test_monitor
 from test_monitor import Source
@@ -34,12 +35,15 @@ class MonitorHoursTests(unittest.TestCase):
         limiter=Mock();limiter.acquire.side_effect=acquire
         source=Source('boss')
         settings=MonitorSettings(allowed_hours=['08:00','23:00'])
-        row=Monitor(self.browser,[source],self.store,self.config,settings,limiter=limiter).poll_once()['platforms']['boss']
-        self.assertEqual(row['status'],'ok')
-        self.assertEqual(policies[-1].allowed_hours,('08:00','23:00'))
-        self.assertIsNone(policies[-1].daily_limit)
-        self.assertEqual(self.config.engine.platforms['boss'].model_dump(),original)
-        row=Monitor(self.browser,[source],self.store,self.config,MonitorSettings(),limiter=limiter).poll_once()['platforms']['boss']
+        clock=Mock(wraps=time)
+        clock.time.return_value=night
+        with patch('job_agent.monitor.poller.time',clock):
+            row=Monitor(self.browser,[source],self.store,self.config,settings,limiter=limiter).poll_once()['platforms']['boss']
+            self.assertEqual(row['status'],'ok')
+            self.assertEqual(policies[-1].allowed_hours,('08:00','23:00'))
+            self.assertIsNone(policies[-1].daily_limit)
+            self.assertEqual(self.config.engine.platforms['boss'].model_dump(),original)
+            row=Monitor(self.browser,[source],self.store,self.config,MonitorSettings(),limiter=limiter).poll_once()['platforms']['boss']
         self.assertEqual(row['status'],'outside_hours')
         self.assertEqual(len(source.calls),1)
         self.sender.assert_not_called()
