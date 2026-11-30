@@ -3,9 +3,11 @@ from contextlib import contextmanager, nullcontext
 from datetime import datetime
 import fcntl
 import json
+import logging
 import os
 from pathlib import Path
 import re
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -17,6 +19,8 @@ from job_agent.ops.check import collect, render, read_json, epoch, problem
 from job_agent.ops.github import GitHub, merge_gate, same_repository, stale_base
 from job_agent.store import ops as journal
 from job_agent.ops import incidents
+from job_agent.platforms.spec import PLATFORM_LABELS
+from job_agent.user_action import account_action, account_reason, retire_account_entry
 
 _CHILDREN=[]
 
@@ -62,8 +66,17 @@ def drain(store, config, *, sender=None):
             if not config.notify.enabled or not channel or not channel.enabled: continue
             from job_agent.notification_topics import suppress
             if suppress(store, entry, config.notify, channel): continue
-            try: result=sender(channel,entry['title'],entry['body'],durable=False)
+            key = re.match(r'ops:user:(platform-action:[^:]+:[^:]+:(?:base|unknown):[0-9]+:[0-9-]+):', entry.get('dedupe_key') or '')
+            try:
+                if key:
+                    result=sender(channel,entry['title'],entry['body'],dedupe_key=key[1],outbox_store=store,
+                                  topic='user_action',notify_settings=config.notify,keep_failed=True)
+                else:
+                    result=sender(channel,entry['title'],entry['body'],durable=False)
             except Exception: result={'success':False,'error_code':'transport'}
+            if result.get('suppressed'):
+                retire_account_entry(store, entry['id'])
+                continue
             store.notification_result(entry['id'],result.get('success',False),
                 result.get('error_code',''),next_retry_at=time.time()+300)
 
@@ -181,10 +194,10 @@ class Controller:
         self.persist()
 
 
-    def notify(self,key,text, *, topic='ops'):
+    def notify(self,key,text, *, topic='ops', title='需要你处理｜job-agent 运维'):
         # Operational progress is local only. Only actual user-owned incidents notify.
         if key.startswith('user:'):
-            enqueue(self.store,self.config,key,'job-agent 自动运维',text,topic='user_action')
+            enqueue(self.store,self.config,key,title,text,topic='user_action')
             return
         mapping={
             'local-general':'review_failed','local-security':'review_failed','local-cross':'review_failed',
@@ -222,8 +235,11 @@ class Controller:
                 except Exception:
                     item['suspend_pending']=True
                 self.config.ops.auto_fix=False; self.config.ops.auto_merge=False
+            label = PLATFORM_LABELS.get(platform, 'job-agent 自动运维')
+            impact = '该平台的自动操作已暂停。' if platform in self.config.engine.platforms else '正在停用自动修复和自动合并。'
             self.notify('user:'+item['finding']['fingerprint'],
-                '这个问题系统自己修不好，相关平台或自动运维功能已停用：'+self.issue_link(item),topic='user_action')
+                f'影响：{impact}自动修复已两次失败。\n你要做：查看运维记录与修复历史，确认故障解决后再恢复功能。'
+                f'\n运维记录：{self.issue_link(item)}', title=f'需要你处理｜{label}：自动修复已停止')
         elif not deep and (item[field]>=self.config.ops.fixer.max_failed_repairs or reason in ('fixer_failed','no_unique_pr')):
             self.escalate(item,at,reason)
         if reason in ('fixer_failed','no_unique_pr'):
@@ -257,8 +273,31 @@ class Controller:
                 self.fail(item,at,'recurrence')
                 item['reopen_issue']=True
                 item['issue_closed']=False
-            if amount and item['owner']=='user':
-                self.notify('user:'+safe['fingerprint'],'需要本人处理：'+safe['reason_code']+'；请按运维手册操作。',topic='user_action')
+            pending_notice = item.get('pending_account_notice_at')
+            if item['owner'] != 'user' or (not amount and pending_notice is None):
+                continue
+            if not self.config.notify.enabled:
+                continue
+            observed = f.get('last_seen', at) if amount else pending_notice
+            try:
+                action = account_action(self.config, self.store, safe['platform'], safe['reason_code'],
+                                        impact='该平台的自动操作已遇到账号问题，可能暂停或跳过。',
+                                        at=observed)
+            except (OSError, sqlite3.Error):
+                item['pending_account_notice_at'] = observed
+                logging.getLogger(__name__).warning('account alert registration unavailable platform=%s', safe['platform'])
+                continue
+            item.pop('pending_account_notice_at', None)
+            if action:
+                key, title, body = action
+            elif account_reason(safe['platform'], safe['reason_code']):
+                continue  # The self-check may replay an incident verified as recovered.
+            else:
+                label = PLATFORM_LABELS.get(safe['platform'], 'job-agent 运维')
+                key, title = safe['fingerprint'], f'需要你处理｜{label}：运维异常'
+                body = (f"影响：该平台或功能的最近一次运行出现异常。\n原因码：{safe['reason_code']}"
+                        f"\n你要做：打开工作台的运维记录，按原因码确认受影响的任务。\n运维记录：{self.issue_link(item)}")
+            self.notify('user:'+key, body, title=title)
         self.persist()
 
     def assign_issues(self,*,create=True):

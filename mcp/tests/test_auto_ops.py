@@ -153,7 +153,9 @@ class OpsTests(unittest.TestCase):
         control=Controller(self.store,self.config,self.home,github=Mock())
         control.discover(report,AT)
         self.assertEqual({i['owner'] for i in control.data['items'].values()},{'user'})
-        self.assertIn('需要本人处理',self.store.notifications()[0]['body'])
+        row = self.store.notifications()[0]
+        self.assertIn('需要你处理', row['title'])
+        self.assertIn('具体 Ego 空间尚未确认', row['body'])
 
     def test_pending_qa_without_paid_call_and_outbound_removal(self):
         jid=self.job(); self.store.record_delivery(jid,status='sent',created_at=stamp(AT-100))
