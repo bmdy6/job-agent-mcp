@@ -111,13 +111,13 @@ class LocalOpsTests(unittest.TestCase):
         self.assertEqual(self.c.local_active(),1)
         self.c.poll_prs(AT+3); self.assertEqual(self.local.review.call_count,2)
 
-    def test_three_repair_rounds_persist_across_heads_and_restart_then_notify(self):
+    def test_two_repair_rounds_persist_across_heads_and_restart_then_escalate(self):
         self.config.ops.auto_fix=True; self.local.ci.return_value=False
-        for i in range(4):
+        for i in range(3):
             self.pr['head']['sha']=str(i+1)*40
             self.c.poll_prs(AT+i*100)
             receipt=self.c.data['local_prs']['17']
-            if i<3:
+            if i<2:
                 self.assertEqual(receipt['phase'],'repairing')
                 self.assertEqual(receipt['rounds'],i+1)
                 prompt=(Path(receipt['task'])/'task.md').read_text()
@@ -128,11 +128,12 @@ class LocalOpsTests(unittest.TestCase):
                 self.assertEqual(receipt['phase'],'waiting_head')
                 fixer=self.c.fixer
                 self.c=Controller(self.store,self.config,self.home,github=self.gh,local_checks=self.local,fixer=fixer)
-        self.assertEqual(self.c.fixer.call_count,3)
+        self.assertEqual(self.c.fixer.call_count,2)
         self.assertEqual(receipt['phase'],'halted')
-        self.assertEqual(receipt['rounds'],3)
+        self.assertEqual(receipt['rounds'],2)
         self.local.review.assert_not_called()
-        self.assertTrue(any('3 轮' in row['body'] for row in self.store.notifications()))
+        self.assertFalse(self.store.notifications())
+        self.assertTrue(any(i.get('owner')=='codex-deep' for i in self.c.data['items'].values()))
 
     def test_two_prs_with_identical_shas_cannot_share_worker_receipts(self):
         self.config.ops.auto_fix=True;self.config.ops.fixer.max_concurrent=2

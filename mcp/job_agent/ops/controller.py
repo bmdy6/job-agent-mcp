@@ -11,9 +11,10 @@ import sys
 import time
 import uuid
 from zoneinfo import ZoneInfo
-from job_agent.ops.check import collect, render, read_json, epoch
+from job_agent.ops.check import collect, render, read_json, epoch, problem
 from job_agent.ops.github import GitHub, merge_gate, stale_base
 from job_agent.store import ops as journal
+from job_agent.ops import incidents
 
 _CHILDREN=[]
 
@@ -72,6 +73,10 @@ def run_check(store, config, home, at, *, push=True):
         from job_agent.ops.replies import funnel
         report['funnel']=funnel(store,config,at)
     report['run_id']='ops_check:'+uuid.uuid4().hex
+    control=Controller(store,config,home)
+    control.discover(report,at)
+    pending=incidents.rows(control.data,opened=True)
+    report['incident_counts']={owner:sum(r['owner']==owner for r in pending) for owner in incidents.OWNERS}
     with (nullcontext() if store.connection.in_transaction else store.transaction()):
         store.save_run('ops_check',report)
         if push:
@@ -134,23 +139,90 @@ class Controller:
         self.store=store; self.config=config; self.home=Path(home)
         self.github=github or GitHub(config.ops.repository)
         self.fixer=fixer; self.deployer=deployer
+        self.at=time.time()
+        self._log_dirty=True
         self.data=state(store)
+        for item in self.data.get('items',{}).values():
+            if 'owner' not in item:
+                item['owner']='codex-deep' if item.get('failed_repairs',0)>=2 or item.get('phase') in ('held','held_running','halted') else 'auto-ops'
+                if item['phase']=='halted': item['phase']='queued'
         from job_agent.ops.local import LocalChecks
         self.local_checks=local_checks or LocalChecks(self.github, config.ops)
 
-    def persist(self): save(self.store,self.data)
+    def persist(self):
+        with (nullcontext() if self.store.connection.in_transaction else self.store.transaction()):
+            self._log_dirty=incidents.sync(self.store,self.data,self.at) or self._log_dirty
+            save(self.store,self.data)
+        if not self.store.connection.in_transaction and self._log_dirty:
+            incidents.export(self.store,self.home,self.at)
+            self._log_dirty=False
+
+    def ops_failure(self, stage, reason, at, *, event_key, pr=None):
+        self.at=at
+        f=dict(problem('all',reason,'mcp/job_agent/ops/controller.py'),stage=stage)
+        item,amount=incidents.intake(self.data,f,self.config.ops.rules,at,event_key)
+        if pr: item['pr']=pr
+        self.persist()
+        return item
+
+    def escalate(self,item,at,reason):
+        self.at=at
+        item.update(owner='codex-deep',last_failure=reason,updated_at=at)
+        if item['phase']=='held_running' and item.get('worker_owner','auto-ops')!='codex-deep' and item.get('task'):
+            item.setdefault('uncertain_workers',[]).append(dict(task=item['task'],pid=item.get('pid'),started_at=item.get('started_at')))
+            item['phase']='queued'
+        if item['phase'] not in ('held_running','starting','fixing','awaiting_pr'):
+            item['phase']='queued'
+        self.persist()
+
 
     def notify(self,key,text, *, topic='ops'):
-        enqueue(self.store,self.config,key,'job-agent 自动运维',text,topic=topic)
+        # Operational progress is local only. Only actual user-owned incidents notify.
+        if key.startswith('user:'):
+            enqueue(self.store,self.config,key,'job-agent 自动运维',text,topic='user_action')
+            return
+        mapping={
+            'local-general':'review_failed','local-security':'review_failed','local-cross':'review_failed',
+            'review-policy':'review_failed','local-ci-infra':'ci_failed','local-exhausted':'fixer_failed',
+            'local-no-head':'worker_unknown','local-worker':'worker_unknown','local-launch':'worker_unknown',
+            'local-interrupted':'worker_unknown','worker-unknown':'worker_unknown','launch-unknown':'worker_unknown',
+            'mutation-unknown':'worker_unknown','merge-failed':'merge_failed','deploy-failed':'deploy_failed',
+            'issue-unknown':'worker_unknown','duplicate':'duplicate_issue','manual-pr':'protected_path',
+            'breaker-write':'breaker_write_failed'}
+        prefix=key.removeprefix('user_action:').split(':')[0]
+        reason=mapping.get(prefix)
+        if reason:
+            pr_match=re.search(r'PR #(\d+)',text)
+            self.ops_failure(prefix if reason!='review_failed' else 'review',reason,self.at,
+                             event_key=key,pr=int(pr_match[1]) if pr_match else None)
 
     def fail(self, item, at, reason):
-        item['failed_repairs']=item.get('failed_repairs',0)+1
+        self.at=at
+        deep=item.get('owner')=='codex-deep'
+        field='deep_failures' if deep else 'failed_repairs'
+        item[field]=item.get(field,0)+1
         item.update(last_failure=reason,phase='queued',updated_at=at)
-        item.pop('task',None); item.pop('pr',None)
-        if item['failed_repairs']>=self.config.ops.fixer.max_failed_repairs:
-            item['phase']='halted'
-            self.notify('halt:'+item['finding']['fingerprint'],
-                '这个问题自动修不好：'+item['finding']['reason_code']+'\n'+self.issue_link(item),topic='user_action')
+        item.pop('task',None)
+        if deep and item[field]>=2:
+            item.update(owner='user',phase='halted')
+            platform=item['finding']['platform']
+            if platform in self.config.engine.platforms:
+                self.store.pause_platform(platform,'ops_deep_exhausted')
+            else:
+                # Self-ops faults disable only the failing automation feature.
+                from job_agent.service.settings import update_settings
+                try:
+                    update_settings({'ops.auto_fix':False,'ops.auto_merge':False},confirm=True,
+                                    actor='codex-deep',reason='deep_exhausted',source='ops')
+                except Exception:
+                    item['suspend_pending']=True
+                self.config.ops.auto_fix=False; self.config.ops.auto_merge=False
+            self.notify('user:'+item['finding']['fingerprint'],
+                '这个问题系统自己修不好，相关平台或自动运维功能已停用：'+self.issue_link(item),topic='user_action')
+        elif not deep and (item[field]>=self.config.ops.fixer.max_failed_repairs or reason in ('fixer_failed','no_unique_pr')):
+            self.escalate(item,at,reason)
+        if reason in ('fixer_failed','no_unique_pr'):
+            self.ops_failure('fixer',reason,at,event_key=item['finding']['fingerprint']+':'+reason+':'+str(item.get('attempts',0)),pr=item.get('pr'))
         self.persist()
 
     def issue_link(self,item):
@@ -158,83 +230,160 @@ class Controller:
         return f'https://github.com/{self.config.ops.repository}/issues/{int(number)}' if number else '尚未建立 Issue'
 
     def discover(self,report,at):
-        if report.get('run_id') and self.data.get('last_report')==report['run_id']:
-            return
+        self.at=at
+        if report.get('run_id') and self.data.get('last_report')==report['run_id']: return
         self.data['last_report']=report.get('run_id')
-        for f in report['problems']:
-            fp=f['fingerprint']
-            if f.get('user_required'):
-                self.notify('user:'+fp,'需要本人处理：'+f['reason_code']+'；请按运维手册操作，系统不会绕过登录或风控。',topic='user_action')
-                continue
-            if fp not in self.data['items']:
-                self.data['items'][fp]=dict(finding=f,phase='queued',failed_repairs=0,attempts=0,created_at=at,run_id=report.get('run_id',''))
-            elif (self.data['items'][fp]['phase']=='resolved'
-                  and f.get('last_seen',at)>self.data['items'][fp].get('verified_at',0)):
-                # Recurrence retains the repair budget; it must not get a fresh two attempts.
-                self.fail(self.data['items'][fp],at,'recurrence')
+        for f in report.get('incidents',report['problems']):
+            if not f.get('reason_code') or f.get('placeholder'): continue
+            safe=incidents.safe_finding(f)
+            if not f.get('run_id'): f=dict(f,run_id=report.get('run_id',''))
+            prior=self.data['items'].get(safe['fingerprint'])
+            was_resolved=prior and prior['phase']=='resolved'
+            source=f.get('source_window',report.get('run_id','unknown'))
+            item,amount=incidents.intake(self.data,f,self.config.ops.rules,at,source,
+                                       cumulative='source_window' in f)
+            if was_resolved and amount and f.get('last_seen',at)>item.get('verified_at',0):
+                self.fail(item,at,'recurrence')
+                item['reopen_issue']=True
+                item['issue_closed']=False
+            if amount and item['owner']=='user':
+                self.notify('user:'+safe['fingerprint'],'需要本人处理：'+safe['reason_code']+'；请按运维手册操作。',topic='user_action')
         self.persist()
 
-    def assign_issues(self):
-        open_issues=self.github.issues()
+    def assign_issues(self,*,create=True):
+        open_issues=self.github.issues() if create else []
         by_fp={}
         for issue in open_issues:
             match=re.search(r'<!-- job-agent-ops:([a-f0-9]{24}) -->',issue.get('body') or '')
             if match: by_fp.setdefault(match[1],[]).append(issue)
-        for fp,item in self.data['items'].items():
-            if item['phase'] not in ('queued','issue_pending'): continue
+        for fp,item in list(self.data['items'].items()):
+            if item.get('phase')=='ignored': continue
+            if item.get('issue'):
+                if item['phase']=='resolved' and not item.get('issue_closed'):
+                    self.github.close_issue(item['issue']); item['issue_closed']=True
+                if item.pop('reopen_issue',False): self.github.reopen_issue(item['issue'])
+                self.github.incident_labels(item['issue'],item.get('owner','auto-ops'))
+                continue
+            if not create or item['phase'] not in ('queued','issue_pending','halted'): continue
             existing=by_fp.get(fp,[])
             if len(existing)>1:
                 item['phase']='held'; self.notify('duplicate:'+fp,'发现重复运维 Issue，需要人工合并。'); continue
             if existing:
-                item['issue']=existing[0]['number']; item['phase']='queued'
+                item['issue']=existing[0]['number']
+                if existing[0].get('state')=='closed': self.github.reopen_issue(item['issue'])
+                self.github.incident_labels(item['issue'],item.get('owner','auto-ops'))
+                if item['phase']!='halted': item['phase']='queued'
             elif item['phase']=='issue_pending':
                 item['phase']='held'
                 self.notify('issue-unknown:'+fp,'创建 Issue 的结果不明，需要人工核对；不会重复开单。')
             else:
                 item['phase']='issue_pending'; self.persist()
-                issue=self.github.create_issue(item['finding'],item.get('run_id',''))
-                item['issue']=int(issue['number']); item['phase']='queued'
+                issue=self.github.create_issue({**item['finding'],'owner':item.get('owner','auto-ops')},item.get('run_id',''))
+                item['issue']=int(issue['number'])
+                if item['phase']!='halted': item['phase']='queued'
         self.persist()
 
     def reconcile_fixers(self,at):
+        self.at=at
         _CHILDREN[:]=[c for c in _CHILDREN if c.poll() is None]
-        for item in self.data['items'].values():
-            if item['phase'] not in ('fixing','starting'): continue
+        for item in list(self.data['items'].values()):
+            item['uncertain_workers']=[worker for worker in item.get('uncertain_workers',[])
+                                       if not journal.result(self.store,Path(worker['task'])).get('finished_at')]
+            if item['phase'] not in ('fixing','starting','held_running'): continue
             task=Path(item['task'])
             result=journal.result(self.store,task)
             if result.get('finished_at'):
                 if result.get('exit_code')==0:
+                    if item.get('worker_owner')=='codex-deep' and self.deep_decision(item,task,at): continue
                     item['phase']='awaiting_pr'; item['updated_at']=at
-                else: self.fail(item,at,'fixer_failed')
-            elif at-item['started_at']>self.config.ops.fixer.timeout_minutes*60+60:
+                else:
+                    if item.get('worker_owner')=='auto-ops': item['owner']='auto-ops'
+                    self.fail(item,at,'fixer_failed')
+            elif item['phase']!='held_running' and at-item['started_at']>(self.config.ops.deep_fixer if item.get('worker_owner')=='codex-deep' else self.config.ops.fixer).timeout_minutes*60+60:
                 # No known exit means an orphan might still be running: keep its capacity reserved.
                 item['phase']='held_running'
+                self.escalate(item,at,'worker_unknown')
                 self.notify('worker-unknown:'+item['finding']['fingerprint'],
                     '修复进程结果不明，需要人工核对：'+self.issue_link(item))
         self.persist()
 
-    def start_queue(self,at):
-        options=self.config.ops.fixer
+    def deep_decision(self,item,task,at):
+        """Accept bounded machine decisions; prose is never executable."""
+        decision=journal.decision(task)
+        if not isinstance(decision,dict): return False
+        action=decision.get('action')
+        if action not in ('suspend','configure'): return False
+        from job_agent.service.settings import update_settings
+        try:
+            if action=='suspend':
+                platform=item['finding']['platform']
+                if platform in self.config.engine.platforms:
+                    self.store.pause_platform(platform,'ops_deep_suspended')
+                elif item['finding'].get('stage')!='diagnostic':
+                    update_settings({'ops.auto_fix':False,'ops.auto_merge':False},confirm=True,
+                                    actor='codex-deep',reason='deep_suspended',source='ops')
+                    self.config.ops.auto_fix=False; self.config.ops.auto_merge=False
+                else: raise ValueError('Unknown suspension scope')
+                item.update(phase='resolved',verified_at=at,disposition='suspended')
+            else:
+                changes=decision.get('changes',{})
+                allowed={'ops.gate.timeout_minutes','ops.reviewer.timeout_minutes','ops.deep_fixer.timeout_minutes'}
+                if not changes or not isinstance(changes,dict) or set(changes)-allowed: raise ValueError('Unapproved configuration scope')
+                update_settings(changes,confirm=True,actor='codex-deep',reason='deep_configuration',source='ops')
+                from job_agent.config import load_config
+                self.config=load_config()
+                item.update(phase='verifying',deployed_at=at,verify_at=at+self.config.ops.verify_after_seconds)
+            self.persist()
+            return True
+        except Exception:
+            self.fail(item,at,'deep_decision_failed')
+            return True
+
+    def start_queue(self,at,*,deep=False):
+        self.at=at
+        options=self.config.ops.deep_fixer if deep else self.config.ops.fixer
         zone=ZoneInfo(self.config.engine.timezone)
         today=datetime.fromtimestamp(at,zone).date()
         used=sum(datetime.fromtimestamp(json.loads(r[0])['at'],zone).date()==today
-            for r in self.store.connection.execute("SELECT summary FROM events WHERE source_key LIKE 'ops-attempt:%'"))
-        active=self.local_active()+sum(i['phase'] in ('starting','fixing','awaiting_pr','held_running','merging','deploying','verifying')
+            for r in self.store.connection.execute("SELECT summary FROM events WHERE source_key LIKE ?", ('ops-deep-attempt:%' if deep else 'ops-attempt:%',)))
+        uncertain=sum(bool(i.get('uncertain_workers')) for i in self.data['items'].values())
+        active=(sum(v.get('phase')=='repairing' for v in self.data.get('local_prs',{}).values()) if deep else self.local_active()+uncertain)+sum(i['phase'] in (('starting','fixing','held_running','merging','deploying','verifying') if deep else ('starting','fixing','awaiting_pr','held_running','merging','deploying','verifying'))
                    for i in self.data['items'].values())
-        for fp,item in self.data['items'].items():
+        for fp,item in list(self.data['items'].items()):
+            if item.get('owner','auto-ops')!=('codex-deep' if deep else 'auto-ops'): continue
             if used>=options.max_daily or active>=options.max_concurrent: break
             if item['phase']!='queued' or not item.get('issue'): continue
             # A budget consumed by repeated process/PR failures also stops at two failed repairs.
-            if item['failed_repairs']>=options.max_failed_repairs: continue
+            if item.get('deep_failures' if deep else 'failed_repairs',0)>=options.max_failed_repairs: continue
             item['attempts']+=1
             task=self.home/'ops'/'tasks'/str(item['issue'])/str(item['attempts'])
             task.mkdir(parents=True,mode=0o700)
             template=Path(__file__).with_name('task.md').read_text()
             text=template.format(issue=item['issue'],repository=self.config.ops.repository,task_dir=str(task),**item['finding'])
+            if deep:
+                history=json.dumps(item.get('history',[]),ensure_ascii=False)
+                text=('Deep Codex session: stop and rethink the approach before editing. '
+                      'Read ALL fingerprint history below, prior failed PRs and their review comments using gh. '
+                      'First inspect any uncertain workers listed below and local_prs reservations in ops_state. '
+                      'Until their exit/effect is positively verified, act as a read-only investigator; do not edit, '
+                      'restart, kill, clear reservations, merge, deploy or repeat an external effect. '
+                      'Do not patch indefinitely in a failed direction. Choose a different repair, a configuration change, '
+                      'or suspend ONLY the affected platform/feature and explain why. '
+                      'Do not change job direction, spend money, bypass login/risk, or send HR messages. '
+                      'For configuration/suspension decisions write decision.json beside result.md. '
+                      'Use {"action":"suspend"} for this fingerprint scope, or '
+                      '{"action":"configure","changes":{...}} only for ops.gate.timeout_minutes, '
+                      'ops.reviewer.timeout_minutes or ops.deep_fixer.timeout_minutes. '
+                      'Explain evidence and scope in result.md; controller applies guarded settings. '
+                      'Never merge/deploy or re-enable auto_merge yourself; controller verifies recovery first.\n'
+                      +history+'\nUncertain workers (private metadata): '+json.dumps(item.get('uncertain_workers',[]))+'\n'+text+'\nRelated PR: '+str(item.get('pr','none'))+
+                      '. If an open PR already fixes this Issue, update that branch instead of creating another. '
+                      'If replacing a failed approach, close the superseded PR before opening a replacement.')
+                item['deep_attempts']=item.get('deep_attempts',0)+1
             (task/'task.md').write_text(text)
-            item.update(phase='starting',task=str(task),started_at=at,updated_at=at)
+            item.update(phase='starting',task=str(task),started_at=at,updated_at=at,worker_owner=item.get('owner','auto-ops'))
             with self.store.transaction():
-                self.store.append_event({'at':at,'fingerprint':fp,'issue':item['issue']},source_key='ops-attempt:'+uuid.uuid4().hex)
+                self.store.append_event({'at':at,'fingerprint':fp,'issue':item['issue']},source_key=('ops-deep-attempt:' if deep else 'ops-attempt:')+uuid.uuid4().hex)
                 self.persist()
             try:
                 item['pid']=self.fixer(task,options.command,Path(self.config.ops.repo_path).expanduser(),options.timeout_minutes*60)
@@ -242,12 +391,19 @@ class Controller:
             except Exception:
                 # Popen may have launched before failing: reserve capacity until a result is observed.
                 item['phase']='held_running'
+                self.escalate(item,at,'worker_unknown')
                 self.notify('launch-unknown:'+fp,'修复启动结果不明，需要人工核对：'+self.issue_link(item))
             self.persist(); used+=1; active+=1
 
     def evidence(self, pr):
         if self.config.ops.gate.mode == 'local':
-            return self.github.evidence(pr, local=True)
+            result=self.github.evidence(pr,local=True)
+            from job_agent.ops.github import protected
+            if any(protected(p,self.config.ops.protected_paths) for f in result[0]
+                   for p in (f['filename'],f.get('previous_filename',f['filename']))):
+                full=self.github.evidence(pr)
+                result=(result[0],full[1],*result[2:])
+            return result
         return self.github.evidence(pr)
 
     def local_active(self):
@@ -255,6 +411,7 @@ class Controller:
                    for v in self.data.get('local_prs', {}).values())
 
     def poll_local(self, prs, at):
+        self.at=at
         options=self.config.ops
         if not options.reviewer.login:
             options.reviewer.login=self.github.api('/user')['login']
@@ -265,6 +422,15 @@ class Controller:
             evidence=self.evidence(pr)
             # Reuse all existing trust/path/size policy before executing PR tests.
             _, reason=merge_gate(pr, evidence, options)
+            timer_key=str(pr['number'])+':'+pr['head']['sha']+':'+reason
+            timers=self.data.setdefault('gate_waits',{})
+            if reason in ('ci_not_green','untrusted_or_stale_pr'):
+                started=timers.setdefault(timer_key,at)
+                if at-started>3600:
+                    self.ops_failure('gate',reason,at,event_key=timer_key,pr=pr['number'])
+            else:
+                self.data['gate_waits']={k:v for k,v in timers.items() if not k.startswith(str(pr['number'])+':')}
+            self.persist()
             if reason=='untrusted_or_stale_pr' and stale_base(pr, evidence[-1], options):
                 try: self.github.update_branch(pr)
                 except Exception as error:
@@ -284,6 +450,10 @@ class Controller:
                     if at-receipt['started_at'] > options.fixer.timeout_minutes*60+60:
                         receipt['phase']='held_running'; self.persist()
                         self.notify('local-worker:'+key, '本地 CI 修复结果不明，需要人工核对 PR #'+key)
+                    continue
+                if result.get('exit_code')!=0:
+                    receipt['phase']='halted'; self.persist()
+                    self.ops_failure('ci_repair','fixer_failed',at,event_key='local-failed:'+key+':'+head,pr=pr['number'])
                     continue
                 receipt['phase']='waiting_head'
                 receipt['finished_at']=at
@@ -312,10 +482,11 @@ class Controller:
                     continue
                 receipt.update(ci=success, phase='ready'); self.persist()
             if not receipt['ci']:
+                if any(i.get('owner') in ('codex-deep','user') and i.get('pr')==pr['number'] for i in self.data['items'].values()): continue
                 if not options.auto_fix: continue
-                if receipt['rounds']>=3:
+                if receipt['rounds']>=2:
                     receipt['phase']='halted'; self.persist()
-                    self.notify('user_action:local-exhausted:'+key, 'user_action：本地 CI 自动修复已满 3 轮，停止：PR #'+key)
+                    self.notify('user_action:local-exhausted:'+key, 'user_action：本地 CI 自动修复已满 2 轮，停止：PR #'+key)
                     continue
                 zone=ZoneInfo(self.config.engine.timezone)
                 today=datetime.fromtimestamp(at,zone).date()
@@ -336,7 +507,7 @@ class Controller:
                     "Do not send applications, HR messages or notifications, expose private data, or bypass protected-path policy. "
                     f"Read CI log at {task/'ci.log'}. Use a temporary JOB_AGENT_HOME and JOB_AGENT_TESTING=1. "
                     "Run python3 scripts/ci-checks.py. Commit and push HEAD only to the named PR branch; "
-                    "do not force push, merge, deploy, touch production data, use paid APIs or Claude CLI. "
+                    "do not force push, merge, deploy, touch production data, use paid APIs. "
                     f"Write result.md and DONE in {repair}. Preserve all unrelated changes.")
                 receipt.update(phase='reserved', task=str(repair), started_at=at)
                 with self.store.transaction():
@@ -381,8 +552,11 @@ class Controller:
                         'head':head,'base':base,'error':type(error).__name__})+'\n')
                     self.notify('user_action:local-'+lane+':'+key+':'+head+':'+base+':'+policy,
                                 'user_action：'+lane+' 审查失败/超时/不可用；不会放行 PR #'+key)
+                if receipt.get(field)=='failed': receipt['incident_recorded']=True
                 policies[lane] = binding
-                receipt['phase']='ready'; self.persist()
+                receipt['phase']='ready'
+                if receipt.get(field)=='completed': receipt['last_success_at']=at
+                self.persist()
 
     def current_gate(self, pr):
         ok, reason = merge_gate(pr, self.evidence(pr), self.config.ops)
@@ -400,11 +574,13 @@ class Controller:
         return True, 'ready'
 
     def poll_prs(self,at):
+        self.at=at
         prs=self.github.prs()
         if self.config.ops.gate.mode == 'local':
             self.poll_local(prs, at)
-        for item in self.data['items'].values():
+        for item in list(self.data['items'].values()):
             phase=item['phase']
+            if item.get('owner')=='user': continue
             if phase in ('merging','deploying'):
                 # Reconcile a lost merge response without issuing a second merge or deployment.
                 pr=self.github.pr(item['pr'])
@@ -424,16 +600,30 @@ class Controller:
                 continue
             if phase=='fixing': continue  # Do not merge while Codex may still be changing the branch.
             pr=self.github.pr(matches[0]['number'])
+            item['pr']=pr['number']
+            from job_agent.ops.github import protected
+            files=self.evidence(pr)[0]
+            high_risk=any(protected(p,self.config.ops.protected_paths) for f in files
+                          for p in (f['filename'],f.get('previous_filename',f['filename'])))
+            if high_risk and item.get('owner')!='codex-deep':
+                item['phase']='queued'; self.escalate(item,at,'protected_path')
+                continue
             ok,reason=self.current_gate(pr)
             item['gate']=reason
             if reason in ('protected_path','change_size'):
-                item.update(phase='held',pr=pr['number'])
-                self.notify('manual-pr:'+str(pr['number']),'auto-ops PR 需要 Claude 审查：'+reason+f"；PR #{pr['number']}")
-            if not ok or not self.config.ops.auto_merge:
-                if at-item.get('updated_at',at)>3600:
-                    self.notify('gate:'+str(pr['number'])+':'+reason,'运维 PR 尚未满足自动合并条件：'+reason+f"；PR #{pr['number']}")
+                item.update(pr=pr['number'])
+                if item.get('owner')!='codex-deep':
+                    item['phase']='queued'
+                    self.escalate(item,at,reason)
+            if not ok:
+                timers=item.setdefault('gate_since',{})
+                started=timers.setdefault(reason,at)
+                if reason in ('ci_not_green','untrusted_or_stale_pr') and at-started>3600:
+                    self.ops_failure('gate',reason,at,event_key='gate:'+str(pr['number'])+':'+reason+':'+pr['head']['sha'],pr=pr['number'])
                 continue
-            if self.local_active(): continue
+            item.pop('gate_since',None)
+            if not self.config.ops.auto_merge and not self.recovery_allowed(item): continue
+            if self.local_active() or any(other.get('uncertain_workers') for other in self.data['items'].values()): continue
             if any(other is not item and other['phase'] in ('starting','fixing','held_running','deploying')
                    for other in self.data['items'].values()):
                 continue  # Quiesce all ops writers before deploy.py snapshots/restores the database.
@@ -442,6 +632,10 @@ class Controller:
             if fresh['head']['sha']!=pr['head']['sha']: continue
             ok,reason=self.current_gate(fresh)
             if not ok: continue
+            if self.recovery_allowed(item):
+                self.data['breaker']['recovery_attempted']=True
+                item['breaker_recovery']=True
+                item['recovery_for']=self.data['breaker']['sha']
             item.update(phase='merging',pr=pr['number'],head=pr['head']['sha']); self.persist()
             result=self.github.merge(pr)
             if not result.get('merged') or not re.fullmatch(r'[a-f0-9]{40}',result.get('sha','')):
@@ -450,7 +644,17 @@ class Controller:
             self.persist()
         self.persist()
 
+    def recovery_allowed(self,item):
+        return (item.get('owner')=='codex-deep' and self.config.ops.deploy
+                and self.data.get('breaker',{}).get('status')=='applied'
+                and item.get('merge_sha')==self.data['breaker'].get('sha')
+                and not self.data['breaker'].get('recovery_attempted'))
+
     def record_merge(self, item, sha, at):
+        if self.recovery_allowed(item):
+            self.data['breaker']['recovery_attempted']=True
+            item['breaker_recovery']=True
+            item['recovery_for']=self.data['breaker']['sha']
         history = self.data.setdefault('auto_merges', {})
         history.setdefault(sha, dict(merged_at=at, pr=item.get('pr'), issue=item.get('issue')))
         item['merge_sha'] = sha
@@ -468,7 +672,7 @@ class Controller:
     def circuit_breaker(self, at):
         history = self.data.setdefault('auto_merges', {})
         # Adopt in-flight records written by the pre-breaker controller.
-        for item in self.data['items'].values():
+        for item in list(self.data['items'].values()):
             sha = item.get('merge_sha')
             if sha and sha not in history and (item.get('deployed_at') or item.get('last_failure') == 'deployment_failed'):
                 row = dict(merged_at=item.get('deployed_at', item.get('updated_at', at)), pr=item.get('pr'), issue=item.get('issue'))
@@ -497,15 +701,16 @@ class Controller:
                         'user_action：自动熔断写配置失败，本轮禁止自动合并；请手动关闭 ops.auto_merge 并检查配置历史。')
         else:
             handled.extend(key for key, _ in failures)
-            self.data['breaker'] = dict(status='applied', reason=failure['failure'],
+            self.data['breaker'] = dict(status='applied', sha=sha,reason=failure['failure'],
                                        at=at, history_id=result.get('history_id'))
             self.notify('user_action:breaker:'+sha,
                 'user_action：近 7 天自动合并的 PR 部署失败或复查原因码仍在，已关闭 ops.auto_merge。'
                 '原因：'+failure['failure']+'；PR #'+str(failure.get('pr'))+
-                '。后续只开 Issue/PR，等待 Claude 审查后手动重新开启。')
+                '。后续只开 Issue/PR，由 codex-deep 修复并验证后恢复。')
         self.persist()
 
     def perform_deploy(self,item,sha,at):
+        self.at=at
         self.record_merge(item, sha, at)
         if not self.config.ops.deploy:
             item.update(phase='merged', merge_sha=sha)
@@ -528,18 +733,23 @@ class Controller:
             self.store.connection=reopened.connection
         if error_type:
             item.update(phase='held',last_failure='deployment_failed')
+            if item.get('owner')=='codex-deep': self.fail(item,at,'deploy_failed')
+            else: self.escalate(item,at,'deploy_failed')
             self.deployment_failure(item, max(at,time.time()), 'deployment_failed')
             self.notify('deploy-failed:'+sha,'部署失败或未能确认；deploy.py 的事务负责回滚。请核对运行版本及健康状态；错误类型：'+error_type)
         else:
             # Deployment can take 15+ minutes. Observation starts after it actually completes.
             completed=max(at,time.time())
             self.data['last_deployment'] = dict(sha=sha, deployed_at=completed, health='healthy')
-            item.update(phase='verifying',deployed_at=completed,verify_at=completed+self.config.ops.verify_after_seconds)
+            item.update(phase='deployed',deployed_at=completed)
+            self.persist()
+            item.update(phase='verifying',verify_at=completed+self.config.ops.verify_after_seconds)
             self.notify('deployed:'+sha,'已部署，10 分钟后检查对应原因码：'+self.issue_link(item))
         self.persist()
 
     def verify(self,at):
-        for item in self.data['items'].values():
+        self.at=at
+        for item in list(self.data['items'].values()):
             if item['phase']!='verifying' or at<item['verify_at']: continue
             config=self.config.model_copy(deep=True)
             config.ops.rules.reason_daily_count=1
@@ -548,6 +758,8 @@ class Controller:
             self.store.save_run('ops_check',report)
             finding=item['finding']; platform=finding['platform']
             still=any(p['reason_code']==finding['reason_code'] and p['platform']==platform for p in report['problems'])
+            if finding.get('stage','diagnostic')!='diagnostic':
+                still|=item.get('last_seen',0)>item['deployed_at']
             if still:
                 self.deployment_failure(item, at, 'reason_persisted')
                 self.fail(item,at,'reason_persisted'); continue
@@ -561,27 +773,69 @@ class Controller:
                 if d['status']=='sent' and (epoch(d['created_at']) or 0)>item['deployed_at']:
                     job=self.store.get_job(d['job_id'])
                     fresh|=bool(job and (platform=='all' or job['platform']==platform))
+            if finding.get('stage','diagnostic')!='diagnostic':
+                success=self.data.get('local_prs',{}).get(str(item.get('pr')),{}).get('last_success_at',0)
+                fresh=success>item['deployed_at']
+                if finding['reason_code'] in ('deploy_failed','deployment_failed'):
+                    receipt=self.data.get('last_deployment',{})
+                    fresh=receipt.get('health')=='healthy' and receipt.get('deployed_at',0)>=item['deployed_at']
             if fresh:
                 item['phase']='resolved'; item['verified_at']=at
+                if item.get('breaker_recovery'):
+                    if self.data.get('breaker',{}).get('sha')!=item.get('recovery_for'):
+                        item['phase']='verifying'; continue
+                    from job_agent.service.settings import update_settings
+                    try:
+                        update_settings({'ops.auto_merge':True},confirm=True,actor='codex-deep',
+                                        reason='verified_breaker_recovery',source='ops')
+                    except Exception:
+                        item.update(phase='verifying',restore_pending=True)
+                        continue
+                    self.config.ops.auto_merge=True
+                    self.data['breaker']['status']='recovered'
                 self.notify('resolved:'+finding['fingerprint']+':'+str(item['attempts']),
                     '修复后已有新成功证据，原因码未再出现：'+self.issue_link(item))
             else:
                 self.notify('no-evidence:'+finding['fingerprint'],'部署后尚无新成功证据，继续观察：'+self.issue_link(item))
         self.persist()
 
+    def retry_suspensions(self):
+        for item in list(self.data['items'].values()):
+            if not item.get('suspend_pending'): continue
+            self.config.ops.auto_fix=False; self.config.ops.auto_merge=False
+            from job_agent.service.settings import update_settings
+            try:
+                update_settings({'ops.auto_fix':False,'ops.auto_merge':False},confirm=True,
+                                actor='codex-deep',reason='deep_exhausted',source='ops')
+            except Exception: continue
+            item.pop('suspend_pending',None)
+        self.persist()
+
     def tick(self,at,report=None):
+        self.at=at
         self.circuit_breaker(at)
+        self.retry_suspensions()
+        for item in list(self.data['items'].values()):
+            if 'owner' not in item:
+                item['owner']='codex-deep' if item.get('failed_repairs',0)>=2 or item.get('phase') in ('held','held_running','halted') else 'auto-ops'
+                if item['phase']=='halted' and item['owner']=='codex-deep': item['phase']='queued'
+        for key,receipt in list(self.data.get('local_prs',{}).items()):
+            if any(receipt.get(field)=='failed' for field in ('review','security_review','cross_review')) and not receipt.get('incident_recorded'):
+                self.ops_failure('review','review_failed',at,event_key='legacy-review:'+key+':'+receipt.get('head',''),pr=int(key))
+                receipt['incident_recorded']=True
         if report: self.discover(report,at)
         self.reconcile_fixers(at)
         self.verify(at)
-        if self.config.ops.auto_fix:
-            self.assign_issues()
+        if self.config.ops.repository:
+            self.assign_issues(create=self.config.ops.auto_fix)
         if (self.config.ops.auto_fix or self.config.ops.auto_merge or
                 (self.config.ops.enabled and self.config.ops.gate.mode=='local'
                  and self.config.ops.repository and self.config.ops.repo_path)):
             self.poll_prs(at)
         if self.config.ops.auto_fix:
+            self.start_queue(at,deep=True)
             self.start_queue(at)
+        self.persist()
         return self.data
 
 
@@ -611,6 +865,7 @@ def _poll(store,config,home,at,*,controller=None):
             with store.transaction():
                 if kind=='check': report=run_check(store,config,home,at)
                 else: reminder(store,config,at)
+                data['items']=state(store).get('items',{})
                 data['slots'][key]=at
                 # Keep 14 days of schedule receipts, not an ever-growing state document.
                 data['slots']={k:v for k,v in data['slots'].items() if at-v<14*86400}

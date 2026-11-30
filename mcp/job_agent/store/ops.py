@@ -41,3 +41,7 @@ def deployment_health(home):
     if not isinstance(name,str) or Path(name).name!=name: return 'unknown'
     outcome=read_json(Path(home)/'deployments'/name/'outcome.json',{})
     return 'healthy' if outcome.get('status')=='deployed' and outcome.get('health') else 'failed'
+
+
+def decision(task):
+    return read_json(Path(task)/'decision.json',{})

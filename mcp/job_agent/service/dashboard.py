@@ -255,7 +255,8 @@ def ops_summary(store, config):
             continue
         counts.append(dict(platform=row['platform'], **{k: row[k] if type(row.get(k)) is int and row[k]>=0 else None
                                                         for k in ('sent','unknown','failed')}))
-    return dict(enabled=config.ops.enabled, auto_merge=config.ops.auto_merge,
+    from job_agent.ops.incidents import rows
+    return dict(incidents=rows(state,opened=True),enabled=config.ops.enabled, auto_merge=config.ops.auto_merge,
                 check_time=stamp(latest.get('started_at')),
                 deployment=token(latest.get('deployment_health'), 'unknown'),
                 deployed_at=last_deployed[0], deployed_sha=last_deployed[1],

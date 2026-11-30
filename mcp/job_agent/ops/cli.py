@@ -15,6 +15,9 @@ def add_parser(sub):
     action.add_parser('poll')
     action.add_parser('replies')
     action.add_parser('status')
+    ledger=action.add_parser('incidents')
+    ledger.add_argument('--owner',choices=['auto-ops','codex-deep','user'])
+    ledger.add_argument('--open',action='store_true',dest='opened')
 
 
 def run(args):
@@ -23,6 +26,15 @@ def run(args):
         if not acquired: return 0
         with Store(home/'jobs.sqlite3') as store:
             at=time.time()
+            if args.ops_action=='incidents':
+                from job_agent.ops import incidents
+                from job_agent.ops.controller import state
+                from job_agent.textfmt import table
+                rows=incidents.rows(state(store),args.owner,args.opened)
+                print('\n'.join(table(['指纹','负责人','状态','平台','原因码','次数','Issue','PR'],
+                    [(r['fingerprint'],r['owner'],r['status'],r['platform'],r['reason_code'],str(r['count']),
+                      str(r['issue'] or '-'),str(r['pr'] or '-')) for r in rows])))
+                return 0
             if args.ops_action=='check':
                 report=run_check(store,config,home,at,push=not args.no_push)
                 print(render(report))

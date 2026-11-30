@@ -5,7 +5,7 @@ description: Use when operating job-agent daily automation, checking daily or mo
 
 # job-agent 运维
 
-这是 Claude、Codex 共用的唯一运维入口。先查实际运行版本、配置和状态，再处理；修复后验证，最后汇总。本文不授权新增投递、替用户沟通、改变求职方向或消费付费 API。已有 daily 投递授权和限额继续有效，不能因诊断而扩大。
+这是 Codex 使用的唯一运维入口。先查实际运行版本、配置和状态，再处理；修复后验证，最后汇总。本文不授权新增投递、替用户沟通、改变求职方向或消费付费 API。已有 daily 投递授权和限额继续有效，不能因诊断而扩大。
 
 ## 1. 整体怎么跑
 
@@ -26,7 +26,7 @@ flowchart LR
 | monitor：`com.job-agent.monitor`，旧安装可能是 `com.bmdy6.job-agent-monitor` | 常驻只读轮询，按 engine.monitor.interval_minutes 与每平台 allowed_hours 运行；KeepAlive 负责进程退出后恢复。platform_busy/not_due/outside_hours 属于正常等待。每个平台独立记录最后成功、失败阶段和原因；不自动回复 HR。以 reply_monitor_status.service 和 plist 为准，不能同时装两份。 |
 | heartbeat：`com.bmdy6.job-agent-heartbeat` | 独立短进程，默认每 300 秒运行一次。检查 daily/monitor 的持久化业务进展、通知失败与恢复；不访问网站、不结束任何进程。旧标签保留兼容。独立安装器只管理心跳，不构建运行时。 |
 
-数据根目录为 `${JOB_AGENT_HOME:-$HOME/.job-agent}`。`config.yaml` 加上允许的 `daily.yaml` 覆盖构成有效配置；私密环境文件为 `daily.env.json`（0600，环境变量优先，禁止输出）。`jobs.sqlite3` schema v7 中的 runs、worker_state、monitor_platform_state、notifications 是状态真源；旧 `daily-last-run.json`、`monitor-runtime.json` 等只是迁移输入，不能编辑它们制造恢复。
+数据根目录为 `${JOB_AGENT_HOME:-$HOME/.job-agent}`。`config.yaml` 加上允许的 `daily.yaml` 覆盖构成有效配置；私密环境文件为 `daily.env.json`（0600，环境变量优先，禁止输出）。`jobs.sqlite3` schema v7 中的 runs、worker_state、monitor_platform_state、notifications 保存运行状态；ops_state 中的 items 保存问题台账；旧 `daily-last-run.json`、`monitor-runtime.json` 等只是迁移输入，不能编辑它们制造恢复。
 
 `runtime/current` 指向不可变提交快照，快照含 `.venv`、deployment.json；`deployments/` 保留配置/plist/数据库备份及回滚信息。正常程序日志在 `$JOB_AGENT_HOME/logs/{daily,collect,delivery,monitor,heartbeat}.log` 及轮转文件；launchd 启动器输出路径以实际 plist 的 StandardOutPath/StandardErrorPath 为准，旧安装可能直接写根目录的同名日志。
 
@@ -87,9 +87,9 @@ launchctl print "gui/$(id -u)/com.bmdy6.job-agent-heartbeat"
 | `reply` | monitor 的 HR 回复及既有申请状态通知 |
 | `reply_reminder` | `ops replies` 的「待你回复」表格 |
 | `delivery_summary` | 「📮 每日投递」及投递汇总；21:30 起的漏斗单独推送，不夹带运维自检错误 |
-| `user_action` | `ops.rules.user_required` 的本人事项（登录、风控、异常跳转、账号类型），短信/扫码/验证码；同一指纹自动修复失败两次的「自动修不好」 |
+| `user_action` | `ops.rules.user_required` 的本人事项（登录、风控、异常跳转、账号类型），短信/扫码/验证码；同一指纹 Codex 深度处理失败两次的「系统自己修不好」 |
 | `alert` | 运行告警、心跳告警/恢复、平台/浏览器检查、模型预算告警 |
-| `ops` | 运维自检表、开 Issue、修复、合并、部署等自动运维进度 |
+| `ops` | 运维自检表；开单、修复、合并和部署进度只留台账 |
 | `daily_other` | 采集结果、跟进预览和跟进结果等其他每日推送 |
 
 只看 HR 回复、投递数与必须本人处理的事项时，建议：
@@ -164,7 +164,7 @@ python3 scripts/ops-reason-codes.py --logs "$JOB_AGENT_HOME/logs" \
 
    不向测试临时目录注入付费凭据。需要生产配置复现时只复制必要设置，关闭通知并用 FakeBrowser/假模型/虚拟时钟；不用真实投递验证错误处理。
 
-2. diff 复核、隐私检查、draft PR 写明问题、行为、验证与未覆盖的原站分支。独立审查通过后由有权限的负责人合并、部署；任务明确 Codex 不合并/不部署时，Codex 到 draft PR 为止。CI/单测通过不替代生产验收。
+2. diff 复核、隐私检查、非草稿 PR 写明问题、行为、验证与未覆盖的原站分支。独立审查和当前门禁通过后，只有已授权的控制器合并、部署；任务明确不合并/不部署时，到 PR 为止。CI/单测通过不替代生产验收。
 3. 部署负责人先处理其他写入者并核对目标提交，以 `scripts/deploy.py` 为唯一运行时切换入口。生产等待空闲，不能为了部署停 daily：
 
    ```sh
@@ -219,20 +219,20 @@ job-agent settings history
 | 文章防线 | 当前实现 | 边界 / 未做部分 |
 | --- | --- | --- |
 | 第一关：提交前自证与无记忆复查 | fixer 临时目录全量自测、部署演练；新会话只读 Codex 审查；可选 Gemini 交叉审查 | Gemini 默认关闭，开启后单独绑定凭据；未开时没有第二模型 |
-| 第二关：AI 审查、分级与收敛 | important / nit / pre_existing，只有 important 阻塞；增量 diff、显式解决旧发现、正文去重；CI 修复最多三轮后 user_action | 未实现多 Agent 投票过滤；base / 历史 / 策略改变时完整重审 |
+| 第二关：AI 审查、分级与收敛 | important / nit / pre_existing，只有 important 阻塞；增量 diff、显式解决旧发现、正文去重；CI 普通修复最多两轮后 codex-deep | 未实现多 Agent 投票过滤；base / 历史 / 策略改变时完整重审 |
 | 第三关：独立安全审查 | 通用 Codex 后独立执行 security-review-prompt.md，安全凭据绑定 head/base/策略；失败关闭合并 | 覆盖隐私、凭据、越权、风控/限速、替用户发消息、不明重投 |
 | 第四关：确定性 CI | ci-checks.py 共用冻结依赖、全量单测、部署演练、工作流测试、文档/隐私检查、构建/安装 smoke、ruff | 本地只验证本机平台，Actions 保留矩阵；不把本机结果冒充跨平台通过 |
-| 第五关：风险分级审批 | 保护路径 / 超行数 held + TG 等 Claude；可信同仓库低风险全绿才自动合并 | 单用户方案，未实现文章的中风险一人 / 高风险两人人工审批制 |
+| 第五关：风险分级审批 | 保护路径 / 超行数升级 codex-deep；保护路径通过更严门禁后可自动合并 | 单用户方案，未实现文章的中风险一人 / 高风险两人人工审批制 |
 | 第六关：合并队列、开关与灰度 | 合并前刷新 head/base、SHA 约束合并；落后 main 自动更新后重跑；危险能力默认关闭 | 未接 GitHub Merge Queue；单用户以配置开关替代流量灰度，未实现内部试用分组放量 |
-| 第七关：发现、回滚与事故沉淀 | deploy.py 事务回滚、部署后十分钟复查、失败自动熔断；代码改动必须带 mcp/tests 新增/修改，否则 missing_regression_test；同指纹两次失败停机 | 文件级门禁不能证明测试语义；未建历史事故 PR 的每日 Review Agent Eval 集 |
+| 第七关：发现、回滚与事故沉淀 | deploy.py 事务回滚、部署后十分钟复查、失败自动熔断；代码改动必须带 mcp/tests 新增/修改，否则 missing_regression_test；普通失败两次升级，深度失败两次仅停相关范围 | 文件级门禁不能证明测试语义；未建历史事故 PR 的每日 Review Agent Eval 集 |
 
 
 表中按用户文章的原始七关顺序对照；Gemini 是附加交叉审查，不替换第四关 CI。默认关闭能力不等于已启用。
 
 | 风险 | 判定 | 自动行为 |
 | --- | --- | --- |
-| 高风险 | 命中 `ops.protected_paths`，含 rename 旧路径 | 只开 Issue/PR，held + TG 等 Claude；不自动合并 |
-| 超出自动额度 | 非保护路径，变更行数 > `ops.max_changed_lines` | held + TG 等 Claude |
+| 高风险 | 命中 `ops.protected_paths`，含 rename 旧路径 | 升级 codex-deep，严格门禁全部通过后自动合并 |
+| 超出自动额度 | 非保护路径，变更行数 > `ops.max_changed_lines` | 升级 codex-deep，拆小后重跑门禁 |
 | 低风险 | 非保护路径，≤ `ops.max_changed_lines` | CI、通用审查、安全审查、已启用的 Gemini、回归文件门禁全部通过且 head/base 当前，才可自动合并 |
 
 ### 审查配置与历史兼容
@@ -253,8 +253,8 @@ PR 强推改写、base 更新或策略变化会回到完整 diff，不能继承�
 
 控制器持久保存自动合并的 SHA、PR、时间及部署/复查失败。最近 7×24 小时内任意一个自动合并 PR
 部署失败（包括无法确认健康的保守失败）或部署后仍出现对应原因码，就调用与 `settings set` 相同的
-受保护写入与配置历史备份，将 `ops.auto_merge` 置 false，并推 `user_action` 告知原因和 PR。
-保留 `auto_fix`，所以后续继续开 Issue/PR，等 Claude 审查后手动重新打开合并开关。
+受保护写入与配置历史备份，将 `ops.auto_merge` 置 false，写入台账交给 codex-deep，不推 TG。
+保留 `auto_fix`，所以后续继续开 Issue/PR，由关联失败 SHA 的 codex-deep 修复执行一次受严格门禁约束的恢复合并；部署和新成功证据验证通过后，控制器经受保护设置流程恢复 auto_merge。恢复失败保持熔断。
 写配置遇到 daily 锁或异常时，当前轮也不合并，持久 pending 并在后续轮重试；已触发的 pending 不受七天窗口到期影响。升级前正在验证的部署记录也纳入跟踪。
 已处理的失败不会因重启或手动重新启用而重复熔断。超过 7 天的旧失败不触发；同指纹两次失败预算仍保留。
 
@@ -264,4 +264,30 @@ PR 强推改写、base 更新或策略变化会回到完整 diff，不能继承�
 生成/SSH 失败不会中断原控制循环或覆盖最后成功快照。主内容为求职数据，运维摘要位于页面最下方，
 只读既有 ops check/state。可选 `dashboard.publish` 默认关闭，启用后通过 SSH 原子推送单个 HTML。
 只提供服务器 HTTPS + basic auth + noindex 的 nginx 片段，不安装本地静态服务，不配置 Tailscale/Funnel。
-服务器访问控制与私有目标配置由 Claude 审查后执行，详见 [看板说明](../../docs/dashboard.md)。
+服务器访问控制与私有目标配置由 codex-deep 审查后执行，详见 [看板说明](../../docs/dashboard.md)。
+
+
+## 问题台账与 Codex 深度处理
+
+Codex 每次处理运维问题先运行：
+
+```sh
+job-agent ops incidents --owner codex-deep --open
+job-agent ops incidents --owner auto-ops --open
+job-agent ops incidents --owner user --open
+job-agent ops incidents
+```
+
+台账保存在既有 schema v7 `ops_state.items`，不需要迁移。每个稳定指纹只有一条，保存首次/最近时间、累计诊断记录数、样例 run_id、负责人、状态、Issue/PR 和全部处理历史。平台问题按平台、原因码、去掉行号的代码位置归并；运维自身问题按阶段和原因归并。计数表示诊断记录频次，可能来自多个来源，不代表独立事故数。自检按每日累计水位去重，重复轮询同一日志不加次数；真实新事件只更新计数和最近时间，不启动第二个处理者。已被最终结果覆盖的 interrupted 占位行不入账。
+
+负责人只有 `auto-ops`、`codex-deep`、`user`。expected 进入 ignored，只计数不开 Issue；actionable 由 auto-ops 排队；未知原因先由 codex-deep 诊断；登录、验证码、风控归 user，首次推一次 user_action，之后只计数。正常过程为 new → assigned → fixing → pr_open → deployed → verifying → resolved，另有 ignored、needs_deep、needs_user；内部 phase 仍保留 worker 预约与不明结果保护。负责人、状态、关联 PR 和失败计数变化进入 history 和事件日志。resolved 后新事件重开原 Issue，保留失败预算；旧事件不重开。
+
+普通修复失败两次、fixer_failed、worker 结果不明、review_failed、部署失败、门禁 ci_not_green / untrusted_or_stale_pr 连续超过一小时、保护路径 PR 均交 codex-deep；Issue 标签为 auto-ops + needs-deep。user 标签为 needs-user。Issue 标题固定为 `[auto-ops] 平台: 原因码`。GitHub Issue 是唯一外部真源，Linear 仅使用其设置里的原生 GitHub Issues 同步；代码不接 Linear API，也不需要新增 key。
+
+`ops.deep_fixer.command` 是 argv 数组，默认 `codex exec --full-auto -c 'model_reasoning_effort="xhigh"'`，不复用旧会话。自定义命令也必须使用可用的最高推理档。每天最多启动一次、同时最多一个，预约在启动前持久化。任务书包含该指纹全部历史，要求先停下来重想方案、读取此前失败 PR 与审查意见，再决定换方案、改配置或停用对应范围；不得沿失败方向不断打补丁。子进程不合并、不部署、不改生产，仍用临时数据测试。
+
+深度 worker 可以在私有任务目录写 `decision.json`：`{"action":"suspend"}` 只暂停该平台；运维自身故障只关自动修复/合并，不停止其他平台 daily。`{"action":"configure","changes":{...}}` 仅允许 ops.gate.timeout_minutes、ops.reviewer.timeout_minutes、ops.deep_fixer.timeout_minutes，经既有配置备份/锁/历史入口应用后复查；其他配置通过代码 PR 提案。不能改变求职方向、付费、绕过登录/风控或代用户发 HR 消息。深度处理失败两次后，暂停相关平台/功能，转 user，仅提醒一次“这个问题系统自己修不好”并附 Issue。结果不明时保留原 worker 预约，允许单个深度会话只读取证；未确认旧进程退出及外部结果前，不能改代码、清预约、终止/重启或重复效果。
+
+保护路径必须有回归测试，并同时通过全量 GitHub CI、local CI（包含 JOB_AGENT_DEPLOY_REHEARSE=1）、当前 head/base 的 Codex 通用、安全与 Gemini 三份审查。Gemini 未配置或不可用时保持阻塞，由 codex-deep 决定修配置、拆分或停用。过大 PR 仍需拆小。部署失败沿用 deploy.py 事务回滚并关 auto_merge；只有关联失败 SHA 的深度修复可尝试一次恢复合并，部署及新成功证据复查通过才恢复开关，不因无新流量宣称修好。
+
+`$JOB_AGENT_HOME/logs/incidents.jsonl` 每行是一个脱敏事件；UTC 按日归档为 incidents.YYYY-MM-DD.jsonl，保留含当天在内 30 天。只输出时间、指纹、原因码、平台、阶段、样例 run_id、代码相对位置与结构化处理摘要；不复制 HR 姓名、正文、完整 URL、密钥或子进程自由文本。数据库保留全部历史；日志是可重建投影，轮询/重启不重复追加同一事件。看板运维区按负责人展示未关闭条目。台账变更、升级和熔断不推 TG；21:30 起的投递漏斗摘要增加“待处理问题：Codex 深度 N 个 / 你 N 个”。

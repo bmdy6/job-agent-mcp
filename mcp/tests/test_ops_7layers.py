@@ -103,12 +103,12 @@ class CircuitBreakerTests(unittest.TestCase):
         self.assertIn('circuit_breaker:deployment_failed',rows[0]['reason'])
         notes=self.store.notifications()
         from job_agent.notification_topics import entry_topic
-        self.assertTrue(any(entry_topic(r)=='user_action' and 'ops.auto_merge' in r['body'] for r in notes))
+        self.assertFalse(notes)
         self.config.notify.telegram_topics=['user_action']
         from job_agent.ops.controller import drain
         sender=Mock(return_value={'success':True})
         drain(self.store,self.config,sender=sender)
-        sender.assert_called_once()
+        sender.assert_not_called()
         self.assertEqual(self.c.data['breaker']['status'],'applied')
         # Restart does not create another history entry or re-trip an acknowledged failure.
         self.c.circuit_breaker(AT+1)
@@ -286,13 +286,15 @@ class UserActionTopicTests(unittest.TestCase):
         self.c.poll_prs(AT)
         self.assertEqual(self.c.data['local_prs']['17']['cross_review'],'failed')
         rows=self.store.notifications()
-        self.assertTrue(any(entry_topic(r)=='user_action' and 'cross' in r['body'] for r in rows))
+        self.assertFalse(rows)
+        self.assertTrue(any(i.get('owner')=='codex-deep' and i['finding']['reason_code']=='review_failed' for i in self.c.data['items'].values()))
         sender=Mock(return_value={'success':True})
         drain(self.store,self.config,sender=sender)
-        sender.assert_called_once()
+        sender.assert_not_called()
         self.c.github.merge.assert_not_called()
 
     def test_high_risk_manual_review_is_user_action(self):
         from job_agent.notification_topics import entry_topic
-        self.c.notify('manual-pr:17','等待 Claude 审查')
-        self.assertEqual(entry_topic(self.store.notifications()[0]),'user_action')
+        self.c.notify('manual-pr:17','保护路径 PR '+chr(35)+'17')
+        self.assertFalse(self.store.notifications())
+        self.assertTrue(any(i.get('owner')=='codex-deep' for i in self.c.data['items'].values()))
