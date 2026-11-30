@@ -8,12 +8,13 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 from zoneinfo import ZoneInfo
 from job_agent.ops.invocation import fixer_command
 from job_agent.ops.check import collect, render, read_json, epoch, problem
-from job_agent.ops.github import GitHub, merge_gate, stale_base
+from job_agent.ops.github import GitHub, merge_gate, same_repository, stale_base
 from job_agent.store import ops as journal
 from job_agent.ops import incidents
 
@@ -122,7 +123,9 @@ def deploy_main(config, merge_sha, *, runner=subprocess.run):
     if run(['git','branch','--show-current']).stdout.strip()!='main':
         raise ValueError('Deployment requires main checkout')
     if run(['git','status','--porcelain']).stdout.strip(): raise ValueError('Deployment checkout is dirty')
-    if run(['git','remote','get-url','origin']).stdout.strip().removesuffix('.git').split('github.com')[-1].lstrip('/:')!=config.ops.repository:
+    origin=run(['git','remote','get-url','origin']).stdout.strip()
+    origin_repository=origin.removesuffix('.git').split('github.com')[-1].lstrip('/:')
+    if not same_repository(origin_repository,config.ops.repository):
         raise ValueError('Repository identity mismatch')
     run(['git','fetch','origin','main'])
     if run(['git','rev-parse','origin/main']).stdout.strip()!=merge_sha:
@@ -143,6 +146,7 @@ class Controller:
         self.at=time.time()
         self._log_dirty=True
         self.data=state(store)
+        self.verified_issues={}
         for item in self.data.get('items',{}).values():
             if 'owner' not in item:
                 item['owner']='codex-deep' if item.get('failed_repairs',0)>=2 or item.get('phase') in ('held','held_running','halted') else 'auto-ops'
@@ -162,7 +166,7 @@ class Controller:
         self.at=at
         f=dict(problem('all',reason,'mcp/job_agent/ops/controller.py'),stage=stage)
         item,amount=incidents.intake(self.data,f,self.config.ops.rules,at,event_key)
-        if pr: item['pr']=pr
+        if pr: item.update(pr=pr,pr_repository=self.config.ops.repository)
         self.persist()
         return item
 
@@ -228,7 +232,13 @@ class Controller:
 
     def issue_link(self,item):
         number=item.get('issue')
-        return f'https://github.com/{self.config.ops.repository}/issues/{int(number)}' if number else '尚未建立 Issue'
+        repository=item.get('issue_repository')
+        if not number: return '尚未建立 Issue'
+        if not repository: return f'Issue #{number} 的仓库归属待核对'
+        return f'https://github.com/{repository}/issues/{number}'
+
+    def issue_verified(self, fp, item):
+        return self.verified_issues.get(fp)==(self.config.ops.repository.casefold(),item.get('issue'))
 
     def discover(self,report,at):
         self.at=at
@@ -252,37 +262,79 @@ class Controller:
         self.persist()
 
     def assign_issues(self,*,create=True):
-        open_issues=self.github.issues() if create else []
+        repository=self.config.ops.repository
+        self.verified_issues.clear()
+        items=[(fp,item) for fp,item in self.data['items'].items() if item.get('phase')!='ignored']
         by_fp={}
-        for issue in open_issues:
-            match=re.search(r'<!-- job-agent-ops:([a-f0-9]{24}) -->',issue.get('body') or '')
-            if match: by_fp.setdefault(match[1],[]).append(issue)
-        for fp,item in list(self.data['items'].items()):
-            if item.get('phase')=='ignored': continue
-            if item.get('issue'):
+        if create or any(item.get('issue') for _,item in items):
+            actor_id=self.github.api('/user').get('id')
+            if type(actor_id) is not int or actor_id<1:
+                raise ValueError('GitHub actor identity unavailable')
+            for issue in self.github.issues():
+                fp=self.issue_fingerprint(issue,repository,actor_id)
+                if fp: by_fp.setdefault(fp,[]).append(issue)
+        for fp,item in items:
+            existing=by_fp.get(fp,[])
+            number=item.get('issue')
+            bound_repository=item.get('issue_repository')
+            if bound_repository and not same_repository(bound_repository,repository):
+                item['issue_binding_error']='repository_mismatch'
+                continue
+            if number:
+                if len(existing)!=1 or existing[0]['number']!=number:
+                    item['issue_binding_error']='issue_identity_unverified'
+                    continue
+                self.bind_issue(fp,item,number)
                 if item['phase']=='resolved' and not item.get('issue_closed'):
-                    self.github.close_issue(item['issue']); item['issue_closed']=True
-                if item.pop('reopen_issue',False): self.github.reopen_issue(item['issue'])
-                self.github.incident_labels(item['issue'],item.get('owner','auto-ops'))
+                    self.github.close_issue(number)
+                    item['issue_closed']=True
+                if item.get('reopen_issue'):
+                    self.github.reopen_issue(number)
+                    item.pop('reopen_issue')
+                self.github.incident_labels(number,item.get('owner','auto-ops'))
                 continue
             if not create or item['phase'] not in ('queued','issue_pending','halted'): continue
-            existing=by_fp.get(fp,[])
             if len(existing)>1:
                 item['phase']='held'; self.notify('duplicate:'+fp,'发现重复运维 Issue，需要人工合并。'); continue
             if existing:
-                item['issue']=existing[0]['number']
-                if existing[0].get('state')=='closed': self.github.reopen_issue(item['issue'])
-                self.github.incident_labels(item['issue'],item.get('owner','auto-ops'))
+                issue=existing[0]
+                self.bind_issue(fp,item,issue['number'])
                 if item['phase']!='halted': item['phase']='queued'
+                if issue.get('state')=='closed': item['reopen_issue']=True
+                self.persist()
+                if item.get('reopen_issue'):
+                    self.github.reopen_issue(item['issue'])
+                    item.pop('reopen_issue')
+                self.github.incident_labels(item['issue'],item.get('owner','auto-ops'))
             elif item['phase']=='issue_pending':
                 item['phase']='held'
                 self.notify('issue-unknown:'+fp,'创建 Issue 的结果不明，需要人工核对；不会重复开单。')
             else:
-                item['phase']='issue_pending'; self.persist()
+                item.update(phase='issue_pending',issue_repository=repository)
+                self.persist()
                 issue=self.github.create_issue({**item['finding'],'owner':item.get('owner','auto-ops')},item.get('run_id',''))
-                item['issue']=int(issue['number'])
-                if item['phase']!='halted': item['phase']='queued'
+                if self.issue_fingerprint(issue,repository,actor_id)!=fp:
+                    item['issue_binding_error']='create_identity_unverified'
+                    continue
+                self.bind_issue(fp,item,issue['number'])
+                item['phase']='queued'
         self.persist()
+
+    @staticmethod
+    def issue_fingerprint(issue,repository,actor_id):
+        repository_url=issue.get('repository_url') or ''
+        if repository_url.casefold()!=f'https://api.github.com/repos/{repository}'.casefold(): return None
+        if (issue.get('user') or {}).get('id')!=actor_id: return None
+        number=issue.get('number')
+        if 'pull_request' in issue or type(number) is not int or number<1: return None
+        matches=re.findall(r'<!-- job-agent-ops:([a-f0-9]{24}) -->',issue.get('body') or '')
+        return matches[0] if len(matches)==1 else None
+
+    def bind_issue(self,fp,item,number):
+        repository=self.config.ops.repository
+        item.update(issue=number,issue_repository=repository)
+        item.pop('issue_binding_error',None)
+        self.verified_issues[fp]=(repository.casefold(),number)
 
     def reconcile_fixers(self,at):
         self.at=at
@@ -360,11 +412,12 @@ class Controller:
         for fp,item in list(self.data['items'].items()):
             if item.get('owner','auto-ops')!=('codex-deep' if deep else 'auto-ops'): continue
             if used>=options.max_daily or active>=options.max_concurrent: break
-            if item['phase']!='queued' or not item.get('issue'): continue
+            if item['phase']!='queued' or not self.issue_verified(fp,item): continue
             # A budget consumed by repeated process/PR failures also stops at two failed repairs.
             if item.get('deep_failures' if deep else 'failed_repairs',0)>=options.max_failed_repairs: continue
             item['attempts']+=1
-            task=self.home/'ops'/'tasks'/str(item['issue'])/str(item['attempts'])
+            scope=item['issue_repository'].lower().replace('/','@')
+            task=self.home/'ops'/'tasks'/f"issue-{scope}-{item['issue']}"/str(item['attempts'])
             task.mkdir(parents=True,mode=0o700)
             template=Path(__file__).with_name('task.md').read_text()
             text=template.format(issue=item['issue'],repository=self.config.ops.repository,task_dir=str(task),**item['finding'])
@@ -414,40 +467,139 @@ class Controller:
             return result
         return self.github.evidence(pr)
 
+    LOCAL_WORKER_PHASES = ('repairing', 'reserved', 'held_running')
+
     def local_active(self):
-        return sum(v.get('phase') in ('repairing', 'reserved', 'held_running')
+        return sum(v.get('phase') in self.LOCAL_WORKER_PHASES
                    for v in self.data.get('local_prs', {}).values())
+
+    def local_receipt(self, number):
+        receipt=self.data.get('local_prs',{}).get(str(number),{})
+        return receipt if same_repository(receipt.get('repository'),self.config.ops.repository) else {}
+
+    def archive_local_receipt(self, key, reason):
+        receipt=self.data['local_prs'].pop(key)
+        self.data.setdefault('local_pr_history',{}).setdefault(key,[]).append(
+            dict(receipt,release_reason=reason))
+        self.persist()
+
+    def release_local_receipt(self, number, head):
+        """An operator has checked the original task and confirmed the worker stopped."""
+        key=str(number)
+        receipt=self.data.get('local_prs',{}).get(key)
+        if not receipt or receipt.get('head')!=head:
+            raise ValueError('Local PR reservation changed or does not exist')
+        if not receipt.get('repository_unverified') and receipt.get('phase') not in self.LOCAL_WORKER_PHASES:
+            raise ValueError('Local PR reservation is not held')
+        self.archive_local_receipt(key,'operator_verified_worker_stopped')
+
+    def recover_local_receipts(self):
+        for key,receipt in list(self.data.get('local_prs',{}).items()):
+            if self.local_receipt(key): continue
+            repository=receipt.get('repository')
+            task=self.local_repair_task(key,receipt)
+            if not repository and task:
+                try:
+                    with (task/'task.md').open() as prompt:
+                        header=prompt.readline(1024)
+                except OSError:
+                    header=''
+                match=re.match(r'Fix local CI for ([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+) PR #'
+                               +re.escape(key)+r', head '+re.escape(receipt['head'])+r', branch ',header)
+                if match:
+                    repository=match[1]
+                    receipt['repository']=repository
+            if self.local_receipt(key):
+                receipt.pop('repository_unverified',None)
+                self.persist()
+                continue
+
+            active=receipt.get('phase') in self.LOCAL_WORKER_PHASES
+            if active and task and receipt.get('started_at'):
+                result=journal.result(self.store,task)
+                if (result.get('finished_at') or 0)>=receipt['started_at']:
+                    active=False
+                    receipt.update(phase='halted',finished_at=result['finished_at'])
+            if not active and (repository or not receipt.get('rounds')):
+                self.archive_local_receipt(key,'independent_checks_required')
+            else:
+                receipt['repository_unverified']=True
+                self.persist()
+
+    def local_repair_rounds(self, key):
+        repository=self.config.ops.repository
+        history=self.data.get('local_pr_history',{}).get(key,[])
+        return max((receipt.get('rounds',0) for receipt in history
+                    if same_repository(receipt.get('repository'),repository)),default=0)
+
+    def local_repair_task(self, key, receipt):
+        head,base=receipt.get('head',''),receipt.get('base','')
+        rounds=receipt.get('rounds',0)
+        if (not key.isdecimal() or type(rounds) is not int or rounds<1
+                or not all(re.fullmatch('[a-f0-9]{40}',sha) for sha in (head,base))):
+            return None
+        root=self.home/'ops'/'tasks'
+        task=root/('pr-'+key)/(head+'-'+base)/f'pr-{key}-repair-{rounds}'
+        if receipt.get('repository'):
+            scope=receipt['repository'].lower().replace('/','@')
+            parent=root/f'pr-{scope}-{key}'/(head+'-'+base)
+            prefix=f'pr-{scope}-{key}-repair-{rounds}'
+            candidate=Path(receipt.get('task') or '.')
+            if candidate.parent==parent and re.fullmatch(re.escape(prefix)+r'(?:-[a-z0-9_]+)?',candidate.name):
+                task=candidate
+        if str(task)==receipt.get('task') and task.resolve().is_relative_to(root.resolve()):
+            return task
+        return None
+
+    def local_pr_owned_elsewhere(self, number):
+        repository=self.config.ops.repository
+        for item in self.data['items'].values():
+            if item.get('owner') not in ('codex-deep','user') or item.get('pr')!=number:
+                continue
+            scope=item.get('pr_repository') or item.get('issue_repository')
+            # An unverifiable Issue or legacy repository must not revoke a PR reservation.
+            if not scope or same_repository(scope,repository):
+                return True
+        return False
 
     def poll_local(self, prs, at):
         self.at=at
+        self.recover_local_receipts()
         options=self.config.ops
         if not options.review_login:
             options.review_login=self.github.api('/user')['login']
         receipts=self.data.setdefault('local_prs', {})
         for listed in prs:
             if 'auto-ops' not in {v['name'] for v in listed.get('labels', [])}: continue
+            key=str(listed['number'])
+            if key in receipts and not self.local_receipt(key): continue
             pr=self.github.pr(listed['number'])
             evidence=self.evidence(pr)
             # Reuse all existing trust/path/size policy before executing PR tests.
             _, reason=merge_gate(pr, evidence, options)
-            timer_key=str(pr['number'])+':'+pr['head']['sha']+':'+reason
+            timer_prefix=options.repository.casefold()+':'+key+':'
+            timer_key=timer_prefix+pr['head']['sha']+':'+reason
             timers=self.data.setdefault('gate_waits',{})
             if reason in ('ci_not_green','untrusted_or_stale_pr'):
                 started=timers.setdefault(timer_key,at)
                 if at-started>3600:
                     self.ops_failure('gate',reason,at,event_key=timer_key,pr=pr['number'])
             else:
-                self.data['gate_waits']={k:v for k,v in timers.items() if not k.startswith(str(pr['number'])+':')}
+                self.data['gate_waits']={k:v for k,v in timers.items() if not k.startswith(timer_prefix)}
             self.persist()
             if reason=='untrusted_or_stale_pr' and stale_base(pr, evidence[-1], options):
+                if self.local_pr_owned_elsewhere(pr['number']): continue
                 try: self.github.update_branch(pr)
                 except Exception as error:
                     self.notify('update-branch:'+str(pr['number'])+':'+evidence[-1],
                         'auto-ops PR 落后 main 且自动更新失败（'+type(error).__name__+'），需要处理冲突：PR #'+str(pr['number']))
                 continue
             if reason in ('untrusted_or_stale_pr', 'incomplete_files'): continue
-            key=str(pr['number']); head=pr['head']['sha']; base=pr['base']['sha']
-            receipt=receipts.setdefault(key, {'rounds':0})
+            head=pr['head']['sha']; base=pr['base']['sha']
+            if key not in receipts:
+                receipts[key]={'rounds':self.local_repair_rounds(key),'repository':options.repository}
+            receipt=receipts[key]
+            receipt.pop('repository_unverified',None)
             if receipt.get('phase') in ('reserved', 'held_running', 'halted'):
                 if receipt.get('phase') == 'reserved':
                     self.notify('local-interrupted:'+key, '本地检查/审查中断，保留容量并停止自动重试：PR #'+key)
@@ -474,7 +626,8 @@ class Controller:
             active=self.local_active()+sum(i['phase'] in ('starting','fixing','held_running','merging','deploying')
                                           for i in self.data['items'].values())
             if active>=options.fixer.max_concurrent: continue
-            task=self.home/'ops'/'tasks'/('pr-'+key)/(head+'-'+base)
+            scope=options.repository.lower().replace('/','@')
+            task=self.home/'ops'/'tasks'/f'pr-{scope}-{key}'/(head+'-'+base)
             task.mkdir(parents=True,exist_ok=True,mode=0o700)
             if receipt.get('head') != head:
                 receipt.update(head=head, base=base, ci=None, review=None, phase='ready')
@@ -490,7 +643,7 @@ class Controller:
                     continue
                 receipt.update(ci=success, phase='ready'); self.persist()
             if not receipt['ci']:
-                if any(i.get('owner') in ('codex-deep','user') and i.get('pr')==pr['number'] for i in self.data['items'].values()): continue
+                if self.local_pr_owned_elsewhere(pr['number']): continue
                 if not options.auto_fix: continue
                 if receipt['rounds']>=2:
                     receipt['phase']='halted'; self.persist()
@@ -503,10 +656,11 @@ class Controller:
                 if used>=options.fixer.max_daily: continue
                 # Existing fixer owns the PR branch in its own worktree and pushes only this branch.
                 receipt['rounds']+=1
-                repair=task/('pr-'+key+'-repair-'+str(receipt['rounds'])); repair.mkdir(mode=0o700)
                 branch=pr['head'].get('ref','')
                 if not re.fullmatch(r'[A-Za-z0-9_./-]+',branch):
                     receipt['phase']='halted'; self.persist(); continue
+                prefix=f"pr-{scope}-{key}-repair-{receipt['rounds']}-"
+                repair=Path(tempfile.mkdtemp(prefix=prefix,dir=task))
                 (repair/'task.md').write_text(
                     f"Fix local CI for {options.repository} PR #{key}, head {head}, branch {branch}. "
                     f"The current directory is an isolated detached worktree pinned to {head}; never edit the main checkout. "
@@ -592,7 +746,7 @@ class Controller:
             return ok, reason
         # A previous GitHub success must never mask a current local failed attempt.
         from job_agent.ops.review import policy_id
-        receipt = self.data.get('local_prs', {}).get(str(pr['number']), {})
+        receipt = self.local_receipt(pr['number'])
         for reviewer in self.config.ops.reviewers:
             if not reviewer.enabled: continue
             name = reviewer.name
@@ -609,9 +763,9 @@ class Controller:
         prs=self.github.prs()
         if self.config.ops.gate.mode == 'local':
             self.poll_local(prs, at)
-        for item in list(self.data['items'].values()):
+        for fp,item in list(self.data['items'].items()):
             phase=item['phase']
-            if item.get('owner')=='user': continue
+            if item.get('owner')=='user' or not self.issue_verified(fp,item): continue
             if phase in ('merging','deploying'):
                 # Reconcile a lost merge response without issuing a second merge or deployment.
                 pr=self.github.pr(item['pr'])
@@ -631,7 +785,7 @@ class Controller:
                 continue
             if phase=='fixing': continue  # Do not merge while Codex may still be changing the branch.
             pr=self.github.pr(matches[0]['number'])
-            item['pr']=pr['number']
+            item.update(pr=pr['number'],pr_repository=self.config.ops.repository)
             repository=((pr.get('base') or {}).get('repo') or {}).get('full_name')
             if repository == self.config.ops.repository and pr['number'] == matches[0]['number']:
                 item['pr_identity']={'repository':repository,'number':pr['number']}
@@ -810,7 +964,7 @@ class Controller:
                     job=self.store.get_job(d['job_id'])
                     fresh|=bool(job and (platform=='all' or job['platform']==platform))
             if finding.get('stage','diagnostic')!='diagnostic':
-                success=self.data.get('local_prs',{}).get(str(item.get('pr')),{}).get('last_success_at',0)
+                success=self.local_receipt(item.get('pr')).get('last_success_at',0)
                 fresh=success>item['deployed_at']
                 if finding['reason_code'] in ('deploy_failed','deployment_failed'):
                     receipt=self.data.get('last_deployment',{})
@@ -856,6 +1010,7 @@ class Controller:
                 item['owner']='codex-deep' if item.get('failed_repairs',0)>=2 or item.get('phase') in ('held','held_running','halted') else 'auto-ops'
                 if item['phase']=='halted' and item['owner']=='codex-deep': item['phase']='queued'
         for key,receipt in list(self.data.get('local_prs',{}).items()):
+            if not self.local_receipt(key): continue
             fields={'review','security_review','cross_review'} | {
                 ('review' if name=='general' else name+'_review')
                 for name in receipt.get('review_policies',{})}

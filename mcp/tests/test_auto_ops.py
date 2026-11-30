@@ -26,6 +26,11 @@ SHA='a'*40; BASE='b'*40; MERGE='c'*40
 def stamp(at): return datetime.fromtimestamp(at,timezone.utc).isoformat()
 
 
+def issue_fixture(number, fingerprint, repository='owner/repo', actor_id=18):
+    return {'number':number,'body':f'<!-- job-agent-ops:{fingerprint} -->',
+            'repository_url':f'https://api.github.com/repos/{repository}','user':{'id':actor_id}}
+
+
 def pr_fixture():
     return dict(number=17,state='open',draft=False,mergeable=True,mergeable_state='clean',
         author_association='OWNER',labels=[{'name':'auto-ops'}],body='Closes '+'#'+str(9),
@@ -248,7 +253,9 @@ class OpsTests(unittest.TestCase):
     def test_queue_limits_next_day_and_persisted_stop_after_two(self):
         self.config.ops.auto_fix=True
         gh=Mock(); gh.issues.return_value=[]; gh.prs.return_value=[]
-        gh.create_issue.side_effect=[{'number':n} for n in range(1,8)]
+        issue_numbers=iter(range(1,8))
+        gh.api.return_value={'id':18}
+        gh.create_issue.side_effect=lambda finding, _run: issue_fixture(next(issue_numbers),finding['fingerprint'])
         fixer=Mock(return_value=123)
         c=Controller(self.store,self.config,self.home,github=gh,fixer=fixer)
         report={'run_id':'r','problems':[problem(p,'receipt_unknown','mcp/job_agent/service/daily.py') for p in ('boss','zhilian','51job','nowcoder')]}
@@ -268,14 +275,14 @@ class OpsTests(unittest.TestCase):
         self.assertFalse(self.store.notifications())
 
     def test_issue_dedup_and_ambiguous_create_held(self):
-        gh=Mock(); gh.prs.return_value=[]
+        gh=Mock(); gh.prs.return_value=[]; gh.api.return_value={'id':18}
         f=problem('boss','receipt_unknown','mcp/job_agent/service/daily.py')
-        gh.issues.return_value=[{'number':9,'body':'<!-- job-agent-ops:'+f['fingerprint']+' -->'}]
+        gh.issues.return_value=[issue_fixture(8,f['fingerprint'],actor_id=19),issue_fixture(9,f['fingerprint'])]
         c=Controller(self.store,self.config,self.home,github=gh)
         c.discover({'run_id':'r','problems':[f]},AT); c.assign_issues(); c.assign_issues()
         gh.create_issue.assert_not_called()
         self.assertEqual(next(iter(c.data['items'].values()))['issue'],9)
-        # A known durable Issue is reused even when list results omit it.
+        self.assertEqual(next(iter(c.data['items'].values()))['issue_repository'],'owner/repo')
         c.assign_issues(); gh.create_issue.assert_not_called()
         next(iter(c.data['items'].values())).pop('issue')
         gh.issues.return_value=[]; gh.create_issue.side_effect=TimeoutError
@@ -283,6 +290,102 @@ class OpsTests(unittest.TestCase):
         c.assign_issues()
         self.assertEqual(next(iter(c.data['items'].values()))['phase'],'held')
         self.assertEqual(gh.create_issue.call_count,1)
+
+    def test_issue_binding_isolates_missing_mismatched_and_cross_repository_numbers(self):
+        gh=Mock()
+        gh.api.return_value={'id':18}
+        gh.prs.return_value=[pr_fixture()]
+        c=Controller(self.store,self.config,self.home,github=gh,fixer=Mock(return_value=123))
+        findings=[problem(platform,'receipt_unknown','mcp/job_agent/service/daily.py')
+                  for platform in ('boss','zhilian','51job','nowcoder')]
+        c.discover({'run_id':'r','problems':findings},AT)
+        missing,mismatched,cross_repository,verified=[
+            c.data['items'][f['fingerprint']] for f in findings]
+        missing.update(issue=167,phase='resolved')
+        mismatched.update(issue=8,phase='awaiting_pr',reopen_issue=True,updated_at=AT-7200)
+        cross_repository.update(issue=9,phase='queued',issue_repository='owner/legacy')
+        verified.update(issue=10,phase='resolved')
+        gh.issues.return_value=[
+            issue_fixture(8,'a'*24),
+            issue_fixture(8,findings[1]['fingerprint'],'owner/legacy'),
+            issue_fixture(9,findings[2]['fingerprint']),
+            issue_fixture(10,findings[3]['fingerprint']),
+        ]
+        c.assign_issues(create=False)
+        c.poll_prs(AT)
+        c.start_queue(AT)
+        gh.close_issue.assert_called_once_with(10)
+        self.config.ops.repository='Owner/Repo'
+        self.assertTrue(c.issue_verified(findings[3]['fingerprint'],verified))
+        gh.incident_labels.assert_called_once_with(10,'auto-ops')
+        gh.reopen_issue.assert_not_called()
+        gh.create_issue.assert_not_called()
+        gh.pr.assert_not_called()
+        c.fixer.assert_not_called()
+        self.assertEqual((missing['issue'],missing['phase']),(167,'resolved'))
+        self.assertEqual(missing['issue_binding_error'],'issue_identity_unverified')
+        self.assertTrue(mismatched['reopen_issue'])
+        self.assertEqual(cross_repository['issue_binding_error'],'repository_mismatch')
+        self.assertEqual(verified['issue_repository'],'owner/repo')
+        saved=state(self.store)['items']
+        self.assertEqual(saved[findings[0]['fingerprint']]['issue'],167)
+        self.assertEqual(saved[findings[2]['fingerprint']]['issue_repository'],'owner/legacy')
+
+    def test_local_pr_never_uses_legacy_or_foreign_receipt_for_same_number(self):
+        gh=Mock()
+        c=Controller(self.store,self.config,self.home,github=gh,local_checks=Mock())
+        self.config.ops.review_login='owner'
+        for repository in (None,'owner/legacy'):
+            with self.subTest(repository=repository):
+                receipt={'phase':'repairing','head':SHA,'base':BASE,'task':'pending-worker',
+                         'repository':repository}
+                c.data['local_prs']={'17':receipt}
+                c.poll_local([pr_fixture()],AT)
+                self.assertEqual(c.local_receipt(17),{})
+                self.assertTrue(receipt['repository_unverified'])
+                self.assertEqual(receipt['phase'],'repairing')
+                self.assertEqual(receipt['task'],'pending-worker')
+        gh.pr.assert_not_called()
+        self.assertEqual(c.local_checks.mock_calls,[])
+
+    def test_legacy_local_pr_receipt_migrates_only_with_original_task_provenance(self):
+        from job_agent.store import ops as journal
+
+        c=Controller(self.store,self.config,self.home,github=Mock())
+        task=self.home/'ops'/'tasks'/'pr-17'/(SHA+'-'+BASE)/'pr-17-repair-2'
+        task.mkdir(parents=True)
+        number=17
+        (task/'task.md').write_text(f'Fix local CI for OWNER/RePo PR #{number}, head {SHA}, branch repair. ')
+        receipt=dict(phase='repairing',rounds=2,task=str(task),head=SHA,base=BASE,started_at=AT)
+        c.data['local_prs']={'17':receipt}
+        c.recover_local_receipts()
+        self.assertIs(c.local_receipt(17),receipt)
+        self.assertEqual((receipt['rounds'],c.local_active()),(2,1))
+
+        c.data['local_prs']['17']=dict(receipt,repository='owner/old')
+        c.recover_local_receipts()
+        self.assertEqual(c.local_receipt(17),{})
+        self.assertEqual(c.local_active(),1)
+        journal.save_result(self.store,journal.task_id(task),{'finished_at':AT+1,'exit_code':0})
+        c.recover_local_receipts()
+        self.assertEqual(c.local_active(),0)
+        self.assertEqual(c.data['local_pr_history']['17'][0]['finished_at'],AT+1)
+        self.assertNotIn('17',c.data['local_prs'])
+
+    def test_legacy_inactive_receipts_run_fresh_and_uncertain_workers_need_explicit_release(self):
+        c=Controller(self.store,self.config,self.home,github=Mock())
+        c.data['local_prs']={'17':dict(phase='ready',rounds=0,head=SHA,base=BASE,ci=True),
+                            '18':dict(phase='reserved',head=SHA,base=BASE,ci=True)}
+        c.recover_local_receipts()
+        self.assertNotIn('17',c.data['local_prs'])
+        self.assertEqual(c.data['local_pr_history']['17'][0]['release_reason'],'independent_checks_required')
+        self.assertTrue(c.data['local_prs']['18']['repository_unverified'])
+        self.assertEqual(c.local_active(),1)
+        with self.assertRaises(ValueError):
+            c.release_local_receipt(18,BASE)
+        c.release_local_receipt(18,SHA)
+        self.assertEqual(c.local_active(),0)
+        self.assertEqual(c.data['local_pr_history']['18'][0]['release_reason'],'operator_verified_worker_stopped')
 
     def test_verification_uses_postdeploy_window_and_needs_new_success(self):
         f=problem('boss','receipt_unknown','mcp/job_agent/service/daily.py')
@@ -306,7 +409,7 @@ class OpsTests(unittest.TestCase):
         calls=[]
         def run(cmd,**kw):
             calls.append((cmd,kw))
-            output={'branch':'main','status':'','remote':'https://github.com/owner/repo.git','rev-parse':MERGE}
+            output={'branch':'main','status':'','remote':'https://github.com/OWNER/RePo.git','rev-parse':MERGE}
             text=output.get(cmd[1],'') if cmd[0]=='git' else json.dumps({'status':'deployed','commit':MERGE,'health':{'ok':True}})
             return subprocess.CompletedProcess(cmd,0,text,'')
         result=deploy_main(self.config,MERGE,runner=run)
@@ -324,6 +427,8 @@ class OpsTests(unittest.TestCase):
         self.assertEqual(data['Label'],self.config.deploy.label_prefix+'.job-agent-ops')
         self.assertEqual(len(data['StartCalendarInterval']),4)
         self.assertEqual(data['StartInterval'],300)
+        self.assertEqual(data['StandardOutPath'],os.devnull)
+        self.assertEqual(data['StandardErrorPath'],os.devnull)
         with self.assertRaises(ValueError): Settings(ops={'check_times':['25:99']})
         with self.assertRaises(ValueError): Settings(ops={'auto_fix':True})
         with self.assertRaises(ValueError): Settings(ops={'rules':{'expected':['x'],'actionable':['x']}})
@@ -362,7 +467,7 @@ args=sys.argv[1:]; endpoint=args[1].split('owner/repo/')[-1]
 method=args[args.index('--method')+1] if '--method' in args else 'GET'
 request=json.loads(sys.stdin.read()) if '--input' in args else None
 p=data['pr']; e=data['evidence']
-if endpoint=='user': out={'login':'local-owner'}
+if endpoint=='user': out={'login':'local-owner','id':18}
 elif endpoint.startswith('statuses/'):
     e[4]['statuses']=[{**request,'id':1,'creator':{'login':'local-owner'}}]; out={}
 elif '/comments' in endpoint and method=='POST':
@@ -373,7 +478,8 @@ elif endpoint.startswith('issues?'):
     out=data['issues']
 elif endpoint=='issues' and method=='POST':
     assert 'SECRET' not in request['body'] and 'PRIVATE' not in request['body']
-    out={'number':9,'body':request['body']}; data['issues'].append(out)
+    out={'number':9,'body':request['body'],'repository_url':'https://api.github.com/repos/owner/repo','user':{'id':18}}
+    data['issues'].append(out)
 elif endpoint.startswith('pulls?'): out=[p] if data.get('show_pr') else []
 elif endpoint=='pulls/17': out={**p,'merged':data['merged'],'merge_commit_sha':'c'*40}
 elif endpoint.startswith('pulls/17/files'): out=e[0]
@@ -511,6 +617,9 @@ print(json.dumps([out] if '--slurp' in args else out))
         f=problem('boss','receipt_unknown','mcp/job_agent/service/daily.py')
         c.discover({'run_id':'r','problems':[f]},AT)
         item=c.data['items'][f['fingerprint']];item.update(phase='awaiting_pr',issue=9,updated_at=AT)
+        gh.api.return_value={'id':18}
+        gh.issues.return_value=[issue_fixture(9,f['fingerprint'])]
+        c.assign_issues(create=False)
         c.poll_prs(AT)
         self.assertEqual(item['owner'],'codex-deep');gh.merge.assert_not_called()
         item.update(phase='starting',task=str(self.home/'9'/'1'),started_at=AT-10000)
