@@ -172,9 +172,21 @@ class LinearTests(unittest.TestCase):
         client.create.side_effect = None
         sync(self.control(), AT + 600, client=client)
         self.assertEqual(client.create.call_args.args[1], ident)
+        remote_body = client.create.call_args.args[2]
         self.config.ops.linear.issue_id = 'a93e6979-6457-4a97-adbc-7d6d29cb7358'
-        sync(self.control(), AT + 601, client=client)
+        restarted = self.control()
+        item = restarted.data['items'][item['finding']['fingerprint']]
+        item['phase'] = 'resolved'
+        restarted.persist()
+        sync(restarted, AT + 601, client=client)
         self.assertEqual(client.create.call_count, 2)
+        client.update.assert_not_called()
+        self.assertEqual(item['linear_sync']['status'], 'target_mismatch')
+        self.config.ops.linear.issue_id = TARGET
+        client.find.return_value = {'id': ident, 'body': remote_body, 'archivedAt': None}
+        sync(self.control(), AT + 602, client=client)
+        self.assertEqual(client.update.call_args.args[0], ident)
+        self.assertIn('resolved', client.update.call_args.args[1])
 
     def test_a_missing_known_comment_is_held_without_recreation(self):
         self.enable()

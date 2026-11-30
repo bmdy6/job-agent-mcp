@@ -123,6 +123,7 @@ def sync(controller, at, *, client=None):
         client = Linear(key)
     target = options.issue_id.lower()
     attempted = 0
+    binding_changed = False
     items = controller.data['items']
     rows = sorted(incidents.rows(controller.data), key=lambda row: items[row['fingerprint']]
                   .get('linear_sync', {}).get('last_attempt', 0))
@@ -132,7 +133,14 @@ def sync(controller, at, *, client=None):
         receipt = item.get('linear_sync', {})
         if row['status'] in incidents.TERMINAL and not receipt:
             continue
-        if receipt.get('target', target) != target or receipt.get('retry_at', 0) > at:
+        if receipt.get('target', target) != target:
+            # Only the configured issue authorizes writes. Keep the old receipt
+            # so restoring its target resumes the same comment.
+            if receipt.get('status') != 'target_mismatch':
+                receipt['status'] = 'target_mismatch'
+                binding_changed = True
+            continue
+        if receipt.get('retry_at', 0) > at:
             continue
         body = comment_body(row, item, controller.config.ops.repository)
         marker = body.splitlines()[0]
@@ -164,6 +172,8 @@ def sync(controller, at, *, client=None):
         controller.persist()
         if attempted >= MAX_PER_TICK:
             break
+    if binding_changed:
+        controller.persist()
 
 
 def sync_best_effort(controller, at):
