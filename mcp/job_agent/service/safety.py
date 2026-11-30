@@ -65,8 +65,7 @@ class PlatformSafety:
         else:
             from job_agent.observability import recover_alerts
             recover_alerts(self.config,platform)
-            if self.config.notify.enabled:
-                rearm_account_actions(self.repo.store, platform, SESSION_REASONS, space=self.space_name)
+            rearm_account_actions(self.repo.store, platform, SESSION_REASONS, space=self.space_name)
             self.alert_failed.discard(platform)
         return result
 
@@ -91,7 +90,7 @@ class PlatformSafety:
         if not result.ok:
             return {'resumed':False,**result.as_dict()}
         resumed=self.repo.resume(platform,expected=original)
-        if resumed and self.config.notify.enabled:
+        if resumed:
             rearm_account_actions(self.repo.store, platform, PAUSE_REASONS)
         return {**result.as_dict(),'resumed':resumed,**({'reason':'pause_changed'} if not resumed else {})}
 

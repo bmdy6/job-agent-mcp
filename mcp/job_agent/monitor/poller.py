@@ -77,8 +77,7 @@ class Monitor:
         state.setdefault('reason_code', state['kind'] if state.get('count') else 'ok')
         pending = state.setdefault('recovery_pending', [])
         if state.get('count', 0):
-            if self.config.notify.enabled:
-                rearm_account_actions(self.store, platform, SESSION_REASONS, space=self.settings.task_space_name)
+            rearm_account_actions(self.store, platform, SESSION_REASONS, space=self.settings.task_space_name)
             for name in state.get('notified', []) + [n for names in state.get('reason_notified', {}).values() for n in names]:
                 if name not in pending:
                     pending.append(name)

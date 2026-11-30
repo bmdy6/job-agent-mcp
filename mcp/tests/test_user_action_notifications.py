@@ -214,3 +214,61 @@ class UserActionNotificationTests(unittest.TestCase):
             transport.assert_not_called()
             self.assertEqual(len(store.notifications()), 1)
             self.assertEqual(store.notifications()[0]['error'], 'account_action_recovered')
+
+    def test_partial_recovery_retires_only_one_space_and_rearms_it(self):
+        from job_agent.user_action import SESSION_REASONS, rearm_account_actions
+
+        for recovered_space, unrelated_space in (('采集空间', '监听空间'), ('监听空间', '采集空间')):
+            with self.subTest(space=recovered_space), TemporaryDirectory() as home, \
+                    patch.dict(os.environ, JOB_AGENT_HOME=home), Store(Path(home)/'jobs.sqlite3') as store, \
+                    patch('job_agent.notify.channel_identity', return_value='fixture'), \
+                    patch('job_agent.notify._attempts', return_value={'success': False, 'error_code': 'transport'}):
+                config = Settings(notify={'enabled': True, 'telegram_topics': ['user_action'],
+                    'channels': {'tg': {'type': 'telegram', 'enabled': True, 'chat_id': 'test'}}})
+                telegram_alert(config, 'boss', 'login_required', '采集空间')
+                telegram_alert(config, 'boss', 'login_required', '监听空间')
+                pending = {row['id']: row['body'] for row in store.notifications(pending=True)}
+                recovered_id = next(key for key, body in pending.items() if recovered_space in body)
+                unrelated_id = next(key for key, body in pending.items() if unrelated_space in body)
+
+                rearm_account_actions(store, 'boss', SESSION_REASONS, space=recovered_space)
+                self.assertEqual([row['id'] for row in store.notifications(pending=True)], [unrelated_id])
+                retired = next(row for row in store.notifications() if row['id'] == recovered_id)
+                self.assertEqual(retired['error'], 'account_action_recovered')
+
+                telegram_alert(config, 'boss', 'login_expired', recovered_space)
+                pending = store.notifications(pending=True)
+                recurrence = next(row for row in pending if recovered_space in row['body'])
+                self.assertNotEqual(recurrence['dedupe_key'], retired['dedupe_key'])
+                self.assertEqual(len(pending), 2)
+
+    def test_disabled_notifications_still_retire_after_verified_recovery(self):
+        from job_agent.platforms.session import SessionResult
+        from job_agent.service.safety import PlatformSafety
+
+        with TemporaryDirectory() as home, patch.dict(os.environ, JOB_AGENT_HOME=home), \
+                Store(Path(home)/'jobs.sqlite3') as store, \
+                patch('job_agent.notify.channel_identity', return_value='fixture'), \
+                patch('job_agent.notify._attempts', return_value={'success': False, 'error_code': 'transport'}) as sender:
+            config = Settings(notify={'enabled': True, 'telegram_topics': ['user_action'],
+                'channels': {'tg': {'type': 'telegram', 'enabled': True, 'chat_id': 'test'}}})
+            safety = PlatformSafety(None, store, config,
+                check=lambda *_args: SessionResult('boss', True, '', True, 'professional'))
+            telegram_alert(config, 'boss', 'login_required')
+            safety.pause('boss')
+            monitor = Monitor(None, [], store, config)
+            monitor.state = {}
+            monitor._failure('zhilian', 'login', reason_code='login_required')
+            self.assertEqual(len(store.notifications(pending=True)), 3)
+            config.notify.enabled = False
+            sender.reset_mock()
+            self.assertTrue(safety.resume('boss')['resumed'])
+            monitor._success('zhilian')
+            sender.assert_not_called()
+            self.assertEqual(store.notifications(pending=True), [])
+
+            config.notify.enabled = True
+            sender.return_value = {'success': True}
+            telegram_alert(config, 'liepin', 'login_required')
+            sender.assert_called_once()
+            self.assertIn('猎聘', sender.call_args.args[2])

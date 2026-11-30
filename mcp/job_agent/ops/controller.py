@@ -63,7 +63,7 @@ def drain(store, config, *, sender=None):
             if not config.notify.enabled or not channel or not channel.enabled: continue
             from job_agent.notification_topics import suppress
             if suppress(store, entry, config.notify, channel): continue
-            key = re.match(r'ops:user:(platform-action:[^:]+:[^:]+:[0-9]+:[0-9-]+):', entry['dedupe_key'])
+            key = re.match(r'ops:user:(platform-action:[^:]+:[^:]+:base:[0-9]+:[0-9-]+):', entry['dedupe_key'])
             try:
                 if key:
                     result=sender(channel,entry['title'],entry['body'],dedupe_key=key[1],outbox_store=store,
