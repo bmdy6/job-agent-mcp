@@ -91,6 +91,7 @@ def default_reviewers():
 class LinearSync(Strict):
     enabled: bool = Field(default=False, strict=True)
     issue_id: str = Field(default='', pattern=r'^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})?$')
+    mcp_server: str = Field(default='linear-personal', pattern=r'^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$')
 
     @model_validator(mode='after')
     def require_issue(self):

@@ -1,14 +1,18 @@
+import os
 import unittest
 from unittest.mock import Mock, patch
 
 from job_agent.config.ops import LinearSync
 from job_agent.ops.check import problem
 from job_agent.ops.controller import Controller
-from job_agent.ops.linear import Linear, read_key, sync
+from job_agent.ops.linear import sync
+from job_agent.ops.linear_mcp import CodexMCP, Linear
 import test_auto_ops as baseline
 from test_auto_ops import AT
 
 TARGET = 'b4a63df9-994d-4c47-843b-3eb84f860a0f'
+COMMENT = 'a93e6979-6457-4a97-adbc-7d6d29cb7358'
+ACTOR = '40df519a-2c95-4f15-976a-02e29433e693'
 
 
 class LinearTests(unittest.TestCase):
@@ -48,13 +52,20 @@ class LinearTests(unittest.TestCase):
         client.assert_not_called()
         controller.fixer.assert_not_called()
 
+    def test_empty_enabled_tick_does_not_start_app_server(self):
+        self.enable()
+        controller = self.control()
+        with patch('job_agent.ops.linear_mcp.subprocess.Popen') as process:
+            controller.tick(AT)
+        process.assert_not_called()
+
     def test_enabled_tick_syncs_without_assigning_or_launching_repairs(self):
         self.enable()
         controller = self.control()
         item = self.item(controller)
-        with patch('job_agent.ops.linear.read_key', return_value='fixture'), \
-             patch('job_agent.ops.linear.Linear') as client:
+        with patch('job_agent.ops.linear.Linear') as client:
             client.return_value.find.return_value = None
+            client.return_value.create.return_value = COMMENT
             controller.tick(AT)
             controller.tick(AT + 1)
         client.return_value.create.assert_called_once()
@@ -67,9 +78,9 @@ class LinearTests(unittest.TestCase):
         self.config.ops.auto_fix = True
         controller = self.control()
         item = self.item(controller)
-        with patch('job_agent.ops.linear.read_key', return_value='fixture'), \
-             patch('job_agent.ops.linear.Linear') as client:
+        with patch('job_agent.ops.linear.Linear') as client:
             client.return_value.find.return_value = None
+            client.return_value.create.return_value = COMMENT
             controller.tick(AT)
             controller.tick(AT + 1)
         controller.github.create_issue.assert_called_once()
@@ -77,7 +88,7 @@ class LinearTests(unittest.TestCase):
         client.return_value.create.assert_called_once()
         self.assertEqual(item['issue'], 40)
         self.assertEqual(item['attempts'], 1)
-        self.assertIn('fixing', client.return_value.create.call_args.args[2])
+        self.assertIn('fixing', client.return_value.create.call_args.args[1])
 
     def test_github_failures_do_not_prevent_projection_or_change_dispatch_guards(self):
         self.enable()
@@ -87,9 +98,9 @@ class LinearTests(unittest.TestCase):
                 controller = self.control()
                 item = self.item(controller, reason)
                 getattr(controller.github, failure).side_effect = TimeoutError('github failed')
-                with patch('job_agent.ops.linear.read_key', return_value='fixture'), \
-                     patch('job_agent.ops.linear.Linear') as client:
+                with patch('job_agent.ops.linear.Linear') as client:
                     client.return_value.find.return_value = None
+                    client.return_value.create.return_value = COMMENT
                     with self.assertRaisesRegex(TimeoutError, 'github failed'):
                         controller.tick(AT)
                 self.assertEqual(item['linear_sync']['status'], 'synced')
@@ -102,16 +113,17 @@ class LinearTests(unittest.TestCase):
         client = Mock()
         remote = {}
 
-        def lookup(target, ident):
+        def lookup(target, marker, known_id):
             self.assertEqual(target, TARGET)
-            return remote.get(ident)
+            return remote.get(marker)
 
-        def create(target, ident, body):
+        def create(target, body):
             self.assertEqual(target, TARGET)
             saved = self.control().data['items'][item['finding']['fingerprint']]
             self.assertEqual(saved['linear_sync']['status'], 'pending')
+            self.assertTrue(saved['linear_sync']['create_inflight'])
             self.assertNotIn('Private applicant data', body)
-            remote[ident] = {'id': ident, 'body': body, 'archivedAt': None}
+            remote[body.splitlines()[0]] = {'id': COMMENT, 'body': body}
             raise TimeoutError('private response must stay out of the receipt')
 
         client.find.side_effect = lookup
@@ -126,7 +138,7 @@ class LinearTests(unittest.TestCase):
         item['phase'] = 'resolved'
         restarted.persist()
         sync(restarted, AT + 3601, client=client)
-        self.assertEqual(client.update.call_args.args[0], next(iter(remote)))
+        self.assertEqual(client.update.call_args.args[0], COMMENT)
         self.assertIn('resolved', client.update.call_args.args[1])
         sync(self.control(), AT + 3602, client=client)
         client.update.assert_called_once()
@@ -148,8 +160,9 @@ class LinearTests(unittest.TestCase):
         item = self.item(controller)
         client = Mock()
         client.find.return_value = None
+        client.create.return_value = COMMENT
         sync(controller, AT, client=client)
-        ident, body = client.create.call_args.args[1:]
+        ident, body = COMMENT, client.create.call_args.args[1]
         client.find.return_value = {'id': ident, 'body': body, 'archivedAt': None}
         item['phase'] = 'ignored'
         sync(controller, AT + 1, client=client)
@@ -167,25 +180,24 @@ class LinearTests(unittest.TestCase):
         sync(controller, AT, client=client)
         sync(self.control(), AT + 1, client=client)
         client.create.assert_called_once()
-        ident = client.create.call_args.args[1]
-        self.assertEqual(item['linear_sync']['id'], ident)
-        client.create.side_effect = None
+        self.assertEqual(item['linear_sync']['status'], 'create_unconfirmed')
+        self.assertNotIn('id', item['linear_sync'])
         sync(self.control(), AT + 600, client=client)
-        self.assertEqual(client.create.call_args.args[1], ident)
-        remote_body = client.create.call_args.args[2]
+        client.create.assert_called_once()
+        remote_body = client.create.call_args.args[1]
         self.config.ops.linear.issue_id = 'a93e6979-6457-4a97-adbc-7d6d29cb7358'
         restarted = self.control()
         item = restarted.data['items'][item['finding']['fingerprint']]
         item['phase'] = 'resolved'
         restarted.persist()
         sync(restarted, AT + 601, client=client)
-        self.assertEqual(client.create.call_count, 2)
+        self.assertEqual(client.create.call_count, 1)
         client.update.assert_not_called()
         self.assertEqual(item['linear_sync']['status'], 'target_mismatch')
         self.config.ops.linear.issue_id = TARGET
-        client.find.return_value = {'id': ident, 'body': remote_body, 'archivedAt': None}
-        sync(self.control(), AT + 602, client=client)
-        self.assertEqual(client.update.call_args.args[0], ident)
+        client.find.return_value = {'id': COMMENT, 'body': remote_body}
+        sync(self.control(), AT + 902, client=client)
+        self.assertEqual(client.update.call_args.args[0], COMMENT)
         self.assertIn('resolved', client.update.call_args.args[1])
 
     def test_a_missing_known_comment_is_held_without_recreation(self):
@@ -194,6 +206,7 @@ class LinearTests(unittest.TestCase):
         item = self.item(controller)
         client = Mock()
         client.find.return_value = None
+        client.create.return_value = COMMENT
         sync(controller, AT, client=client)
         item['phase'] = 'resolved'
         sync(controller, AT + 1, client=client)
@@ -225,8 +238,9 @@ class LinearTests(unittest.TestCase):
                     deployed_at=AT, verify_at=AT + 600)
         client = Mock()
         client.find.return_value = None
+        client.create.return_value = COMMENT
         sync(controller, AT, client=client)
-        ident, body = client.create.call_args.args[1:]
+        ident, body = COMMENT, client.create.call_args.args[1]
         self.assertNotIn('github.com', body)
         self.assertIn('计划复核', body)
         client.find.return_value = {'id': ident, 'body': body, 'archivedAt': None}
@@ -239,31 +253,70 @@ class LinearTests(unittest.TestCase):
         self.assertIn('最近验证', updated)
         self.assertNotIn('other/repo', updated)
 
-    def test_private_key_requires_owner_only_permissions_and_no_symlink(self):
-        folder = self.home / 'ops'
-        folder.mkdir()
-        path = folder / 'linear.key'
-        path.write_text('fixture\n')
-        path.chmod(0o644)
-        with self.assertRaises(ValueError):
-            read_key(self.home)
-        path.chmod(0o600)
-        self.assertEqual(read_key(self.home), 'fixture')
-        real = path.rename(folder / 'elsewhere')
-        path.symlink_to(real)
-        with self.assertRaises(OSError):
-            read_key(self.home)
 
-    def test_linear_api_rejects_graphql_partial_success(self):
-        response = Mock()
-        response.json.return_value = {'data': {'commentCreate': {'success': True}}, 'errors': [{'message': 'private'}]}
-        transport = Mock(return_value=response)
-        client = Linear('fixture', post=transport)
-        with self.assertRaisesRegex(RuntimeError, 'graphql'):
-            client.create(TARGET, TARGET, 'synthetic')
-        call = transport.call_args
-        self.assertEqual(call.args, ('https://api.linear.app/graphql',))
-        self.assertFalse(call.kwargs['follow_redirects'])
-        self.assertEqual(call.kwargs['headers']['Authorization'], 'fixture')
-        self.assertIn('commentCreate', call.kwargs['json']['query'])
-        self.assertNotIn('issueCreate', call.kwargs['json']['query'])
+class LinearTransportTests(unittest.TestCase):
+    def test_app_server_starts_ephemeral_thread_and_calls_only_mcp(self):
+        client = CodexMCP('fixture')
+        replies = ({}, {'thread': {'id': 'ephemeral-thread'}}, {
+            'content': [{'type': 'text', 'text': '{"uuid":"' + TARGET + '"}'}],
+        })
+        with patch('job_agent.ops.linear_mcp.subprocess.Popen') as process, \
+             patch('job_agent.ops.linear_mcp.threading.Thread'), \
+             patch.dict(os.environ, {'HOME': '/tmp/test-user', 'PATH': '/tmp/bin',
+                                     'HTTPS_PROXY': 'https://proxy.example.invalid',
+                                     'FAKE_DELIVERY_KEY': 'fixture', 'FAKE_TG_TOKEN': 'fixture'}, clear=True), \
+             patch.object(client, '_rpc', side_effect=replies) as rpc, \
+             patch.object(client, '_send') as send:
+            self.assertEqual(client.tool('get_issue', {'id': TARGET}), {'uuid': TARGET})
+        self.assertEqual(process.call_args.args[0], ['codex', 'app-server', '--listen', 'stdio://'])
+        self.assertEqual(process.call_args.kwargs['env'], {
+            'HOME': '/tmp/test-user', 'PATH': '/tmp/bin', 'HTTPS_PROXY': 'https://proxy.example.invalid',
+        })
+        self.assertEqual([call.args[0] for call in rpc.call_args_list],
+                         ['initialize', 'thread/start', 'mcpServer/tool/call'])
+        self.assertTrue(rpc.call_args_list[1].args[1]['ephemeral'])
+        self.assertEqual(rpc.call_args.args[1]['server'], 'fixture')
+        self.assertEqual(send.call_args.args[0], {'method': 'initialized'})
+
+    def test_lookup_follows_cursor_and_confirms_authenticated_author(self):
+        bridge = Mock()
+        marker = 'fixture-marker'
+        bridge.tool.side_effect = [
+            {'uuid': TARGET},
+            {'comments': [], 'hasNextPage': True, 'cursor': 'cursor-2'},
+            {'comments': [{'id': COMMENT, 'body': marker + '\n\nstate', 'author': {'id': ACTOR}}],
+             'hasNextPage': False, 'cursor': None},
+            {'id': ACTOR},
+        ]
+        client = Linear('fixture', bridge=bridge)
+        self.assertEqual(client.find(TARGET, marker, None), {'id': COMMENT, 'body': marker + '\n\nstate'})
+        self.assertEqual(bridge.tool.call_args_list[2].args[1]['cursor'], 'cursor-2')
+        self.assertEqual(bridge.tool.call_args_list[3].args, ('get_user', {'query': 'me'}))
+        self.assertIsNone(client.find(TARGET, 'another-marker', None))
+        self.assertEqual(bridge.tool.call_count, 4)
+
+    def test_ambiguous_page_or_author_never_adopts_comment(self):
+        bridge = Mock()
+        client = Linear('fixture', bridge=bridge)
+        bridge.tool.side_effect = [{'uuid': TARGET}, {'comments': [], 'hasNextPage': True}]
+        with self.assertRaisesRegex(RuntimeError, 'list_incomplete'):
+            client.find(TARGET, 'marker', None)
+        bridge.tool.side_effect = [
+            {'uuid': TARGET}, {'comments': [{'id': COMMENT, 'body': 'marker', 'author': {'id': TARGET}}],
+                               'hasNextPage': False}, {'id': ACTOR},
+        ]
+        with self.assertRaisesRegex(RuntimeError, 'author_unverified'):
+            client.find(TARGET, 'marker', None)
+        self.assertNotIn('save_comment', [call.args[0] for call in bridge.tool.call_args_list])
+
+    def test_create_and_update_require_confirmed_remote_comment_id(self):
+        bridge = Mock()
+        bridge.tool.return_value = {'id': COMMENT}
+        client = Linear('fixture', bridge=bridge)
+        self.assertEqual(client.create(TARGET, 'body'), COMMENT)
+        self.assertEqual(bridge.tool.call_args.args, ('save_comment', {'issueId': TARGET, 'body': 'body'}))
+        client.update(COMMENT, 'new')
+        self.assertEqual(bridge.tool.call_args.args, ('save_comment', {'id': COMMENT, 'body': 'new'}))
+        bridge.tool.return_value = {'id': TARGET}
+        with self.assertRaisesRegex(RuntimeError, 'unconfirmed'):
+            client.update(COMMENT, 'newer')
