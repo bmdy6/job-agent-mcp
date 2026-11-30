@@ -13,7 +13,7 @@ import uuid
 from zoneinfo import ZoneInfo
 from job_agent.ops.invocation import fixer_command
 from job_agent.ops.check import collect, render, read_json, epoch, problem
-from job_agent.ops.github import GitHub, merge_gate, stale_base
+from job_agent.ops.github import GitHub, merge_gate, same_repository, stale_base
 from job_agent.store import ops as journal
 from job_agent.ops import incidents
 
@@ -122,7 +122,9 @@ def deploy_main(config, merge_sha, *, runner=subprocess.run):
     if run(['git','branch','--show-current']).stdout.strip()!='main':
         raise ValueError('Deployment requires main checkout')
     if run(['git','status','--porcelain']).stdout.strip(): raise ValueError('Deployment checkout is dirty')
-    if run(['git','remote','get-url','origin']).stdout.strip().removesuffix('.git').split('github.com')[-1].lstrip('/:')!=config.ops.repository:
+    origin=run(['git','remote','get-url','origin']).stdout.strip()
+    origin_repository=origin.removesuffix('.git').split('github.com')[-1].lstrip('/:')
+    if not same_repository(origin_repository,config.ops.repository):
         raise ValueError('Repository identity mismatch')
     run(['git','fetch','origin','main'])
     if run(['git','rev-parse','origin/main']).stdout.strip()!=merge_sha:
@@ -235,7 +237,7 @@ class Controller:
         return f'https://github.com/{repository}/issues/{number}'
 
     def issue_verified(self, fp, item):
-        return self.verified_issues.get(fp)==(self.config.ops.repository,item.get('issue'))
+        return self.verified_issues.get(fp)==(self.config.ops.repository.casefold(),item.get('issue'))
 
     def discover(self,report,at):
         self.at=at
@@ -274,7 +276,7 @@ class Controller:
             existing=by_fp.get(fp,[])
             number=item.get('issue')
             bound_repository=item.get('issue_repository')
-            if bound_repository and bound_repository.casefold()!=repository.casefold():
+            if bound_repository and not same_repository(bound_repository,repository):
                 item['issue_binding_error']='repository_mismatch'
                 continue
             if number:
@@ -331,7 +333,7 @@ class Controller:
         repository=self.config.ops.repository
         item.update(issue=number,issue_repository=repository)
         item.pop('issue_binding_error',None)
-        self.verified_issues[fp]=(repository,number)
+        self.verified_issues[fp]=(repository.casefold(),number)
 
     def reconcile_fixers(self,at):
         self.at=at
@@ -472,7 +474,7 @@ class Controller:
 
     def local_receipt(self, number):
         receipt=self.data.get('local_prs',{}).get(str(number),{})
-        return receipt if receipt.get('repository')==self.config.ops.repository else {}
+        return receipt if same_repository(receipt.get('repository'),self.config.ops.repository) else {}
 
     def archive_local_receipt(self, key, reason):
         receipt=self.data['local_prs'].pop(key)
@@ -546,7 +548,7 @@ class Controller:
                 continue
             scope=item.get('pr_repository') or item.get('issue_repository')
             # An unverifiable Issue or legacy repository must not revoke a PR reservation.
-            if not scope or scope.casefold()==repository.casefold():
+            if not scope or same_repository(scope,repository):
                 return True
         return False
 
@@ -565,7 +567,7 @@ class Controller:
             evidence=self.evidence(pr)
             # Reuse all existing trust/path/size policy before executing PR tests.
             _, reason=merge_gate(pr, evidence, options)
-            timer_prefix=options.repository+':'+key+':'
+            timer_prefix=options.repository.casefold()+':'+key+':'
             timer_key=timer_prefix+pr['head']['sha']+':'+reason
             timers=self.data.setdefault('gate_waits',{})
             if reason in ('ci_not_green','untrusted_or_stale_pr'):

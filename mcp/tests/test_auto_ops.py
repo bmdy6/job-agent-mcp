@@ -315,6 +315,8 @@ class OpsTests(unittest.TestCase):
         c.poll_prs(AT)
         c.start_queue(AT)
         gh.close_issue.assert_called_once_with(10)
+        self.config.ops.repository='Owner/Repo'
+        self.assertTrue(c.issue_verified(findings[3]['fingerprint'],verified))
         gh.incident_labels.assert_called_once_with(10,'auto-ops')
         gh.reopen_issue.assert_not_called()
         gh.create_issue.assert_not_called()
@@ -353,7 +355,7 @@ class OpsTests(unittest.TestCase):
         task=self.home/'ops'/'tasks'/'pr-17'/(SHA+'-'+BASE)/'pr-17-repair-2'
         task.mkdir(parents=True)
         number=17
-        (task/'task.md').write_text(f'Fix local CI for owner/repo PR #{number}, head {SHA}, branch repair. ')
+        (task/'task.md').write_text(f'Fix local CI for OWNER/RePo PR #{number}, head {SHA}, branch repair. ')
         receipt=dict(phase='repairing',rounds=2,task=str(task),head=SHA,base=BASE,started_at=AT)
         c.data['local_prs']={'17':receipt}
         c.recover_local_receipts()
@@ -407,7 +409,7 @@ class OpsTests(unittest.TestCase):
         calls=[]
         def run(cmd,**kw):
             calls.append((cmd,kw))
-            output={'branch':'main','status':'','remote':'https://github.com/owner/repo.git','rev-parse':MERGE}
+            output={'branch':'main','status':'','remote':'https://github.com/OWNER/RePo.git','rev-parse':MERGE}
             text=output.get(cmd[1],'') if cmd[0]=='git' else json.dumps({'status':'deployed','commit':MERGE,'health':{'ok':True}})
             return subprocess.CompletedProcess(cmd,0,text,'')
         result=deploy_main(self.config,MERGE,runner=run)

@@ -90,6 +90,17 @@ class LocalOpsTests(unittest.TestCase):
         again.poll_prs(AT+4); self.assertEqual(self.local.ci.call_count,2)
         self.gh.merge.assert_not_called()
 
+    def test_repository_case_change_preserves_receipt_and_pr_trust(self):
+        self.c.poll_prs(AT)
+        receipt=self.c.data['local_prs']['17']
+        self.config.ops.repository='Owner/Repo'
+        self.assertIs(self.c.local_receipt(17),receipt)
+        self.c.poll_prs(AT+1)
+        self.assertEqual(self.c.current_gate(self.pr),(True,'ready'))
+        self.local.ci.assert_called_once()
+        self.assertEqual(self.local.review.call_count,2)
+        self.assertNotIn('17',self.c.data.get('local_pr_history',{}))
+
     def test_stale_base_updates_branch_instead_of_waiting(self):
         self.gh.evidence.return_value[-1]='c'*40  # main moved on after the PR was opened
         self.c.poll_prs(AT)

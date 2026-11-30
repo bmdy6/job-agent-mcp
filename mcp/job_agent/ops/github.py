@@ -123,12 +123,17 @@ def review_result(body, head, base):
     except (ValueError,KeyError,TypeError): return None
 
 
+def same_repository(left, right):
+    return (isinstance(left,str) and isinstance(right,str) and bool(left)
+            and left.casefold()==right.casefold())
+
+
 def trusted(pr, options):
     head=pr.get('head',{}); target=pr.get('base',{})
     return not ('auto-ops' not in {l['name'] for l in pr.get('labels',[])} or pr.get('draft')
             or pr.get('state')!='open' or target.get('ref')!='main'
-            or (head.get('repo') or {}).get('full_name')!=options.repository
-            or (target.get('repo') or {}).get('full_name')!=options.repository
+            or not same_repository((head.get('repo') or {}).get('full_name'),options.repository)
+            or not same_repository((target.get('repo') or {}).get('full_name'),options.repository)
             or pr.get('author_association') not in ('OWNER','MEMBER','COLLABORATOR'))
 
 
