@@ -26,6 +26,12 @@ def _setup_logging(command):
 @observed('cli')
 def main(argv=None):
     parser = argparse.ArgumentParser(prog='job-agent')
+    class VersionAction(argparse.Action):
+        def __call__(self, parser, namespace, values, option_string=None):
+            from job_agent import version_banner
+            print(version_banner())
+            parser.exit()
+    parser.add_argument('--version', action=VersionAction, nargs=0)
     sub = parser.add_subparsers(dest='command', required=True)
     config_parser = sub.add_parser('settings', aliases=['config'], help='Show or preview/confirm model-validated settings')
     config_sub = config_parser.add_subparsers(dest='config_action', required=True)
