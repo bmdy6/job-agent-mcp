@@ -340,3 +340,36 @@ class UserActionNotificationTests(unittest.TestCase):
             send.reset_mock()
             monitor._success('boss')
             send.assert_not_called()
+
+    def test_monitor_retry_does_not_report_a_retired_observation_as_recurrence(self):
+        from job_agent.browser.base import FakeBrowser
+        from job_agent.platforms.session import SessionResult
+        from job_agent.service.safety import PlatformSafety
+        from test_monitor import Source
+
+        class LoginRequired(RuntimeError):
+            code = 'login_required'
+
+        with TemporaryDirectory() as home, patch.dict(os.environ, JOB_AGENT_HOME=home), \
+                Store(Path(home)/'jobs.sqlite3') as store, \
+                patch('job_agent.notify.channel_identity', return_value='fixture'), \
+                patch('job_agent.notify._attempts', return_value={'success': True}) as transport:
+            config = Settings(notify={'enabled': True, 'telegram_topics': ['user_action'],
+                'channels': {'tg': {'type': 'telegram', 'enabled': True, 'chat_id': 'test'}}})
+            browser, source = FakeBrowser(), Source('boss', error=LoginRequired())
+            monitor = Monitor(browser, [source], store, config)
+            monitor.poll_once()
+            self.assertEqual(transport.call_count, 1)
+            safety = PlatformSafety(browser, store, config, space_name=monitor.settings.task_space_name,
+                check=lambda *_args: SessionResult('boss', True, '', True, 'professional'))
+            self.assertTrue(safety.inspect('boss').ok)
+
+            # The existing paused worker retries the recorded alert without opening the platform.
+            self.assertEqual(monitor.poll_once()['platforms']['boss']['status'], 'login_paused')
+            self.assertEqual(len(source.calls), 1)
+            self.assertEqual(transport.call_count, 1)
+
+            # A newly observed platform failure after that recovery is a real recurrence.
+            Monitor(browser, [source], store, config).poll_once()
+            self.assertEqual(len(source.calls), 2)
+            self.assertEqual(transport.call_count, 2)
