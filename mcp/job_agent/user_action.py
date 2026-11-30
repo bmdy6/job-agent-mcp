@@ -88,6 +88,8 @@ def account_action(config, store, platform, reason, *, impact, space=None, at=No
         unknown = scopes.get(_UNSCOPED, {})
         if not lifecycle.get('active'):
             if session and space and unknown.get('active'):
+                if observed < unknown.get('observed_at', 0):
+                    return None
                 _retire_scope(store, platform, canonical, _UNSCOPED, unknown,
                               observed, 'account_action_scope_confirmed')
         if observed > lifecycle.get('observed_at', 0):

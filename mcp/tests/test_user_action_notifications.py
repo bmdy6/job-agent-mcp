@@ -476,3 +476,39 @@ class UserActionNotificationTests(unittest.TestCase):
                 self.assertEqual(bool(action), expected)
                 if original:
                     self.assertEqual(current_account_action(store, original[0]), old_current)
+
+    def test_older_paused_monitor_retry_cannot_replace_a_newer_unscoped_alert(self):
+        from job_agent.browser.base import FakeBrowser
+        from test_monitor import Source
+
+        class LoginRequired(RuntimeError):
+            code = 'login_required'
+
+        with TemporaryDirectory() as home, patch.dict(os.environ, JOB_AGENT_HOME=home), \
+                Store(Path(home)/'jobs.sqlite3') as store, \
+                patch('job_agent.notify.channel_identity', return_value='fixture'), \
+                patch('job_agent.notify._attempts', return_value={'success': True}) as transport:
+            config = Settings(notify={'enabled': False, 'telegram_topics': ['user_action'],
+                'channels': {'tg': {'type': 'telegram', 'enabled': True, 'chat_id': 'test'}}})
+            browser, source = FakeBrowser(), Source('boss', error=LoginRequired())
+            monitor = Monitor(browser, [source], store, config)
+            monitor.poll_once()
+            transport.assert_not_called()
+
+            config.notify.enabled = True
+            finding = problem('boss', 'login_required', 'mcp/job_agent/monitor/poller.py', user=True)
+            controller = Controller(store, config, home, github=Mock())
+            controller.discover({'problems': [finding], 'run_id': 'unscoped-pending'}, time.time())
+            [generic] = store.notifications(pending=True)
+            self.assertEqual(monitor.poll_once()['platforms']['boss']['status'], 'login_paused')
+            self.assertEqual(len(source.calls), 1)
+            transport.assert_not_called()
+            self.assertEqual([row['id'] for row in store.notifications(pending=True)], [generic['id']])
+
+            Monitor(browser, [source], store, config).poll_once()
+            self.assertEqual(len(source.calls), 2)
+            transport.assert_called_once()
+            self.assertIn(monitor.settings.task_space_name, transport.call_args.args[2])
+            retired = next(row for row in store.notifications() if row['id'] == generic['id'])
+            self.assertEqual(retired['error'], 'account_action_scope_confirmed')
+            self.assertIsNone(retired['sent_at'])
