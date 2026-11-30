@@ -15,7 +15,8 @@ def sync_default_greeting(platform, confirm=False):
     config=load_config()
     pcfg=config.engine.platforms[platform]
     if pcfg.greeting_mode!='platform_default': raise ValueError('Platform must use platform_default mode')
-    text=prepare_greeting(platform,pcfg.greeting,pcfg.greeting_newline_separator, paragraph_separator=pcfg.greeting_paragraph_separator)
+    from job_agent.platforms.salutation import prefix
+    text=prepare_greeting(platform,prefix(pcfg.greeting, settings=config.greetings.salutation),pcfg.greeting_newline_separator, paragraph_separator=pcfg.greeting_paragraph_separator)
     from job_agent.browser.platform_lock import platform_lock
     from job_agent.browser.ego import EgoBrowser
     from job_agent.platforms.zhilian import default_greeting as site

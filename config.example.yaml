@@ -16,6 +16,10 @@ stretch_salary_min: null # monthly K CNY; null = no stretch line configured
 
 # Highest-scoring unique companies only; 0 disables customization.
 greetings:
+  salutation:
+    enabled: true
+    title_priority: [经理, 总监, 主管, 女士, 先生]
+    default: 您好，
   top_n: 20
   generate:
     enabled: false # 开启须本人确认费用；只在 send_message 岗位预览阶段生成
