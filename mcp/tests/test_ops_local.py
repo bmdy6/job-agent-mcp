@@ -172,6 +172,44 @@ class LocalOpsTests(unittest.TestCase):
         self.assertFalse(self.store.notifications())
         self.assertTrue(any(i.get('owner')=='codex-deep' for i in self.c.data['items'].values()))
 
+    def test_repository_round_trip_preserves_repair_budget_and_task_history(self):
+        self.config.ops.auto_fix=True
+        self.local.ci.return_value=False
+        key=str(self.pr['number'])
+
+        self.c.poll_local([self.pr],AT)
+        first=Path(self.c.data['local_prs'][key]['task'])
+        (first/'prior-evidence').write_text('first attempt')
+        journal.save_result(self.store,journal.task_id(first),{'finished_at':AT+1,'exit_code':0})
+        self.config.ops.repository='owner/alternate'
+        self.c.poll_local([],AT+2)
+        self.assertEqual(self.c.data['local_pr_history'][key][-1]['rounds'],1)
+        previous=first.parent/f'pr-owner@repo-{key}-repair-2'
+        previous.mkdir()
+        (previous/'prior-evidence').write_text('previous directory')
+        self.assertEqual(self.c.local_repair_rounds(key),0)
+
+        self.config.ops.repository='OWNER/REPO'
+        self.c.poll_local([self.pr],AT+3)
+        receipt=self.c.data['local_prs'][key]
+        second=Path(receipt['task'])
+        self.assertEqual(receipt['rounds'],2)
+        self.assertNotEqual(first,second)
+        self.assertNotEqual(previous,second)
+        self.assertEqual((first/'prior-evidence').read_text(),'first attempt')
+        self.assertEqual((previous/'prior-evidence').read_text(),'previous directory')
+        self.assertEqual(self.c.local_repair_task(key,receipt),second)
+        self.assertFalse(journal.result(self.store,second))
+        journal.save_result(self.store,journal.task_id(second),{'finished_at':AT+4,'exit_code':0})
+
+        self.config.ops.repository='owner/alternate'
+        self.c.poll_local([],AT+5)
+        self.config.ops.repository='owner/repo'
+        self.c.poll_local([self.pr],AT+6)
+        self.assertEqual(self.c.data['local_prs'][key]['rounds'],2)
+        self.assertEqual(self.c.data['local_prs'][key]['phase'],'halted')
+        self.assertEqual(self.c.fixer.call_count,2)
+
     def test_two_prs_with_identical_shas_cannot_share_worker_receipts(self):
         self.config.ops.auto_fix=True;self.config.ops.fixer.max_concurrent=2
         self.local.ci.return_value=False

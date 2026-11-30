@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 from zoneinfo import ZoneInfo
@@ -525,6 +526,12 @@ class Controller:
                 receipt['repository_unverified']=True
                 self.persist()
 
+    def local_repair_rounds(self, key):
+        repository=self.config.ops.repository
+        history=self.data.get('local_pr_history',{}).get(key,[])
+        return max((receipt.get('rounds',0) for receipt in history
+                    if same_repository(receipt.get('repository'),repository)),default=0)
+
     def local_repair_task(self, key, receipt):
         head,base=receipt.get('head',''),receipt.get('base','')
         rounds=receipt.get('rounds',0)
@@ -535,8 +542,11 @@ class Controller:
         task=root/('pr-'+key)/(head+'-'+base)/f'pr-{key}-repair-{rounds}'
         if receipt.get('repository'):
             scope=receipt['repository'].lower().replace('/','@')
-            scoped=root/f'pr-{scope}-{key}'/(head+'-'+base)/f'pr-{scope}-{key}-repair-{rounds}'
-            if str(scoped)==receipt.get('task'): task=scoped
+            parent=root/f'pr-{scope}-{key}'/(head+'-'+base)
+            prefix=f'pr-{scope}-{key}-repair-{rounds}'
+            candidate=Path(receipt.get('task') or '.')
+            if candidate.parent==parent and re.fullmatch(re.escape(prefix)+r'(?:-[a-z0-9_]+)?',candidate.name):
+                task=candidate
         if str(task)==receipt.get('task') and task.resolve().is_relative_to(root.resolve()):
             return task
         return None
@@ -586,7 +596,9 @@ class Controller:
                 continue
             if reason in ('untrusted_or_stale_pr', 'incomplete_files'): continue
             head=pr['head']['sha']; base=pr['base']['sha']
-            receipt=receipts.setdefault(key, {'rounds':0,'repository':options.repository})
+            if key not in receipts:
+                receipts[key]={'rounds':self.local_repair_rounds(key),'repository':options.repository}
+            receipt=receipts[key]
             receipt.pop('repository_unverified',None)
             if receipt.get('phase') in ('reserved', 'held_running', 'halted'):
                 if receipt.get('phase') == 'reserved':
@@ -644,10 +656,11 @@ class Controller:
                 if used>=options.fixer.max_daily: continue
                 # Existing fixer owns the PR branch in its own worktree and pushes only this branch.
                 receipt['rounds']+=1
-                repair=task/(f'pr-{scope}-{key}-repair-'+str(receipt['rounds'])); repair.mkdir(mode=0o700)
                 branch=pr['head'].get('ref','')
                 if not re.fullmatch(r'[A-Za-z0-9_./-]+',branch):
                     receipt['phase']='halted'; self.persist(); continue
+                prefix=f"pr-{scope}-{key}-repair-{receipt['rounds']}-"
+                repair=Path(tempfile.mkdtemp(prefix=prefix,dir=task))
                 (repair/'task.md').write_text(
                     f"Fix local CI for {options.repository} PR #{key}, head {head}, branch {branch}. "
                     f"The current directory is an isolated detached worktree pinned to {head}; never edit the main checkout. "
