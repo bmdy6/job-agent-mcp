@@ -137,7 +137,9 @@ class Linear:
 
     def _list(self, target):
         issue = self.bridge.tool('get_issue', {'id': target, 'fields': ['id', 'uuid']})
-        if uuid_value(issue.get('uuid')) != target:
+        # The official tool returns a readable ID and a separate uuid. Some
+        # clients expose the UUID itself as id.
+        if uuid_value(issue.get('uuid') or issue.get('id')) != target:
             raise RuntimeError('linear_target_unverified')
         comments = []
         cursors = set()

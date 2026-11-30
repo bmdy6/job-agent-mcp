@@ -309,6 +309,14 @@ class LinearTransportTests(unittest.TestCase):
             client.find(TARGET, 'marker', None)
         self.assertNotIn('save_comment', [call.args[0] for call in bridge.tool.call_args_list])
 
+    def test_target_can_be_verified_by_uuid_id_without_separate_uuid_field(self):
+        bridge = Mock()
+        bridge.tool.side_effect = [
+            {'id': TARGET}, {'comments': [], 'hasNextPage': False},
+        ]
+        self.assertIsNone(Linear('fixture', bridge=bridge).find(TARGET, 'marker', None))
+        self.assertEqual(bridge.tool.call_args.args, ('list_comments', {'issueId': TARGET, 'limit': 100}))
+
     def test_create_and_update_require_confirmed_remote_comment_id(self):
         bridge = Mock()
         bridge.tool.return_value = {'id': COMMENT}
