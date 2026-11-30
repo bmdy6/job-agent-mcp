@@ -257,3 +257,131 @@ class DashboardTests(unittest.TestCase):
         result = asyncio.run(server.mcp.call_tool('dashboard', {}))[1]
         self.assertEqual(result['path'], str((self.home / 'dashboard.html').resolve()))
         self.assertTrue(Path(result['path']).is_file())
+
+    def test_extended_dashboard_pending_categories_roles_and_ops(self):
+        with Store() as store:
+            for message_id, body in [('reject1','经验不足'), ('reject2','经验不足')]:
+                reply = store.add_reply(self.b, message_id=message_id, direction='inbound', body=body,
+                                        occurred_at='2026-11-26T03:00:00Z')
+                save_classification(store, reply, dict(category='rejection', confidence=1, source='rule',time_text='',form='unknown'))
+            store.upsert_job(platform='boss', platform_job_id='legacy_rejection', legacy_status='rejected')
+            store.add_reply(self.a, message_id='answered', direction='outbound', body='SECRET_ANSWER', occurred_at='2026-11-26T04:00:00Z')
+            question = store.add_reply(self.bad, message_id='ask', direction='inbound', body='请回答以下问题，经验不足不符合要求' + '字'*40 + 'PRIVATE_TAIL', occurred_at='2026-11-26T04:00:01Z')
+            save_classification(store, question, dict(category='rejection', confidence=1,source='rule',time_text='',form='unknown'))
+            store.save_run('ops_check', dict(started_at=NOW.timestamp(), deployment_health='healthy', database_check='ok',
+                problems=[dict(platform='boss',reason_code='browser_error',count=3,user_required=False,body='PRIVATE_OPS_BODY')]))
+            store.save_run('ops_state', dict(items={'id':dict(phase='queued',task='PRIVATE_TASK')}))
+        with patch('job_agent.ops.replies.suggest', side_effect=AssertionError('dashboard cannot suggest replies')):
+            data = self.data()
+            html = render(data)
+        self.assertEqual(data['reply_details']['categories']['rejection'], 1)
+        self.assertEqual(data['reply_details']['categories']['interview'], 1)
+        self.assertEqual(data['reply_details']['categories']['question'], 1)
+        self.assertEqual(data['reply_details']['pending'][0]['category'], 'question')
+        self.assertEqual(data['reply_details']['rejections'], {'experience': 1, 'unknown': 1})
+        self.assertEqual(data['reply_details']['pending_count'], 1)
+        self.assertEqual(data['reply_details']['invitations'][0]['company'], '甲 公司')
+        self.assertEqual(data['reply_details']['invitation_count'], 1)
+        self.assertEqual(sum(r['applied'] for r in data['roles']), data['funnel']['total']['applied'])
+        self.assertEqual(data['selection']['采集总数'], 5)
+        self.assertEqual(data['ops']['phases'], {'queued':1})
+        for secret in ('PRIVATE_TAIL','SECRET_ANSWER','PRIVATE_OPS_BODY','PRIVATE_TASK'):
+            self.assertNotIn(secret, html)
+        self.assertGreater(html.index('自动运维'), html.index('招呼语版本效果'))
+
+    def test_complete_funnel_and_platform_rate_are_independent_of_greeting_cohorts(self):
+        with Store() as store:
+            ident = store.upsert_job(platform='boss', platform_job_id='second-sent', title='工程师')
+            store.record_delivery(ident, status='sent', greeting='不同版本的招呼语', created_at='2026-11-26T04:00:00Z')
+        data = self.data()
+        html = render(data)
+        self.assertEqual(len([g for g in data['greetings']['platform_groups'] if g['platform']=='boss']), 2)
+        funnel = html.split('<h2>全量求职漏斗</h2>', 1)[1].split('<h3>各平台投递与回复率</h3>', 1)[0]
+        ordered = [funnel.index(f'<td>{label}</td>') for label in ('采集总数','初筛通过','AI评分','人工确认','投递','回复','面试邀约')]
+        self.assertEqual(ordered, sorted(ordered))
+        platform_table = html.split('<h3>各平台投递与回复率</h3>', 1)[1].split('</table>', 1)[0]
+        self.assertIn('<tr><td>BOSS</td><td>2</td><td>1</td><td>1</td><td>50.0%</td></tr>', platform_table)
+        self.assertIn('<tr><td>前程无忧</td><td>0</td><td>0</td><td>0</td><td>—</td></tr>', platform_table)
+
+    def test_bottom_ops_receipts_counts_and_deployment(self):
+        previous_sha = 'a'*40
+        deployed_sha = 'b'*40
+        pending_sha = 'c'*40
+        with Store() as store:
+            store.add_reply(self.bad, message_id='needs-answer', direction='inbound', body='请回答以下问题', occurred_at=NOW.isoformat())
+            store.save_run('ops_check', dict(started_at=NOW.timestamp(), deployment_health='healthy',
+                database_check='ok', platforms=[dict(platform='boss', sent=3, unknown=2, failed=1,
+                    attempts=6, disabled_reason='PRIVATE_DISABLED_REASON')]))
+            store.save_run('ops_state', dict(items={
+                'active':dict(issue=41,pr=42,phase='awaiting_pr',task='PRIVATE_TASK'),
+                'previous':dict(issue=11,pr=12,phase='resolved',merge_sha=previous_sha,deployed_at=NOW.timestamp()-200),
+                'deployed':dict(issue=21,pr=22,phase='resolved',merge_sha=deployed_sha,deployed_at=NOW.timestamp()-100),
+                'pending':dict(issue=51,pr=52,phase='deploying',merge_sha=pending_sha,deployed_at=NOW.timestamp()-50)},
+                local_prs={'42':dict(phase='ready',task='PRIVATE_LOCAL_TASK'), '90':dict(phase='repairing'),
+                    '12':dict(phase='ready'),'not-a-number':dict(phase='ready')},
+                auto_merges={pending_sha:dict(merged_at=NOW.timestamp()-10)}))
+        data = self.data()
+        ops = data['ops']
+        self.assertEqual(ops['counts'], [dict(platform='boss', sent=3, unknown=2, failed=1)])
+        self.assertEqual(ops['deployed_sha'], deployed_sha)
+        self.assertEqual(ops['task_count'],3)
+        self.assertEqual(ops['tasks'][1],dict(issue=41,pr=42,phase='awaiting_pr',local_phase='ready'))
+        self.assertEqual(ops['tasks'][2],dict(issue=None,pr=90,phase=None,local_phase='repairing'))
+        html = render(data)
+        before_ops, bottom = html.split('<h2>自动运维</h2>',1)
+        self.assertIn('今日投递自检', bottom)
+        self.assertIn('2026-11-26 12:00', bottom)
+        self.assertIn(deployed_sha,bottom)
+        self.assertNotIn(pending_sha,bottom)
+        self.assertIn('<tr><td>BOSS</td><td>3</td><td>2</td><td>1</td></tr>',bottom)
+        self.assertIn(f'<tr><td>{"#" + str(41)}</td><td>{"#" + str(42)}</td><td>awaiting_pr</td><td>ready</td></tr>',bottom)
+        self.assertIn('待本人回复 1',bottom)
+        self.assertNotIn('各平台状态',before_ops)
+        self.assertNotIn('心跳状态',before_ops)
+        self.assertIn('各平台状态',bottom)
+        self.assertIn('心跳状态',bottom)
+        self.assertIn('招呼语版本效果',before_ops)
+        for value in ('PRIVATE_TASK','PRIVATE_LOCAL_TASK','PRIVATE_DISABLED_REASON','<td>' + '#' + str(12) + '</td>'):
+            self.assertNotIn(value,bottom)
+        data['now'] = NOW.replace(day=27)
+        stale = render(data).split('<h2>自动运维</h2>',1)[1]
+        self.assertIn('上次投递自检（日期见上）',stale)
+        self.assertNotIn('今日投递自检',stale)
+        self.assertIn('2026-11-26 12:00',stale)
+
+    def test_role_types_merge_titles_and_preserve_application_denominator(self):
+        with Store() as store:
+            first = store.upsert_job(platform='boss', platform_job_id='ai-first', title='AI应用开发工程师')
+            second = store.upsert_job(platform='boss', platform_job_id='ai-second', title='Agent开发工程师')
+            store.record_delivery(first, status='sent', created_at=NOW.isoformat())
+            store.record_delivery(second, status='sent', created_at=NOW.isoformat())
+            store.add_reply(first, message_id='reply-ai', direction='inbound', body='请提供简历', occurred_at=NOW.isoformat())
+        data = self.data()
+        roles = {r['role']:r for r in data['roles']}
+        self.assertEqual(roles['AI 应用 / Agent / LLM'], dict(role='AI 应用 / Agent / LLM', applied=2,replied=1,rate=0.5))
+        self.assertIn('其他岗位', roles)
+        self.assertIn('未知岗位', roles)
+        self.assertEqual(sum(r['applied'] for r in roles.values()), data['funnel']['total']['applied'])
+        self.assertIn('<h2>各岗位类型回复率</h2>',render(data))
+
+    def test_last_successful_deployment_survives_new_merge_on_same_item(self):
+        successful = 'd'*40
+        later_merge = 'e'*40
+        earlier = NOW.timestamp()-100
+        with Store() as store:
+            store.save_run('ops_check',dict(started_at=NOW.timestamp(),deployment_health='failed'))
+            for phase in ('deploying','held'):
+                store.save_run('ops_state',dict(items={'same':dict(phase=phase, merge_sha=later_merge,
+                    deployed_at=earlier, last_failure='deployment_failed')},
+                    auto_merges={later_merge:dict(merged_at=NOW.timestamp()-50)},
+                    last_deployment=dict(sha=successful,deployed_at=earlier,health='healthy')),
+                    run_id='ops:state')
+                with self.subTest(phase=phase):
+                    data = self.data()
+                    self.assertEqual(data['ops']['deployed_sha'],successful)
+                    self.assertEqual(data['ops']['deployed_at'].timestamp(),earlier)
+                    self.assertEqual(data['ops']['deployment'],'failed')
+                    bottom = render(data).split('<h2>自动运维</h2>',1)[1]
+                    self.assertIn(successful,bottom)
+                    self.assertNotIn(later_merge,bottom)
+                    self.assertIn('自检部署状态 failed',bottom)

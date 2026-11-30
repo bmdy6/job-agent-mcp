@@ -12,6 +12,7 @@ from job_agent.config import Settings
 from job_agent.ops.controller import Controller
 from job_agent.ops.github import GitHub, merge_gate
 from job_agent.ops.local import LocalChecks, CONTEXT, run
+from job_agent.ops.review import marker, policy_id
 from job_agent.store import SQLiteDeliveryStore
 from job_agent.store import ops as journal
 from test_auto_ops import pr_fixture, evidence_fixture, AT, SHA, BASE, ROOT
@@ -20,7 +21,9 @@ from test_auto_ops import pr_fixture, evidence_fixture, AT, SHA, BASE, ROOT
 def local_evidence(findings=None):
     e=list(copy.deepcopy(evidence_fixture(findings)))
     e[1]=[{'head_sha':'old','conclusion':'failure'}]  # Actions must not affect local mode.
-    e[2][0]['user']={'login':'owner','type':'User'}
+    o=Settings(ops={'repo_path':str(ROOT)}).ops
+    e[2]=[{'body':marker(SHA,BASE,lane,policy_id(o,lane),findings or []),
+           'user':{'login':'owner','type':'User'}} for lane in ('general','security')]
     e[4]={'sha':SHA,'statuses':[{'id':2,'context':CONTEXT,'state':'success','creator':{'login':'owner'}}]}
     return e
 
@@ -33,7 +36,7 @@ class LocalOpsTests(unittest.TestCase):
         self.config=Settings(notify={'enabled':True,'channels':{'tg':{'type':'telegram','enabled':True,'chat_id':'offline'}}},ops={'enabled':True,'repository':'owner/repo','repo_path':str(ROOT),
                                  'reviewer':{'login':'owner'}})
         self.store=SQLiteDeliveryStore(self.home/'jobs.sqlite3',dry_run=False); self.addCleanup(self.store.close)
-        self.gh=Mock(); self.pr=pr_fixture(); self.pr['head']['ref']='fix/example'
+        self.gh=Mock(); self.gh.api.return_value=[]; self.pr=pr_fixture(); self.pr['head']['ref']='fix/example'
         self.gh.prs.return_value=[self.pr]; self.gh.pr.return_value=self.pr
         self.gh.evidence.return_value=local_evidence()
         self.local=Mock(); self.local.ci.return_value=True
@@ -76,13 +79,13 @@ class LocalOpsTests(unittest.TestCase):
 
     def test_poll_once_per_head_base_and_restart(self):
         self.c.poll_prs(AT); self.c.poll_prs(AT+1)
-        self.local.ci.assert_called_once(); self.local.review.assert_called_once()
+        self.local.ci.assert_called_once(); self.assertEqual(self.local.review.call_count,2)
         again=Controller(self.store,self.config,self.home,github=self.gh,local_checks=self.local)
         again.poll_prs(AT+2); self.assertEqual(self.local.ci.call_count,1)
         self.pr['base']['sha']='c'*40
         self.gh.evidence.return_value[-1]='c'*40
         again.poll_prs(AT+3)
-        self.assertEqual(self.local.ci.call_count,1); self.assertEqual(self.local.review.call_count,2)
+        self.assertEqual(self.local.ci.call_count,1); self.assertEqual(self.local.review.call_count,4)
         self.pr['head']['sha']='d'*40
         again.poll_prs(AT+4); self.assertEqual(self.local.ci.call_count,2)
         self.gh.merge.assert_not_called()
@@ -103,10 +106,10 @@ class LocalOpsTests(unittest.TestCase):
         self.c.data['items'].clear(); self.c.poll_prs(AT+1)
         receipt=self.c.data['local_prs']['17']
         self.assertEqual(receipt['review'],'failed'); self.gh.merge.assert_not_called()
-        self.c.poll_prs(AT+2); self.local.review.assert_called_once()
+        self.c.poll_prs(AT+2); self.assertEqual(self.local.review.call_count,2)
         receipt['phase']='reserved'; self.c.persist()
         self.assertEqual(self.c.local_active(),1)
-        self.c.poll_prs(AT+3); self.local.review.assert_called_once()
+        self.c.poll_prs(AT+3); self.assertEqual(self.local.review.call_count,2)
 
     def test_three_repair_rounds_persist_across_heads_and_restart_then_notify(self):
         self.config.ops.auto_fix=True; self.local.ci.return_value=False

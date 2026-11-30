@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from job_agent.config.llm import LLMSettings, ProfileSettings, PromptSettings, DeploySettings
 from job_agent.config.followup import FollowupSettings
 from job_agent.config.ops import OpsSettings
+from job_agent.config.dashboard import DashboardSettings
 from job_agent.config.qa import QASettings
 from job_agent.config.input import InputSettings
 from job_agent.config.engine import EngineSettings
@@ -165,6 +166,7 @@ class ObservabilitySettings(ConfigModel):
 
 class Settings(ConfigModel):
     ops: OpsSettings = Field(default_factory=OpsSettings)
+    dashboard: DashboardSettings = Field(default_factory=DashboardSettings)
     qa: QASettings = Field(default_factory=QASettings)
     followup: FollowupSettings = Field(default_factory=FollowupSettings)
     llm: LLMSettings = Field(default_factory=LLMSettings)

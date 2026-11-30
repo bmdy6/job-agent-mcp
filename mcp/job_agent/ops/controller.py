@@ -44,7 +44,8 @@ def enqueue(store, config, key, title, body, *, topic='ops'):
     for name,ch in config.notify.channels.items():
         if not (ch.enabled and ch.type=='telegram'): continue
         for i,part in enumerate(split_parts(body)):
-            store.enqueue_notification(f'ops:{key}:{name}:{i}',name,title,part,kind='ops',topic=topic)
+            effective_topic = 'user_action' if key.startswith(('user_action:', 'manual-pr:')) else topic
+            store.enqueue_notification(f'ops:{key}:{name}:{i}',name,title,part,kind='ops',topic=effective_topic)
 
 
 def drain(store, config, *, sender=None):
@@ -314,7 +315,7 @@ class Controller:
                 if not options.auto_fix: continue
                 if receipt['rounds']>=3:
                     receipt['phase']='halted'; self.persist()
-                    self.notify('local-exhausted:'+key, '本地 CI 自动修复已满 3 轮，停止：PR #'+key)
+                    self.notify('user_action:local-exhausted:'+key, 'user_action：本地 CI 自动修复已满 3 轮，停止：PR #'+key)
                     continue
                 zone=ZoneInfo(self.config.engine.timezone)
                 today=datetime.fromtimestamp(at,zone).date()
@@ -351,17 +352,52 @@ class Controller:
                     receipt['phase']='held_running'
                     self.notify('local-launch:'+key, '本地 CI 修复启动结果不明，需要人工核对 PR #'+key)
                 self.persist(); continue
-            if receipt.get('review') is None:
+            from job_agent.ops.review import policy_id
+            lanes = ('general', 'security', *(('cross',) if options.cross_reviewer.enabled else ()))
+            for lane in lanes:
+                field = 'review' if lane == 'general' else lane + '_review'
+                try:
+                    policy = policy_id(options, lane)
+                except (OSError, ValueError):
+                    receipt.update(phase='halted', review_error='policy_unavailable')
+                    self.notify('user_action:review-policy:'+key, 'user_action：审查策略不可读，停止合并 PR #'+key)
+                    self.persist()
+                    break
+                policies = receipt.setdefault('review_policies', {})
+                binding = head + ':' + base + ':' + policy
+                if policies.get(lane) != binding:
+                    receipt[field] = None
+                if receipt.get(field) is not None:
+                    continue
                 receipt['phase']='reserved'; self.persist()
                 try:
-                    self.local_checks.review(pr,task)
-                    receipt['review']='completed'
+                    if lane == 'general': self.local_checks.review(pr, task)
+                    else: self.local_checks.review(pr, task, lane=lane)
+                    receipt[field]='completed'
                 except Exception as error:
-                    receipt['review']='failed'
-                    receipt['review_error']=type(error).__name__
-                    (task/'review.log').write_text(json.dumps({'head':head,'base':base,'error':type(error).__name__})+'\n')
-                    self.notify('local-review:'+key+':'+head+':'+base, '本地审查失败/超时；不会放行 PR #'+key)
+                    receipt[field]='failed'
+                    receipt[field+'_error']=type(error).__name__
+                    (task/(lane+'-review.log')).write_text(json.dumps({
+                        'head':head,'base':base,'error':type(error).__name__})+'\n')
+                    self.notify('user_action:local-'+lane+':'+key+':'+head+':'+base+':'+policy,
+                                'user_action：'+lane+' 审查失败/超时/不可用；不会放行 PR #'+key)
+                policies[lane] = binding
                 receipt['phase']='ready'; self.persist()
+
+    def current_gate(self, pr):
+        ok, reason = merge_gate(pr, self.evidence(pr), self.config.ops)
+        if not ok or self.config.ops.gate.mode != 'local':
+            return ok, reason
+        # A previous GitHub success must never mask a current local failed attempt.
+        from job_agent.ops.review import policy_id
+        receipt = self.data.get('local_prs', {}).get(str(pr['number']), {})
+        for lane in ('general', 'security', *(('cross',) if self.config.ops.cross_reviewer.enabled else ())):
+            field = 'review' if lane == 'general' else lane + '_review'
+            binding = pr['head']['sha'] + ':' + pr['base']['sha'] + ':' + policy_id(self.config.ops, lane)
+            if (receipt.get(field) != 'completed'
+                    or receipt.get('review_policies', {}).get(lane) != binding):
+                return False, 'local_' + lane + '_review_not_completed'
+        return True, 'ready'
 
     def poll_prs(self,at):
         prs=self.github.prs()
@@ -388,7 +424,7 @@ class Controller:
                 continue
             if phase=='fixing': continue  # Do not merge while Codex may still be changing the branch.
             pr=self.github.pr(matches[0]['number'])
-            ok,reason=merge_gate(pr,self.evidence(pr),self.config.ops)
+            ok,reason=self.current_gate(pr)
             item['gate']=reason
             if reason in ('protected_path','change_size'):
                 item.update(phase='held',pr=pr['number'])
@@ -404,7 +440,7 @@ class Controller:
             # Refresh the complete evidence immediately before mutation; SHA is pinned by GitHub PUT.
             fresh=self.github.pr(pr['number'])
             if fresh['head']['sha']!=pr['head']['sha']: continue
-            ok,reason=merge_gate(fresh,self.evidence(fresh),self.config.ops)
+            ok,reason=self.current_gate(fresh)
             if not ok: continue
             item.update(phase='merging',pr=pr['number'],head=pr['head']['sha']); self.persist()
             result=self.github.merge(pr)
@@ -414,7 +450,63 @@ class Controller:
             self.persist()
         self.persist()
 
+    def record_merge(self, item, sha, at):
+        history = self.data.setdefault('auto_merges', {})
+        history.setdefault(sha, dict(merged_at=at, pr=item.get('pr'), issue=item.get('issue')))
+        item['merge_sha'] = sha
+        self.persist()
+
+    def deployment_failure(self, item, at, reason):
+        self.circuit_breaker(at)
+        sha = item.get('merge_sha')
+        history = self.data.setdefault('auto_merges', {})
+        if sha in history:
+            history[sha].update(failed_at=at, failure=reason)
+            self.persist()
+        self.circuit_breaker(at)
+
+    def circuit_breaker(self, at):
+        history = self.data.setdefault('auto_merges', {})
+        # Adopt in-flight records written by the pre-breaker controller.
+        for item in self.data['items'].values():
+            sha = item.get('merge_sha')
+            if sha and sha not in history and (item.get('deployed_at') or item.get('last_failure') == 'deployment_failed'):
+                row = dict(merged_at=item.get('deployed_at', item.get('updated_at', at)), pr=item.get('pr'), issue=item.get('issue'))
+                if item.get('last_failure') in ('deployment_failed', 'reason_persisted'):
+                    row.update(failure=item['last_failure'], failed_at=item.get('updated_at', at))
+                history[sha] = row
+        pending = self.data.get('breaker', {})
+        handled = self.data.setdefault('breaker_handled', [])
+        failures = [(sha, row) for sha, row in history.items()
+                    if (0 <= at-row['merged_at'] <= 7*86400
+                        or pending.get('status') == 'pending' and pending.get('sha') == sha) and row.get('failure')
+                    and sha not in handled]
+        if not failures:
+            return
+        # In-memory false also prevents mutation if the protected settings write fails.
+        self.config.ops.auto_merge = False
+        sha, failure = failures[0]
+        from job_agent.service.settings import update_settings
+        try:
+            result = update_settings({'ops.auto_merge': False}, confirm=True,
+                actor='auto-ops', reason='circuit_breaker:'+failure['failure']+':'+sha,
+                source='ops')
+        except Exception as error:
+            self.data['breaker'] = dict(status='pending', sha=sha, reason=failure['failure'], error=type(error).__name__)
+            self.notify('user_action:breaker-write:'+sha,
+                        'user_action：自动熔断写配置失败，本轮禁止自动合并；请手动关闭 ops.auto_merge 并检查配置历史。')
+        else:
+            handled.extend(key for key, _ in failures)
+            self.data['breaker'] = dict(status='applied', reason=failure['failure'],
+                                       at=at, history_id=result.get('history_id'))
+            self.notify('user_action:breaker:'+sha,
+                'user_action：近 7 天自动合并的 PR 部署失败或复查原因码仍在，已关闭 ops.auto_merge。'
+                '原因：'+failure['failure']+'；PR #'+str(failure.get('pr'))+
+                '。后续只开 Issue/PR，等待 Claude 审查后手动重新开启。')
+        self.persist()
+
     def perform_deploy(self,item,sha,at):
+        self.record_merge(item, sha, at)
         if not self.config.ops.deploy:
             item.update(phase='merged', merge_sha=sha)
             self.notify('deploy-disabled:'+sha, 'PR 已合并；ops.deploy 关闭，等待负责人部署。')
@@ -436,10 +528,12 @@ class Controller:
             self.store.connection=reopened.connection
         if error_type:
             item.update(phase='held',last_failure='deployment_failed')
+            self.deployment_failure(item, max(at,time.time()), 'deployment_failed')
             self.notify('deploy-failed:'+sha,'部署失败或未能确认；deploy.py 的事务负责回滚。请核对运行版本及健康状态；错误类型：'+error_type)
         else:
             # Deployment can take 15+ minutes. Observation starts after it actually completes.
             completed=max(at,time.time())
+            self.data['last_deployment'] = dict(sha=sha, deployed_at=completed, health='healthy')
             item.update(phase='verifying',deployed_at=completed,verify_at=completed+self.config.ops.verify_after_seconds)
             self.notify('deployed:'+sha,'已部署，10 分钟后检查对应原因码：'+self.issue_link(item))
         self.persist()
@@ -455,6 +549,7 @@ class Controller:
             finding=item['finding']; platform=finding['platform']
             still=any(p['reason_code']==finding['reason_code'] and p['platform']==platform for p in report['problems'])
             if still:
+                self.deployment_failure(item, at, 'reason_persisted')
                 self.fail(item,at,'reason_persisted'); continue
             # Missing traffic is not a successful repair. Require fresh successful evidence.
             monitor=(self.store.latest_run('monitor') or {}).get('platforms',{})
@@ -475,6 +570,7 @@ class Controller:
         self.persist()
 
     def tick(self,at,report=None):
+        self.circuit_breaker(at)
         if report: self.discover(report,at)
         self.reconcile_fixers(at)
         self.verify(at)
@@ -490,6 +586,18 @@ class Controller:
 
 
 def poll(store,config,home,at,*,controller=None):
+    try:
+        return _poll(store, config, home, at, controller=controller)
+    finally:
+        # A failed render/upload cannot interrupt or undo the control loop.
+        try:
+            from job_agent.service.dashboard_publish import refresh
+            refresh(config, now=datetime.fromtimestamp(at, ZoneInfo(config.engine.timezone)))
+        except Exception:
+            pass
+
+
+def _poll(store,config,home,at,*,controller=None):
     if not config.ops.enabled: return {'status':'disabled'}
     data=state(store)
     local=datetime.fromtimestamp(at,ZoneInfo(config.engine.timezone))

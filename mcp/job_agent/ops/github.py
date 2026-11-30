@@ -6,6 +6,8 @@ from pathlib import PurePosixPath
 import re
 import subprocess
 
+from job_agent.ops.review import important, latest as review_latest, policy_id
+
 
 class GitHub:
     def __init__(self, repository, *, runner=subprocess.run):
@@ -82,12 +84,14 @@ def review_result(body, head, base):
     if not match: return None
     try:
         data=json.loads(base64.b64decode(match[1],validate=True))
+        if not isinstance(data, dict): return None
         if data.get('version')!=1 or data.get('head')!=head or data.get('base')!=base:
             return None
         findings=data['findings']
         if not isinstance(findings,list) or len(findings)>30: return None
         for f in findings:
-            if (not isinstance(f,dict) or set(f)!={'priority','path','line','title','detail'}
+            if (not isinstance(f,dict) or set(f) not in ({'priority','path','line','title','detail'}, {'priority','path','line','title','detail','category'})
+                    or ('category' in f and f['category'] not in ('important','nit','pre_existing'))
                     or type(f['priority']) is not int or f['priority'] not in (1,2,3)
                     or type(f['line']) is not int or f['line']<1
                     or any(not isinstance(f[k],str) or not f[k] for k in ('path','title','detail'))):
@@ -125,6 +129,11 @@ def merge_gate(pr, evidence, options):
     size=sum(f.get('additions',0)+f.get('deletions',0) for f in files)
     if size>options.max_changed_lines or pr.get('additions',0)+pr.get('deletions',0)!=size:
         return False,'change_size'
+    paths = {p for f in files for p in (f['filename'], f.get('previous_filename', f['filename']))}
+    if (any(p.startswith('mcp/job_agent/') for p in paths)
+            and not any(f['filename'].startswith('mcp/tests/')
+                        and f.get('status') != 'removed' and f.get('additions', 0) > 0 for f in files)):
+        return False, 'missing_regression_test'
     if options.gate.mode == 'local':
         if statuses.get('sha') != head['sha']:
             return False, 'stale_local_ci'
@@ -153,11 +162,26 @@ def merge_gate(pr, evidence, options):
         if r.get('state') in ('APPROVED','CHANGES_REQUESTED','DISMISSED'):
             latest_reviews[r['user']['login']]=r
     if any(r['state']=='CHANGES_REQUESTED' for r in latest_reviews.values()): return False,'changes_requested'
+    if options.gate.mode == 'local':
+        for lane in ('general', 'security', *(('cross',) if options.cross_reviewer.enabled else ())):
+            try:
+                policy = policy_id(options, lane)
+            except (OSError, ValueError):
+                return False, 'review_policy_unavailable'
+            result = review_latest(comments, options.reviewer.login, lane, policy, head=head['sha'], base=base)
+            name = 'model' if lane == 'general' else lane
+            if result is None:
+                return False, 'missing_' + name + '_review'
+            if any(f['path'] not in paths for f in result['findings']):
+                return False, 'invalid_' + name + '_review'
+            if any(important(f) for f in result['findings']):
+                return False, 'blocking_' + name + '_review'
+        return True, 'ready'
     results=[review_result(c.get('body',''),head['sha'],base) for c in comments
              if (c.get('user',{}).get('login') == options.reviewer.login and bool(options.reviewer.login)
                  if options.gate.mode == 'local' else
                  c.get('user',{}).get('login')==options.review_bot and c.get('user',{}).get('type')=='Bot')]
     results=[r for r in results if r is not None]
     if not results: return False,'missing_model_review'
-    if any(f['priority']<=2 for r in results for f in r): return False,'blocking_model_review'
+    if any(important(f) for r in results for f in r): return False,'blocking_model_review'
     return True,'ready'

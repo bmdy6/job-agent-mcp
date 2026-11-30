@@ -15,14 +15,21 @@ def trusted_author(pr, repo):
 
 def parse_findings(text, changed_paths):
     value = json.loads(text)
-    if not isinstance(value, dict) or set(value) != {'findings'}:
+    if not isinstance(value, dict) or set(value) not in ({'findings'}, {'findings', 'resolved'}):
         raise ValueError('expected findings object')
+    resolved = value.get('resolved', [])
+    if (not isinstance(resolved, list) or len(resolved) > 30
+            or any(not isinstance(key, str) or not re.fullmatch('[a-f0-9]{64}', key) for key in resolved)
+            or len(set(resolved)) != len(resolved)):
+        raise ValueError('invalid resolved finding IDs')
     findings = value['findings']
     if not isinstance(findings, list) or len(findings) > 30:
         raise ValueError('invalid findings list')
     for item in findings:
-        if not isinstance(item, dict) or set(item) != {'priority', 'path', 'line', 'title', 'detail'}:
+        if not isinstance(item, dict) or set(item) not in ({'priority', 'path', 'line', 'title', 'detail'}, {'priority', 'path', 'line', 'title', 'detail', 'category'}):
             raise ValueError('invalid finding fields')
+        if 'category' in item and item['category'] not in ('important', 'nit', 'pre_existing'):
+            raise ValueError('invalid category')
         if type(item['priority']) is not int or item['priority'] not in (1, 2, 3):
             raise ValueError('invalid priority')
         if type(item['line']) is not int or not 1 <= item['line'] <= 1000000:
@@ -47,6 +54,8 @@ def read_result(body, sha, base):
         return None
     try:
         value = json.loads(base64.b64decode(match[1], validate=True))
+        if not isinstance(value, dict):
+            return None
         if value.get('version') != 1 or value.get('head') != sha or value.get('base') != base:
             return None
         # Shape validation is repeated even for trusted-bot storage.

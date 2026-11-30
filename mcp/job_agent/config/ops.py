@@ -57,6 +57,19 @@ class Reviewer(Strict):
     login: str = ''
 
 
+class CrossReviewer(Strict):
+    enabled: bool = False
+    command: list[str] = Field(default_factory=list)
+    model: str = ''
+    timeout_minutes: int = Field(default=15, ge=1, le=120)
+
+    @model_validator(mode='after')
+    def configured(self):
+        if self.enabled and (not self.command or not self.model.strip()):
+            raise ValueError('Cross reviewer requires explicit command and model')
+        return self
+
+
 class OpsSettings(Strict):
     enabled: bool = False
     replies: bool = False
@@ -87,6 +100,7 @@ class OpsSettings(Strict):
         'maimai':'网页端没有投递入口，仅采集'})
     gate: Gate = Field(default_factory=Gate)
     reviewer: Reviewer = Field(default_factory=Reviewer)
+    cross_reviewer: CrossReviewer = Field(default_factory=CrossReviewer)
     rules: Rules = Field(default_factory=Rules)
     fixer: Fixer = Field(default_factory=Fixer)
 

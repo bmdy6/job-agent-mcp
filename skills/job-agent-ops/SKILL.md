@@ -211,3 +211,57 @@ job-agent settings history
 - 不替用户回复 HR，不在诊断中发送招呼语、投递或上传简历，不无授权消费付费模型额度。
 - 不使用旧部署脚本手改额度/状态，不单独切换某个服务到未审查版本，不直接用 launchctl 安装另一套 daily/monitor。
 - 不把私人姓名、账号、聊天 id、HR 消息、完整岗位 URL、密钥或本机绝对路径写入 PR、公开技能或日志证据。launchctl print 可能包含环境变量和本机路径，只在本地查看，不原样粘贴。
+
+
+## 七层防线与风险分级
+
+
+| 文章防线 | 当前实现 | 边界 / 未做部分 |
+| --- | --- | --- |
+| 第一关：提交前自证与无记忆复查 | fixer 临时目录全量自测、部署演练；新会话只读 Codex 审查；可选 Gemini 交叉审查 | Gemini 默认关闭，开启后单独绑定凭据；未开时没有第二模型 |
+| 第二关：AI 审查、分级与收敛 | important / nit / pre_existing，只有 important 阻塞；增量 diff、显式解决旧发现、正文去重；CI 修复最多三轮后 user_action | 未实现多 Agent 投票过滤；base / 历史 / 策略改变时完整重审 |
+| 第三关：独立安全审查 | 通用 Codex 后独立执行 security-review-prompt.md，安全凭据绑定 head/base/策略；失败关闭合并 | 覆盖隐私、凭据、越权、风控/限速、替用户发消息、不明重投 |
+| 第四关：确定性 CI | ci-checks.py 共用冻结依赖、全量单测、部署演练、工作流测试、文档/隐私检查、构建/安装 smoke、ruff | 本地只验证本机平台，Actions 保留矩阵；不把本机结果冒充跨平台通过 |
+| 第五关：风险分级审批 | 保护路径 / 超行数 held + TG 等 Claude；可信同仓库低风险全绿才自动合并 | 单用户方案，未实现文章的中风险一人 / 高风险两人人工审批制 |
+| 第六关：合并队列、开关与灰度 | 合并前刷新 head/base、SHA 约束合并；落后 main 自动更新后重跑；危险能力默认关闭 | 未接 GitHub Merge Queue；单用户以配置开关替代流量灰度，未实现内部试用分组放量 |
+| 第七关：发现、回滚与事故沉淀 | deploy.py 事务回滚、部署后十分钟复查、失败自动熔断；代码改动必须带 mcp/tests 新增/修改，否则 missing_regression_test；同指纹两次失败停机 | 文件级门禁不能证明测试语义；未建历史事故 PR 的每日 Review Agent Eval 集 |
+
+
+表中按用户文章的原始七关顺序对照；Gemini 是附加交叉审查，不替换第四关 CI。默认关闭能力不等于已启用。
+
+| 风险 | 判定 | 自动行为 |
+| --- | --- | --- |
+| 高风险 | 命中 `ops.protected_paths`，含 rename 旧路径 | 只开 Issue/PR，held + TG 等 Claude；不自动合并 |
+| 超出自动额度 | 非保护路径，变更行数 > `ops.max_changed_lines` | held + TG 等 Claude |
+| 低风险 | 非保护路径，≤ `ops.max_changed_lines` | CI、通用审查、安全审查、已启用的 Gemini、回归文件门禁全部通过且 head/base 当前，才可自动合并 |
+
+### 审查配置与历史兼容
+
+新增 findings 的可选 `category` 不改变既有 JSON 外层；旧结果 P1/P2 视为 important、P3 视为 nit。
+local 模式使用 version=2 的独立 `general/security/cross` 凭据，绑定 head、base、提示词、command/model；
+旧 local 评论不能冒充安全或 Gemini 审查。github 模式继续读取既有 version=1 评论并理解 category。
+后续 head 沿已审 head 前进且 base/策略未变时，审查新 diff；未修改路径的已有问题继续阻塞，
+改动路径的旧问题交同一轮审查复核。输出可增加 `resolved` ID 列表，只有明确指出新 diff 修复的旧问题才移除；仅省略旧问题不能清除阻塞。正文只展示新问题，机器凭据仍保存未解决问题。
+PR 强推改写、base 更新或策略变化会回到完整 diff，不能继承陈旧通过凭据。
+
+`ops.cross_reviewer` 默认 `{enabled: false, command: [], model: '', timeout_minutes: 15}`。
+启用前在运行 LaunchAgent 的桌面登录会话执行 `agy models` 核对账号可用模型，选最高档；例如确认可用后选
+`gemini-3.8-flash-high`。command 使用现有只读 `agy-ask` 绝对路径；控制器按其接口追加任务目录、提示词，
+通过 `AGY_ASK_MODEL` / `AGY_ASK_TIMEOUT` 传递配置，绝不写死模型。此 PR 不安装或改动 agy/登录/launchd。
+
+### 自动熔断
+
+控制器持久保存自动合并的 SHA、PR、时间及部署/复查失败。最近 7×24 小时内任意一个自动合并 PR
+部署失败（包括无法确认健康的保守失败）或部署后仍出现对应原因码，就调用与 `settings set` 相同的
+受保护写入与配置历史备份，将 `ops.auto_merge` 置 false，并推 `user_action` 告知原因和 PR。
+保留 `auto_fix`，所以后续继续开 Issue/PR，等 Claude 审查后手动重新打开合并开关。
+写配置遇到 daily 锁或异常时，当前轮也不合并，持久 pending 并在后续轮重试；已触发的 pending 不受七天窗口到期影响。升级前正在验证的部署记录也纳入跟踪。
+已处理的失败不会因重启或手动重新启用而重复熔断。超过 7 天的旧失败不触发；同指纹两次失败预算仍保留。
+
+### 数据看板与发布
+
+每次 `ops poll` 结束（包括 disabled 或轮询异常）尝试原子刷新 `$JOB_AGENT_HOME/dashboard.html`；
+生成/SSH 失败不会中断原控制循环或覆盖最后成功快照。主内容为求职数据，运维摘要位于页面最下方，
+只读既有 ops check/state。可选 `dashboard.publish` 默认关闭，启用后通过 SSH 原子推送单个 HTML。
+只提供服务器 HTTPS + basic auth + noindex 的 nginx 片段，不安装本地静态服务，不配置 Tailscale/Funnel。
+服务器访问控制与私有目标配置由 Claude 审查后执行，详见 [看板说明](../../docs/dashboard.md)。

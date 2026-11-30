@@ -38,6 +38,14 @@ greetings:
 delivery:
   confirm_ttl_minutes: 30 # 1–30; shorter is allowed, never extend existing tokens
   preview_limit: 5       # 1–30; explicit job_ids binds exactly those IDs (max 30)
+# Optional private HTML publication on each ops poll. Configure SSH first.
+dashboard:
+  publish:
+    enabled: false
+    host: "" # SSH alias or user@hostname
+    path: "" # absolute remote .html path
+    timeout_seconds: 30
+
 analytics:
   activity_days: 7       # 1–365; affects history only, funnel remains all-time
   score_bands: [60, 80]  # increasing integer lower bounds: 0–59, 60–79, 80–100
@@ -324,3 +332,12 @@ daily:
 # engine.monitor.classification_model_limit: 5  # 每轮监听全平台合计，0..30，无自动重试
 # engine.monitor.classification_batch_limit: 20  # 每轮每个平台批量；积压持久保留到下一轮
 # analytics.greeting_min_samples: 20  # 版本样本数不足时只显示“样本不足”
+
+# Optional independent Gemini review: choose an available account model first.
+# Merge stays blocked on unavailable/invalid results when enabled.
+# ops:
+#   cross_reviewer:
+#     enabled: false
+#     command: []  # absolute agy-ask path, argv only
+#     model: ''
+#     timeout_minutes: 15
