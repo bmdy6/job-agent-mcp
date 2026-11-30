@@ -550,3 +550,39 @@ class UserActionNotificationTests(unittest.TestCase):
             retired = next(row for row in store.notifications() if row['id'] == old_row['id'])
             self.assertEqual(retired['error'], 'account_action_suppressed')
             self.assertIsNone(retired['sent_at'])
+
+    def test_safety_renders_new_copy_only_for_telegram_and_keeps_legacy_webhook(self):
+        with TemporaryDirectory() as home, patch.dict(os.environ, JOB_AGENT_HOME=home), \
+                patch('job_agent.notify.send_one', return_value={'success': True}) as transport:
+            config = Settings(notify={'enabled': True, 'channels': {
+                'tg': {'type': 'telegram', 'enabled': True, 'chat_id': 'test'},
+                'hook': {'type': 'webhook', 'enabled': True, 'url_env': 'TEST_WEBHOOK'},
+            }})
+            self.assertTrue(telegram_alert(config, 'liepin', 'account_type', '模拟空间'))
+            calls = {call.args[0].type: call for call in transport.call_args_list}
+            self.assertEqual(set(calls), {'telegram', 'webhook'})
+            self.assertIn('需要你处理', calls['telegram'].args[1])
+            self.assertEqual(calls['telegram'].kwargs['topic'], 'user_action')
+            self.assertEqual(calls['webhook'].args[1], 'job-agent 平台检查')
+            self.assertNotIn('dedupe_key', calls['webhook'].kwargs)
+
+    def test_only_telegram_bypasses_generic_fetch_threshold_for_account_action(self):
+        from job_agent.monitor import MonitorSettings
+
+        with TemporaryDirectory() as home, patch.dict(os.environ, JOB_AGENT_HOME=home), \
+                Store(Path(home)/'jobs.sqlite3') as store, \
+                patch('job_agent.notify.send_one', return_value={'success': True}) as transport:
+            config = Settings(notify={'enabled': True, 'channels': {
+                'tg': {'type': 'telegram', 'enabled': True, 'chat_id': 'test'},
+                'hook': {'type': 'webhook', 'enabled': True, 'url_env': 'TEST_WEBHOOK'},
+            }})
+            monitor = Monitor(None, [], store, config, MonitorSettings(failure_threshold=2))
+            monitor.state = {}
+            monitor._failure('liepin', 'fetch', reason_code='account_type')
+            transport.assert_called_once()
+            self.assertEqual(transport.call_args.args[0].type, 'telegram')
+
+            monitor._failure('liepin', 'fetch', reason_code='account_type')
+            self.assertEqual(transport.call_count, 2)
+            self.assertEqual(transport.call_args.args[0].type, 'webhook')
+            self.assertEqual(transport.call_args.args[1], 'job-agent 监听告警')

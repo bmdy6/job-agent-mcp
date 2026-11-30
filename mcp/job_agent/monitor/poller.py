@@ -40,35 +40,47 @@ class Monitor:
             state['last_failure_at'] = time.time()
         action = None
         requires_account_action = account_reason(platform, state['reason_code'])
-        if self.config.notify.enabled and requires_account_action:
+        channels = self.config.notify.channels
+        has_telegram = any(channel.enabled and channel.type == 'telegram' for channel in channels.values())
+        if self.config.notify.enabled and requires_account_action and has_telegram:
             action = account_action(self.config, self.store, platform, state['reason_code'],
                                     impact='机器人暂时无法读取该平台的新 HR 消息。',
                                     space=self.settings.task_space_name, at=state['last_failure_at'])
-        key = action[0] if action else stage + ':' + state['reason_code']
+        key = stage + ':' + state['reason_code']
         receipts = state.setdefault('reason_notified', {})
         # Migrate old coarse receipts without repeating the same generic alert.
         if not receipts and state.get('notified') and 'stage' not in state.get('last_failure', {}):
             receipts[key] = list(state['notified'])
+            if action:
+                receipts[action[0]] = [name for name in state['notified']
+                                       if name in channels and channels[name].type == 'telegram']
         state['notified'] = receipts.setdefault(key, [])
         state['last_failure'] = dict(stage=stage, reason_code=state['reason_code'], at=state['last_failure_at'])
         self._save()
-        if not self.config.notify.enabled or (requires_account_action and not action):
+        if not self.config.notify.enabled:
             return
-        if not action and kind == 'fetch' and state['count'] < self.settings.for_platform(platform).failure_threshold:
-            return
-        for name, channel in self.config.notify.channels.items():
-            if not channel.enabled or name in state['notified']:
+        below_threshold = kind == 'fetch' and state['count'] < self.settings.for_platform(platform).failure_threshold
+        for name, channel in channels.items():
+            if not channel.enabled:
                 continue
-            if action and channel.type == 'telegram':
+            if requires_account_action and channel.type == 'telegram':
+                if not action:
+                    continue
                 incident, title, body = action
+                notified = receipts.setdefault(incident, [])
+                if name in notified:
+                    continue
                 outcome = notify.send_one(channel, title, body, topic='user_action',
                                           notify_settings=self.config.notify, dedupe_key=incident, keep_failed=True)
             else:
+                notified = state['notified']
+                if below_threshold or name in notified:
+                    continue
                 outcome = notify.send_one(channel, 'job-agent 监听告警', alert_body(platform, state),
                                           topic=classify('user','',state['reason_code'],user_required=self.config.ops.rules.user_required),
                                           notify_settings=self.config.notify)
             if outcome['success'] and not outcome.get('suppressed'):
-                state['notified'].append(name)
+                notified.append(name)
                 self._save()
 
     def _success(self, platform):

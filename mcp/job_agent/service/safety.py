@@ -15,27 +15,32 @@ def telegram_alert(config,platform,reason,space_name=None):
         return
     from job_agent.observability import notify_once
     canonical = account_reason(platform, reason)
-    if canonical:
+    space = space_name or config.collect.task_space_name
+    telegram_ok = True
+    types = {channel.type for channel in config.notify.channels.values() if channel.enabled}
+    if canonical and 'telegram' in types:
         from job_agent.store import Store
         impact = '该平台的自动操作已暂停。' if canonical in PAUSE_REASONS else '本轮需要该账号的自动操作已跳过。'
         with Store() as store:
-            action = account_action(config, store, platform, reason,
-                                    space=space_name or config.collect.task_space_name, impact=impact)
-        if not action:
-            return True
-        key, title, text = action
-        return notify_once(config, key, title, text, platform=platform, daily=True, topic='user_action')
+            action = account_action(config, store, platform, reason, space=space, impact=impact)
+        if action:
+            key, title, text = action
+            telegram_ok = notify_once(config, key, title, text, platform=platform, daily=True,
+                                      topic='user_action', channel_type='telegram')
+    if canonical and 'webhook' not in types:
+        return telegram_ok
+
     from job_agent.textfmt import kv
     from job_agent.service.delivery_report import reason_label
-    space=space_name or config.collect.task_space_name
-    if reason == 'session_unknown':
+    from job_agent.monitor.receipts import digest
+    if reason in {'login_required','account_type','session_unknown'}:
         text=kv([('平台',LABELS[platform]),('问题',reason_label(reason)),('处理',f'在 Ego 空间「{space}」登录')])
     else:
         text=kv([('平台',LABELS[platform]),('状态','已停止'),('原因',reason_label(reason))])+'\n处理：检查登录后手动解除风控暂停。'
-    from job_agent.monitor.receipts import digest
-    key='platform-error:'+digest(platform,reason,space_name or config.collect.task_space_name)
-    return notify_once(config,key,'job-agent 平台检查',text,
-                       platform=platform)
+    key='platform-error:'+digest(platform,reason,space)
+    legacy_ok = notify_once(config,key,'job-agent 平台检查',text,
+                            platform=platform,channel_type='webhook' if canonical else None)
+    return telegram_ok and legacy_ok
 
 
 class PlatformSafety:

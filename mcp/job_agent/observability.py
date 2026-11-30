@@ -138,14 +138,14 @@ def recover_alerts(config, platform):
         log.warning('alert recovery unavailable platform=%s', safe_token(platform,'all'))
 
 
-def notify_once(config, key, title, text, *, telegram_only=False, platform='all', daily=False, topic=None):
+def notify_once(config, key, title, text, *, channel_type=None, platform='all', daily=False, topic=None):
     """Best-effort alert with per-channel cooldown and the existing durable outbox."""
     from job_agent.notify import send_one
     if not config.notify.enabled:
         return True
     topic = topic or classify('user',title,text,user_required=config.ops.rules.user_required)
     channels = {n:c for n,c in config.notify.channels.items()
-                if c.enabled and (not telegram_only or c.type=='telegram')}
+                if c.enabled and (channel_type is None or c.type==channel_type)}
     if not channels:
         return True
     try:
@@ -194,7 +194,7 @@ def _alert(details, config):
         if not action:
             return True
         key, title, text = action
-        return notify_once(config, key, title, text, telegram_only=True,
+        return notify_once(config, key, title, text, channel_type='telegram',
                            platform=details['platform'], daily=True, topic='user_action')
     # Daily identity survives successful jobs, recovery resets and source-line changes.
     day = datetime.fromtimestamp(time.time(), ZoneInfo(config.engine.timezone)).date().isoformat()
@@ -205,7 +205,7 @@ def _alert(details, config):
     text = kv([('平台', platform), ('阶段', details['stage']), ('错误', details['error_type']),
                ('原因码', details['reason_code']), ('说明', details['error_message'])]) + \
         '\n处理：按运行编号查看该阶段日志和连接配置。'
-    return notify_once(config,key,'job-agent 运行告警',text,telegram_only=True,
+    return notify_once(config,key,'job-agent 运行告警',text,channel_type='telegram',
                        platform=details['platform'], daily=True)
 
 
