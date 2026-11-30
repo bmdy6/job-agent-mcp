@@ -111,6 +111,32 @@ class LocalOpsTests(unittest.TestCase):
         self.assertEqual(self.c.local_active(),1)
         self.c.poll_prs(AT+3); self.assertEqual(self.local.review.call_count,2)
 
+    def test_existing_pr_ownership_survives_unverified_issue(self):
+        self.config.ops.auto_fix=True
+        self.local.ci.return_value=False
+        current=self.config.ops.repository
+        for owner in ('codex-deep','user'):
+            with self.subTest(owner=owner):
+                self.c.data['items']['incident']={
+                    'owner':owner,'phase':'queued','pr':self.pr['number'],
+                    'issue':9,'issue_repository':current,'issue_binding_error':'issue_identity_unverified',
+                }
+                self.c.poll_local([self.pr],AT)
+                self.c.fixer.assert_not_called()
+                self.local.prepare_repair.assert_not_called()
+        self.c.data['items']['incident']['pr_repository']='owner/old'
+        self.c.poll_local([self.pr],AT+1)
+        self.c.fixer.assert_called_once()
+
+    def test_stale_pr_with_unverified_deep_ownership_is_not_updated(self):
+        self.c.data['items']['incident']={
+            'owner':'codex-deep','phase':'queued','pr':self.pr['number'],
+            'pr_repository':self.config.ops.repository,'issue_binding_error':'issue_identity_unverified',
+        }
+        self.gh.evidence.return_value[-1]='c'*40
+        self.c.poll_local([self.pr],AT)
+        self.gh.update_branch.assert_not_called()
+
     def test_two_repair_rounds_persist_across_heads_and_restart_then_escalate(self):
         self.config.ops.auto_fix=True; self.local.ci.return_value=False
         for i in range(3):

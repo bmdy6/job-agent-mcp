@@ -163,7 +163,7 @@ class Controller:
         self.at=at
         f=dict(problem('all',reason,'mcp/job_agent/ops/controller.py'),stage=stage)
         item,amount=incidents.intake(self.data,f,self.config.ops.rules,at,event_key)
-        if pr: item['pr']=pr
+        if pr: item.update(pr=pr,pr_repository=self.config.ops.repository)
         self.persist()
         return item
 
@@ -539,6 +539,17 @@ class Controller:
             return task
         return None
 
+    def local_pr_owned_elsewhere(self, number):
+        repository=self.config.ops.repository
+        for item in self.data['items'].values():
+            if item.get('owner') not in ('codex-deep','user') or item.get('pr')!=number:
+                continue
+            scope=item.get('pr_repository') or item.get('issue_repository')
+            # An unverifiable Issue or legacy repository must not revoke a PR reservation.
+            if not scope or scope.casefold()==repository.casefold():
+                return True
+        return False
+
     def poll_local(self, prs, at):
         self.at=at
         self.recover_local_receipts()
@@ -565,6 +576,7 @@ class Controller:
                 self.data['gate_waits']={k:v for k,v in timers.items() if not k.startswith(timer_prefix)}
             self.persist()
             if reason=='untrusted_or_stale_pr' and stale_base(pr, evidence[-1], options):
+                if self.local_pr_owned_elsewhere(pr['number']): continue
                 try: self.github.update_branch(pr)
                 except Exception as error:
                     self.notify('update-branch:'+str(pr['number'])+':'+evidence[-1],
@@ -617,8 +629,7 @@ class Controller:
                     continue
                 receipt.update(ci=success, phase='ready'); self.persist()
             if not receipt['ci']:
-                if any(i.get('owner') in ('codex-deep','user') and i.get('pr')==pr['number'] and self.issue_verified(fp,i)
-                       for fp,i in self.data['items'].items()): continue
+                if self.local_pr_owned_elsewhere(pr['number']): continue
                 if not options.auto_fix: continue
                 if receipt['rounds']>=2:
                     receipt['phase']='halted'; self.persist()
@@ -759,7 +770,7 @@ class Controller:
                 continue
             if phase=='fixing': continue  # Do not merge while Codex may still be changing the branch.
             pr=self.github.pr(matches[0]['number'])
-            item['pr']=pr['number']
+            item.update(pr=pr['number'],pr_repository=self.config.ops.repository)
             from job_agent.ops.github import protected
             files=self.evidence(pr)[0]
             high_risk=any(protected(p,self.config.ops.protected_paths) for f in files
