@@ -11,6 +11,7 @@ import sys
 import time
 import uuid
 from zoneinfo import ZoneInfo
+from job_agent.ops.invocation import fixer_command
 from job_agent.ops.check import collect, render, read_json, epoch, problem
 from job_agent.ops.github import GitHub, merge_gate, stale_base
 from job_agent.store import ops as journal
@@ -190,7 +191,7 @@ class Controller:
             'issue-unknown':'worker_unknown','duplicate':'duplicate_issue','manual-pr':'protected_path',
             'breaker-write':'breaker_write_failed'}
         prefix=key.removeprefix('user_action:').split(':')[0]
-        reason=mapping.get(prefix)
+        reason='review_failed' if prefix.startswith('local-review-') else mapping.get(prefix)
         if reason:
             pr_match=re.search(r'PR #(\d+)',text)
             self.ops_failure(prefix if reason!='review_failed' else 'review',reason,self.at,
@@ -329,9 +330,16 @@ class Controller:
                 changes=decision.get('changes',{})
                 allowed={'ops.gate.timeout_minutes','ops.reviewer.timeout_minutes','ops.deep_fixer.timeout_minutes'}
                 if not changes or not isinstance(changes,dict) or set(changes)-allowed: raise ValueError('Unapproved configuration scope')
+                changes=dict(changes)
+                if 'ops.reviewer.timeout_minutes' in changes:
+                    timeout=changes.pop('ops.reviewer.timeout_minutes')
+                    changes['ops.reviewers']=[dict(r.model_dump(), timeout_minutes=timeout)
+                        if r.lane in ('general','security') else r.model_dump()
+                        for r in self.config.ops.reviewers]
                 update_settings(changes,confirm=True,actor='codex-deep',reason='deep_configuration',source='ops')
                 from job_agent.config import load_config
                 self.config=load_config()
+                self.local_checks.options=self.config.ops
                 item.update(phase='verifying',deployed_at=at,verify_at=at+self.config.ops.verify_after_seconds)
             self.persist()
             return True
@@ -386,7 +394,7 @@ class Controller:
                 self.store.append_event({'at':at,'fingerprint':fp,'issue':item['issue']},source_key=('ops-deep-attempt:' if deep else 'ops-attempt:')+uuid.uuid4().hex)
                 self.persist()
             try:
-                item['pid']=self.fixer(task,options.command,Path(self.config.ops.repo_path).expanduser(),options.timeout_minutes*60)
+                item['pid']=self.fixer(task,fixer_command(options),Path(self.config.ops.repo_path).expanduser(),options.timeout_minutes*60)
                 item['phase']='fixing'
             except Exception:
                 # Popen may have launched before failing: reserve capacity until a result is observed.
@@ -413,8 +421,8 @@ class Controller:
     def poll_local(self, prs, at):
         self.at=at
         options=self.config.ops
-        if not options.reviewer.login:
-            options.reviewer.login=self.github.api('/user')['login']
+        if not options.review_login:
+            options.review_login=self.github.api('/user')['login']
         receipts=self.data.setdefault('local_prs', {})
         for listed in prs:
             if 'auto-ops' not in {v['name'] for v in listed.get('labels', [])}: continue
@@ -517,18 +525,21 @@ class Controller:
                     checkout=self.local_checks.prepare_repair(pr, repair)
                     receipt['checkout']=str(checkout)
                     self.persist()
-                    receipt['pid']=self.fixer(repair,options.fixer.command,checkout,options.fixer.timeout_minutes*60)
+                    receipt['pid']=self.fixer(repair,fixer_command(options.fixer),checkout,options.fixer.timeout_minutes*60)
                     receipt['phase']='repairing'
                 except Exception:
                     receipt['phase']='held_running'
                     self.notify('local-launch:'+key, '本地 CI 修复启动结果不明，需要人工核对 PR #'+key)
                 self.persist(); continue
-            from job_agent.ops.review import policy_id
-            lanes = ('general', 'security', *(('cross',) if options.cross_reviewer.enabled else ()))
-            for lane in lanes:
-                field = 'review' if lane == 'general' else lane + '_review'
+            from job_agent.ops.review import policy_id, BlockingFindingsError
+            reviewed=False
+            for reviewer in options.reviewers:
+                if not reviewer.enabled: continue
+                lane = reviewer.lane
+                name = reviewer.name
+                field = 'review' if name == 'general' else name + '_review'
                 try:
-                    policy = policy_id(options, lane)
+                    policy = policy_id(options, reviewer)
                 except (OSError, ValueError):
                     receipt.update(phase='halted', review_error='policy_unavailable')
                     self.notify('user_action:review-policy:'+key, 'user_action：审查策略不可读，停止合并 PR #'+key)
@@ -536,26 +547,43 @@ class Controller:
                     break
                 policies = receipt.setdefault('review_policies', {})
                 binding = head + ':' + base + ':' + policy
-                if policies.get(lane) != binding:
+                if policies.get(name) != binding:
                     receipt[field] = None
                 if receipt.get(field) is not None:
                     continue
                 receipt['phase']='reserved'; self.persist()
                 try:
-                    if lane == 'general': self.local_checks.review(pr, task)
-                    else: self.local_checks.review(pr, task, lane=lane)
+                    self.local_checks.review(pr, task, reviewer=reviewer)
+                    reviewed=True
                     receipt[field]='completed'
                 except Exception as error:
                     receipt[field]='failed'
+                    if not reviewer.required and not isinstance(error, BlockingFindingsError):
+                        try:
+                            from job_agent.ops.review import marker, latest, important
+                            comments = self.github.api(f"issues/{pr['number']}/comments?per_page=100", pages=True)
+                            prior = latest(comments, options.review_login, lane, policy,
+                                           base=base, reviewer=name)
+                            carried = [f for f in prior['findings'] if important(f)] if prior else []
+                            self.github.api(f"issues/{pr['number']}/comments", method='POST', data={'body':
+                                marker(head, base, lane, policy, carried, reviewer=name, status='skipped')
+                                + '\nOptional reviewer skipped: ' + type(error).__name__})
+                            receipt[field]='skipped'
+                        except Exception:
+                            pass  # Unpublished skip is not a completed receipt.
                     receipt[field+'_error']=type(error).__name__
-                    (task/(lane+'-review.log')).write_text(json.dumps({
-                        'head':head,'base':base,'error':type(error).__name__})+'\n')
-                    self.notify('user_action:local-'+lane+':'+key+':'+head+':'+base+':'+policy,
-                                'user_action：'+lane+' 审查失败/超时/不可用；不会放行 PR #'+key)
-                if receipt.get(field)=='failed': receipt['incident_recorded']=True
-                policies[lane] = binding
+                    (task/(name+'-review.log')).write_text(json.dumps({
+                        'head':head,'base':base,'policy':policy,'reviewer':name,
+                        'status':receipt[field],'error':type(error).__name__})+'\n')
+                    if receipt[field]=='failed':
+                        self.notify('user_action:local-review-'+name+':'+key+':'+head+':'+base+':'+policy,
+                                    name+' 审查失败/超时/不可用；不会放行 PR #'+key)
+                        receipt['incident_recorded']=True
+                policies[name] = binding
                 receipt['phase']='ready'
-                if receipt.get(field)=='completed': receipt['last_success_at']=at
+                self.persist()
+            if reviewed and self.current_gate(pr)[0]:
+                receipt['last_success_at']=at
                 self.persist()
 
     def current_gate(self, pr):
@@ -565,12 +593,15 @@ class Controller:
         # A previous GitHub success must never mask a current local failed attempt.
         from job_agent.ops.review import policy_id
         receipt = self.data.get('local_prs', {}).get(str(pr['number']), {})
-        for lane in ('general', 'security', *(('cross',) if self.config.ops.cross_reviewer.enabled else ())):
-            field = 'review' if lane == 'general' else lane + '_review'
-            binding = pr['head']['sha'] + ':' + pr['base']['sha'] + ':' + policy_id(self.config.ops, lane)
-            if (receipt.get(field) != 'completed'
-                    or receipt.get('review_policies', {}).get(lane) != binding):
-                return False, 'local_' + lane + '_review_not_completed'
+        for reviewer in self.config.ops.reviewers:
+            if not reviewer.enabled: continue
+            name = reviewer.name
+            field = 'review' if name == 'general' else name + '_review'
+            binding = pr['head']['sha'] + ':' + pr['base']['sha'] + ':' + policy_id(self.config.ops, reviewer)
+            allowed = ('completed',) if reviewer.required else ('completed', 'skipped')
+            if (receipt.get(field) not in allowed
+                    or receipt.get('review_policies', {}).get(name) != binding):
+                return False, 'local_' + name + '_review_not_completed'
         return True, 'ready'
 
     def poll_prs(self,at):
@@ -820,7 +851,10 @@ class Controller:
                 item['owner']='codex-deep' if item.get('failed_repairs',0)>=2 or item.get('phase') in ('held','held_running','halted') else 'auto-ops'
                 if item['phase']=='halted' and item['owner']=='codex-deep': item['phase']='queued'
         for key,receipt in list(self.data.get('local_prs',{}).items()):
-            if any(receipt.get(field)=='failed' for field in ('review','security_review','cross_review')) and not receipt.get('incident_recorded'):
+            fields={'review','security_review','cross_review'} | {
+                ('review' if name=='general' else name+'_review')
+                for name in receipt.get('review_policies',{})}
+            if any(receipt.get(field)=='failed' for field in fields) and not receipt.get('incident_recorded'):
                 self.ops_failure('review','review_failed',at,event_key='legacy-review:'+key+':'+receipt.get('head',''),pr=int(key))
                 receipt['incident_recorded']=True
         if report: self.discover(report,at)

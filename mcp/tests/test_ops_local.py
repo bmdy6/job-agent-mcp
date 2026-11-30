@@ -47,7 +47,7 @@ class LocalOpsTests(unittest.TestCase):
         o=Settings().ops
         self.assertEqual(o.gate.mode,'local')
         self.assertFalse(any((o.enabled,o.replies,o.auto_fix,o.auto_merge,o.deploy)))
-        self.assertIn('read-only',o.reviewer.command)
+        self.assertIn('read-only',o.reviewers[0].command)
         for values in ({'gate':{'mode':'unknown'}},{'reviewer':{'command':[]}},{'reviewer':{'timeout_minutes':0}}):
             with self.assertRaises(ValueError): Settings(ops=values)
 

@@ -39,7 +39,7 @@ class SevenLayerTests(unittest.TestCase):
 
     def test_security_and_cross_lanes_fail_closed(self):
         from job_agent.ops.review import marker, policy_id
-        o=self.options; o.gate.mode='local'; o.reviewer.login='owner'
+        o=self.options; o.gate.mode='local'; o.review_login='owner'
         p=pr_fixture(); e=list(evidence_fixture()); e[0][0]['filename']='docs/example.md'
         e[4]={'sha':SHA,'statuses':[{'context':'job-agent/local-ci','state':'success','creator':{'login':'owner'}}]}
         def comment(lane,findings=()):
@@ -51,20 +51,20 @@ class SevenLayerTests(unittest.TestCase):
         self.assertEqual(merge_gate(p,e,o)[1],'blocking_security_review')
         e[2][-1]=comment('security',[dict(bad,category='pre_existing')])
         self.assertTrue(merge_gate(p,e,o)[0])
-        o.cross_reviewer.enabled=True; o.cross_reviewer.command=['offline-gemini']; o.cross_reviewer.model='offline-high'
+        o.reviewers[2].enabled=True; o.reviewers[2].command=['offline-gemini']; o.reviewers[2].model='offline-high'
         self.assertEqual(merge_gate(p,e,o)[1],'missing_cross_review')
         e[2].append(comment('cross'))
         self.assertTrue(merge_gate(p,e,o)[0])
-        o.cross_reviewer.model='other'
+        o.reviewers[2].model='other'
         self.assertEqual(merge_gate(p,e,o)[1],'missing_cross_review')
-        o.cross_reviewer.model='offline-high'
+        o.reviewers[2].model='offline-high'
         e[2][-1]=comment('cross',[dict(bad,category='nit')])
         self.assertTrue(merge_gate(p,e,o)[0])
         e[2][-1]=comment('cross',[bad])
         self.assertEqual(merge_gate(p,e,o)[1],'blocking_cross_review')
 
     def test_new_defaults_cross_config(self):
-        self.assertFalse(Settings().ops.cross_reviewer.enabled)
+        self.assertFalse(Settings().ops.reviewers[2].enabled)
         with self.assertRaises(ValueError):
             Settings(ops={'cross_reviewer':{'enabled':True}})
 
@@ -250,9 +250,9 @@ class UpgradeAndLocalFailureTests(unittest.TestCase):
     def test_published_success_cannot_mask_local_cross_failure(self):
         from job_agent.ops.review import marker, policy_id
         self.config.ops.repo_path=str(ROOT)
-        self.config.ops.gate.mode='local'; self.config.ops.reviewer.login='owner'
-        self.config.ops.cross_reviewer.enabled=True
-        self.config.ops.cross_reviewer.command=['offline']; self.config.ops.cross_reviewer.model='offline'
+        self.config.ops.gate.mode='local'; self.config.ops.review_login='owner'
+        self.config.ops.reviewers[2].enabled=True
+        self.config.ops.reviewers[2].command=['offline']; self.config.ops.reviewers[2].model='offline'
         pr=pr_fixture(); evidence=list(evidence_fixture())
         evidence[4]={'sha':SHA,'statuses':[{'context':'job-agent/local-ci','state':'success','creator':{'login':'owner'}}]}
         evidence[2]=[{'body':marker(SHA,BASE,lane,policy_id(self.config.ops,lane),[]),'user':{'login':'owner'}}
@@ -270,15 +270,15 @@ class UserActionTopicTests(unittest.TestCase):
         from job_agent.notification_topics import entry_topic
         from job_agent.ops.controller import drain
         self.config.ops.repo_path=str(ROOT)
-        self.config.ops.gate.mode='local'; self.config.ops.reviewer.login='owner'
-        self.config.ops.cross_reviewer.enabled=True
-        self.config.ops.cross_reviewer.command=['offline']; self.config.ops.cross_reviewer.model='offline'
+        self.config.ops.gate.mode='local'; self.config.ops.review_login='owner'
+        self.config.ops.reviewers[2].enabled=True
+        self.config.ops.reviewers[2].command=['offline']; self.config.ops.reviewers[2].model='offline'
         self.config.notify.telegram_topics=['user_action']
         pr=pr_fixture(); pr['head']['ref']='fix/offline'
         self.c.github.prs.return_value=[pr]; self.c.github.pr.return_value=pr
         self.c.github.evidence.return_value=local_evidence()
         def review(pr,task,**kwargs):
-            if kwargs.get('lane')=='cross': raise TimeoutError('offline')
+            if kwargs.get('reviewer').lane=='cross': raise TimeoutError('offline')
             return []
         self.c.local_checks.ci.return_value=True
         self.c.local_checks.review.side_effect=review

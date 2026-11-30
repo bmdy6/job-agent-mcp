@@ -8,6 +8,10 @@ import re
 LANES = ('general', 'security', 'cross')
 
 
+class BlockingFindingsError(RuntimeError):
+    """Valid important findings must survive a publication/rendering failure."""
+
+
 def finding_id(finding):
     value = [finding['path'], finding['line'], finding['title'], finding['detail']]
     return hashlib.sha256(json.dumps(value, ensure_ascii=False).encode()).hexdigest()
@@ -17,17 +21,23 @@ def important(finding):
     return finding.get('category', 'important' if finding['priority'] <= 2 else 'nit') == 'important'
 
 
-def policy_id(options, lane):
-    reviewer = options.cross_reviewer if lane == 'cross' else options.reviewer
+def reviewer_for(options, name):
+    return next(r for r in options.reviewers if r.name == name)
+
+
+def policy_id(options, reviewer):
+    if isinstance(reviewer, str):
+        reviewer = reviewer_for(options, reviewer)
     prompt = Path(options.repo_path).expanduser() / '.github' / (
-        'security-review-prompt.md' if lane == 'security' else 'review-prompt.md')
-    data = dict(command=reviewer.command, model=getattr(reviewer, 'model', ''),
-                prompt=prompt.read_text(), lane=lane)
+        'security-review-prompt.md' if reviewer.lane == 'security' else 'review-prompt.md')
+    data = dict(config=reviewer.model_dump(mode='json'), prompt=prompt.read_text(),
+                contract=(prompt.parent / 'scripts/review_contract.py').read_text())
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
 
-def marker(head, base, lane, policy, findings):
-    data = dict(version=2, head=head, base=base, lane=lane, policy=policy, findings=findings)
+def marker(head, base, lane, policy, findings, *, reviewer=None, status='completed'):
+    data = dict(version=3, head=head, base=base, lane=lane, reviewer=reviewer or lane,
+                policy=policy, findings=findings, status=status)
     encoded = base64.b64encode(json.dumps(data, ensure_ascii=False, separators=(',', ':')).encode()).decode()
     return f'<!-- job-agent-review-result:{encoded} -->'
 
@@ -40,7 +50,11 @@ def receipt(body):
         data = json.loads(base64.b64decode(match[1], validate=True))
         if not isinstance(data, dict):
             return None
-        if data.get('version') != 2 or data.get('lane') not in LANES:
+        if data.get('version') != 3 or data.get('lane') not in LANES:
+            return None
+        if (not isinstance(data.get('reviewer'), str)
+                or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}', data['reviewer'])
+                or data.get('status') not in ('completed', 'skipped')):
             return None
         if any(not re.fullmatch('[a-f0-9]{40}', data[k]) for k in ('head', 'base')):
             return None
@@ -65,13 +79,13 @@ def receipt(body):
         return None
 
 
-def latest(comments, login, lane, policy, *, head=None, base=None):
+def latest(comments, login, lane, policy, *, head=None, base=None, reviewer=None):
     result = None
     for comment in comments:
         if not login or comment.get('user', {}).get('login') != login:
             continue
         data = receipt(comment.get('body', ''))
-        if (data and data['lane'] == lane and data['policy'] == policy
+        if (data and data['lane'] == lane and data['reviewer'] == (reviewer or lane) and data['policy'] == policy
                 and (head is None or data['head'] == head)
                 and (base is None or data['base'] == base)):
             result = data

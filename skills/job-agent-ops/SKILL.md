@@ -238,16 +238,52 @@ job-agent settings history
 ### 审查配置与历史兼容
 
 新增 findings 的可选 `category` 不改变既有 JSON 外层；旧结果 P1/P2 视为 important、P3 视为 nit。
-local 模式使用 version=2 的独立 `general/security/cross` 凭据，绑定 head、base、提示词、command/model；
+local 模式使用 version=3 的独立命名审查器凭据（lane 为 general/security/cross），绑定 head、base、提示词、command/model；
 旧 local 评论不能冒充安全或 Gemini 审查。github 模式继续读取既有 version=1 评论并理解 category。
 后续 head 沿已审 head 前进且 base/策略未变时，审查新 diff；未修改路径的已有问题继续阻塞，
 改动路径的旧问题交同一轮审查复核。输出可增加 `resolved` ID 列表，只有明确指出新 diff 修复的旧问题才移除；仅省略旧问题不能清除阻塞。正文只展示新问题，机器凭据仍保存未解决问题。
 PR 强推改写、base 更新或策略变化会回到完整 diff，不能继承陈旧通过凭据。
 
-`ops.cross_reviewer` 默认 `{enabled: false, command: [], model: '', timeout_minutes: 15}`。
-启用前在运行 LaunchAgent 的桌面登录会话执行 `agy models` 核对账号可用模型，选最高档；例如确认可用后选
-`gemini-3.8-flash-high`。command 使用现有只读 `agy-ask` 绝对路径；控制器按其接口追加任务目录、提示词，
-通过 `AGY_ASK_MODEL` / `AGY_ASK_TIMEOUT` 传递配置，绝不写死模型。此 PR 不安装或改动 agy/登录/launchd。
+`ops.reviewers` 是按名称区分的列表，默认有 `general`、`security` 两个必需的只读 Codex
+审查器，以及关闭的 `cross` 占位项。名称唯一；多个审查器可以共用 `cross` lane。
+保护路径仍要求 general/security/cross 三类均至少有一个已启用的 required 审查器，不能靠可选 cross 的跳过放行。
+每项字段：`name`、`lane`（general/security/cross）、`command`（argv）、`model`、
+`model_arg`、`prompt_mode`（arg/dir_arg）、`timeout_minutes`（默认 15）、
+`required`（默认 true）、`enabled`（默认 true）。`lane` 选择提示词，`name` 区分回执和日志。
+
+`model` 为空时不追加模型参数或覆盖继承的模型环境变量，使用工具默认。
+`model_arg: ["-m", "{model}"]` 把模型参数追加到 command；
+`model_arg: env:AGY_ASK_MODEL` 或 `env:GROK_ASK_MODEL` 只给子进程设置该变量。
+`prompt_mode: arg` 在最后追加提示词；`dir_arg` 先追加私有任务目录再追加提示词。
+`command` 首项支持 `~`，其余参数按原样传递，不经过 shell。控制器超时负责终止进程组。
+模型必须能输出严格 findings JSON；换模型前自行核对当前账号的可用模型。
+
+`required: false` 的调用失败、超时或非法输出会发布带当前 head/base/策略哈希的
+`skipped` 回执，记录异常类型并保留同策略的未解决 important 发现，不自动反复重试。
+`required: true` 失败始终阻塞；任何审查器的 important 发现都阻塞，包括可选审查器。
+可选跳过的发布结果不明仍阻塞。修改模型、command、参数方式、提示词或配置会失效旧回执，
+下一轮重新审查；旧 version=2 local 回执也会重新生成。
+
+换模型只需 `job-agent settings set ops.reviewers ...`，不改命令或源码。
+此命令替换整个列表，先 `settings show ops.reviewers` 并保留其余条目。例如以下列表保留
+默认两个 Codex 审查器，并把 Gemini 从 `gemini-3.8-flash-high` 换为账号已确认可用的 `other-model`：
+
+```sh
+job-agent settings show ops.reviewers
+job-agent settings set ops.reviewers '[{"name":"general","lane":"general","command":["codex","exec","--skip-git-repo-check","--sandbox","read-only"],"required":true},{"name":"security","lane":"security","command":["codex","exec","--skip-git-repo-check","--sandbox","read-only"],"required":true},{"name":"gemini","lane":"cross","command":["~/.local/bin/agy-ask"],"model":"other-model","model_arg":"env:AGY_ASK_MODEL","prompt_mode":"dir_arg","timeout_minutes":15,"required":true,"enabled":true}]'
+# 上一条仅预览；确认后重用相同 JSON，加 --confirm --reason 'change cross-review model'
+job-agent settings show ops.reviewers
+```
+
+`ops.fixer`、`ops.deep_fixer` 同样支持 `model` 和 `model_arg`，默认模型为空、参数模板
+为 `["-m", "{model}"]`，模型不需要写进 command。现有自动修复调用使用 `ops.fixer`；
+深度修复调用使用 `ops.deep_fixer`，保留既有 xhigh 推理参数、独立并发和每日预算，不改变升级条件。
+
+旧 `ops.reviewer` 自动读取为 general + security，`login` 转为 `ops.review_login`；
+旧 `ops.cross_reviewer` 转为 cross，沿用 dir_arg 与 env:AGY_ASK_MODEL。
+`settings show ops` 只显示新格式；读取不改原 YAML。显式 `ops.reviewers` 优先于旧字段，
+因此在仍有旧配置的文件上换模型不会被旧字段覆盖。
+
 
 ### 自动熔断
 
@@ -286,7 +322,7 @@ job-agent ops incidents
 
 `ops.deep_fixer.command` 是 argv 数组，默认 `codex exec --full-auto -c 'model_reasoning_effort="xhigh"'`，不复用旧会话。自定义命令也必须使用可用的最高推理档。每天最多启动一次、同时最多一个，预约在启动前持久化。任务书包含该指纹全部历史，要求先停下来重想方案、读取此前失败 PR 与审查意见，再决定换方案、改配置或停用对应范围；不得沿失败方向不断打补丁。子进程不合并、不部署、不改生产，仍用临时数据测试。
 
-深度 worker 可以在私有任务目录写 `decision.json`：`{"action":"suspend"}` 只暂停该平台；运维自身故障只关自动修复/合并，不停止其他平台 daily。`{"action":"configure","changes":{...}}` 仅允许 ops.gate.timeout_minutes、ops.reviewer.timeout_minutes、ops.deep_fixer.timeout_minutes，经既有配置备份/锁/历史入口应用后复查；其他配置通过代码 PR 提案。不能改变求职方向、付费、绕过登录/风控或代用户发 HR 消息。深度处理失败两次后，暂停相关平台/功能，转 user，仅提醒一次“这个问题系统自己修不好”并附 Issue。结果不明时保留原 worker 预约，允许单个深度会话只读取证；未确认旧进程退出及外部结果前，不能改代码、清预约、终止/重启或重复效果。
+深度 worker 可以在私有任务目录写 `decision.json`：`{"action":"suspend"}` 只暂停该平台；运维自身故障只关自动修复/合并，不停止其他平台 daily。`{"action":"configure","changes":{...}}` 仅允许 ops.gate.timeout_minutes、ops.reviewer.timeout_minutes（兼容决策键，仅翻译为 general/security 审查器的 timeout_minutes）、ops.deep_fixer.timeout_minutes，经既有配置备份/锁/历史入口应用后复查；其他配置通过代码 PR 提案。不能改变求职方向、付费、绕过登录/风控或代用户发 HR 消息。深度处理失败两次后，暂停相关平台/功能，转 user，仅提醒一次“这个问题系统自己修不好”并附 Issue。结果不明时保留原 worker 预约，允许单个深度会话只读取证；未确认旧进程退出及外部结果前，不能改代码、清预约、终止/重启或重复效果。
 
 保护路径必须有回归测试，并同时通过全量 GitHub CI、local CI（包含 JOB_AGENT_DEPLOY_REHEARSE=1）、当前 head/base 的 Codex 通用、安全与 Gemini 三份审查。Gemini 未配置或不可用时保持阻塞，由 codex-deep 决定修配置、拆分或停用。过大 PR 仍需拆小。部署失败沿用 deploy.py 事务回滚并关 auto_merge；只有关联失败 SHA 的深度修复可尝试一次恢复合并，部署及新成功证据复查通过才恢复开关，不因无新流量宣称修好。
 

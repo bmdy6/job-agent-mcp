@@ -82,10 +82,13 @@ class IncidentTests(unittest.TestCase):
         c.discover(dict(run_id='one',problems=[f]),AT); c.assign_issues()
         item=c.data['items'][f['fingerprint']]
         c.fail(item,AT,'test'); c.fail(item,AT,'test')
+        self.config.ops.deep_fixer.model='configured-deep'
+        self.config.ops.deep_fixer.model_arg='env:DEEP_REPAIR_MODEL'
         c.start_queue(AT,deep=True)
         self.assertEqual(c.fixer.call_count,1)
         command=c.fixer.call_args.args[1]
         self.assertIn('model_reasoning_effort="xhigh"',command)
+        self.assertEqual(command[:2],['env','DEEP_REPAIR_MODEL=configured-deep'])
         from pathlib import Path
         task=Path(item['task'])
         self.assertIn('stop and rethink',(task/'task.md').read_text())
@@ -132,14 +135,17 @@ class IncidentTests(unittest.TestCase):
         from job_agent.ops.github import merge_gate
         from job_agent.ops.review import marker, policy_id
         from test_auto_ops import pr_fixture,evidence_fixture,SHA,BASE,ROOT
-        o=self.config.ops; o.repo_path=str(ROOT); o.gate.mode='local'; o.reviewer.login='owner'
-        o.cross_reviewer.enabled=True; o.cross_reviewer.command=['offline-gemini']; o.cross_reviewer.model='offline-high'
+        o=self.config.ops; o.repo_path=str(ROOT); o.gate.mode='local'; o.review_login='owner'
+        o.reviewers[2].enabled=True; o.reviewers[2].command=['offline-gemini']; o.reviewers[2].model='offline-high'
         p=pr_fixture(); p.update(changed_files=2,additions=2)
         e=list(evidence_fixture()); e[0][0]['filename']='mcp/job_agent/ops/example.py'
         e[0].append(dict(filename='mcp/tests/test_example.py',additions=1,deletions=0,status='added'))
         e[4]={'sha':SHA,'statuses':[{'context':'job-agent/local-ci','state':'success','creator':{'login':'owner'}}]}
         e[2]=[dict(body=marker(SHA,BASE,lane,policy_id(o,lane),[]),user={'login':'owner'}) for lane in ('general','security','cross')]
         self.assertEqual(merge_gate(p,e,o),(True,'ready'))
+        o.reviewers[2].required=False
+        self.assertEqual(merge_gate(p,e,o),(False,'protected_path'))
+        o.reviewers[2].required=True
         e[4]['statuses'][0]['id']=2
         e[4]['statuses'].append({'id':1,'context':'job-agent/local-ci','state':'pending','creator':{'login':'owner'}})
         self.assertEqual(merge_gate(p,e,o),(True,'ready'))
@@ -190,8 +196,8 @@ class IncidentTests(unittest.TestCase):
         from pathlib import Path
         from test_auto_ops import pr_fixture,evidence_fixture,SHA,BASE,ROOT
         c=self.control(); o=self.config.ops
-        o.repo_path=str(ROOT); o.gate.mode='local'; o.reviewer.login='owner'; o.auto_merge=True; o.deploy=True
-        o.cross_reviewer.enabled=True; o.cross_reviewer.command=['offline-gemini']; o.cross_reviewer.model='offline-high'
+        o.repo_path=str(ROOT); o.gate.mode='local'; o.review_login='owner'; o.auto_merge=True; o.deploy=True
+        o.reviewers[2].enabled=True; o.reviewers[2].command=['offline-gemini']; o.reviewers[2].model='offline-high'
         p=pr_fixture(); p.update(changed_files=2,additions=2)
         e=list(evidence_fixture()); e[0][0]['filename']='mcp/job_agent/ops/example.py'
         e[0].append(dict(filename='mcp/tests/test_example.py',additions=1,deletions=0,status='added'))
@@ -234,13 +240,13 @@ class IncidentTests(unittest.TestCase):
 
     def test_replay_four_review_attempts_from_controller(self):
         from test_auto_ops import pr_fixture,evidence_fixture,ROOT
-        c=self.control(); o=self.config.ops; o.repo_path=str(ROOT); o.reviewer.login='owner'; o.gate.mode='local'
+        c=self.control(); o=self.config.ops; o.repo_path=str(ROOT); o.review_login='owner'; o.gate.mode='local'
         pr=pr_fixture(); pr['number']=174
         c.github.pr.return_value=pr
         c.github.evidence.return_value=evidence_fixture()
         checks=Mock(); checks.ci.return_value=True
         def review(pr,task,**kwargs):
-            if kwargs.get('lane','general')=='general': raise TimeoutError('sanitized replay')
+            if kwargs['reviewer'].lane=='general': raise TimeoutError('sanitized replay')
         checks.review.side_effect=review; c.local_checks=checks
         for n in range(4):
             pr['head']['sha']=str(n+1)*40
@@ -302,3 +308,20 @@ class IncidentTests(unittest.TestCase):
         self.assertEqual(creates,['needs-deep','needs-user'])
         updates=[call.kwargs['data']['labels'] for call in gh.api.call_args_list if call.kwargs.get('method')=='PUT']
         self.assertEqual(set(updates[0]),{'auto-ops','needs-user','bug'})
+
+    def test_deep_legacy_timeout_decision_only_changes_review_timeouts(self):
+        from job_agent.config import load_config
+        c=self.control()
+        (self.home/'config.yaml').write_text('ops:\n  reviewer:\n    command: [offline-review]\n    timeout_minutes: 15\n')
+        c.config=load_config()
+        f=problem('boss','page_structure','mcp/job_agent/service/daily.py')
+        c.discover(dict(run_id='one',problems=[f]),AT)
+        item=c.data['items'][f['fingerprint']]; c.escalate(item,AT,'test')
+        task=self.home/'decision'; task.mkdir()
+        (task/'decision.json').write_text(json.dumps({'action':'configure',
+            'changes':{'ops.reviewer.timeout_minutes':22}}))
+        c.deep_decision(item,task,AT)
+        current=load_config().ops.reviewers
+        self.assertEqual([r.timeout_minutes for r in current], [22,22,15])
+        self.assertEqual([r.command for r in current[:2]], [['offline-review'],['offline-review']])
+        self.assertEqual(item['phase'],'verifying')
