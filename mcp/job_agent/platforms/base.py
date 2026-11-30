@@ -9,11 +9,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Literal, Protocol
+from typing import Generator, Literal, Protocol, runtime_checkable
 
 from job_agent.browser.base import Space
 
-Platform = Literal["boss", "zhilian", "liepin", "51job", "nowcoder", "maimai"]
+from job_agent.platforms.spec import Platform
 Direction = Literal["incoming", "outgoing", "system"]
 
 
@@ -39,10 +39,19 @@ class ConversationSummary:
     last_time: float | None = None
 
 
+@runtime_checkable
+class ReplyCursor(Protocol):
+    baseline: bool
+    selected: int
+    def select(self, summary: ConversationSummary) -> bool: ...
+    def acknowledge(self, summary: ConversationSummary) -> None: ...
+
+
+@runtime_checkable
 class ReplySource(Protocol):
     platform: Platform
 
-    def fetch(self, space: Space, *, since: float | None = None, cursor=None) -> list[ReplyEvent]:
+    def fetch(self, space: Space, *, since: float | None = None, cursor: ReplyCursor | None = None) -> list[ReplyEvent]:
         """只读：打开聊天列表，返回 since 之后的消息（含 outgoing/system，由监听层过滤）。
         自己开临时页、用完关掉；不点「聊一聊」、不发消息、不标记已读以外的副作用。"""
 
@@ -77,11 +86,9 @@ class SearchQuery:
     salary_min_k: int | None = None
 
 
+@runtime_checkable
 class JobSource(Protocol):
     platform: Platform
-
-    def search_page_cost(self, query: SearchQuery) -> int:
-        """列表访问预算上界，包含翻页前重新加载的批次；在访问前预扣。"""
 
     def search(self, space: Space, query: SearchQuery) -> list[JobListing]:
         """只读：打开搜索页，返回这一页的岗位。没有更多时返回 []。
@@ -89,3 +96,31 @@ class JobSource(Protocol):
 
     def detail(self, space: Space, listing: JobListing) -> str:
         """只读：打开岗位详情页，返回 JD 全文。不点「沟通」「投递」等按钮。"""
+
+
+@runtime_checkable
+class SearchPageCost(Protocol):
+    """Optional precharged upper bound for list operations, including replay."""
+    def search_page_cost(self, query: SearchQuery) -> int: ...
+
+
+@runtime_checkable
+class SteppedJobSource(Protocol):
+    """Optional generator: yield before each additional rate-limited operation.
+
+    StopIteration.value contains the complete page. Closing must release its tab.
+    """
+    def search_steps(self, space: Space, query: SearchQuery) -> Generator[None, None, list[JobListing]]: ...
+
+
+class JobSourceDefaults:
+    """Opt-in single-operation defaults, suitable for the offline synthetic source.
+
+    Live multi-operation adapters must declare their own precharge and steps.
+    """
+    def search_page_cost(self, query: SearchQuery) -> int:
+        return 1
+
+    def search_steps(self, space: Space, query: SearchQuery) -> Generator[None, None, list[JobListing]]:
+        return self.search(space, query)
+        yield  # Generator contract with no additional operations.

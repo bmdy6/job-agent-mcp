@@ -10,7 +10,7 @@ from job_agent.platforms.spec import spec_for
 
 def resume_block_reason(platform, settings):
     spec = spec_for(platform)
-    if not spec.resume_flow_verified:
+    if spec.delivery_maturity != 'verified' or not spec.resume_flow_verified:
         return Reason.RESUME_FLOW_UNVERIFIED
     if spec.requires_attachment_for_resume and not settings.attachment_name.strip():
         return Reason.RESUME_ATTACHMENT_REQUIRED

@@ -1,11 +1,9 @@
 """Collection settings, independent of delivery."""
 from job_agent.config.rate import RatePolicy
-from typing import Literal
 from zoneinfo import ZoneInfo
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-PLATFORMS = ('boss', 'zhilian', 'liepin', '51job', 'nowcoder', 'maimai')
-Platform = Literal['boss', 'zhilian', 'liepin', '51job', 'nowcoder', 'maimai']
+from job_agent.platforms.spec import PLATFORMS, Platform
 
 
 class Model(BaseModel):

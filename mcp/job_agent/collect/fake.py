@@ -1,8 +1,8 @@
 """Finite synthetic source for CLI dry-run. Never opens real pages."""
-from job_agent.platforms.base import JobListing
+from job_agent.platforms.base import JobListing, JobSourceDefaults
 
 
-class FakeSource:
+class FakeSource(JobSourceDefaults):
     def __init__(self, platform):
         self.platform = platform
 

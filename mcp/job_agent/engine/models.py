@@ -1,9 +1,7 @@
 from dataclasses import dataclass
 from enum import Enum
-from typing import Literal
 
-Platform = Literal['boss', 'zhilian', 'liepin', '51job', 'nowcoder', 'maimai']
-PLATFORMS = ('boss', 'zhilian', 'liepin', '51job', 'nowcoder', 'maimai')
+from job_agent.platforms.spec import Platform, PLATFORMS
 
 
 class Status(str, Enum):

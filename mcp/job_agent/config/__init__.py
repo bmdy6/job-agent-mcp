@@ -20,7 +20,7 @@ from job_agent.config.daily import DailySettings
 from job_agent.config.scoring import ScoringSettings
 from job_agent.platforms.greeting import AI_CLICHE_TERMS, JARGON_TERMS, CLOSING_LINES, HOOK_PREFIXES, HOOK_SUFFIXES
 
-Platform = Literal['boss', 'liepin', '51job', 'zhilian', 'nowcoder', 'maimai']
+from job_agent.platforms.spec import ToolPlatform as Platform
 
 
 class ConfigModel(BaseModel):
