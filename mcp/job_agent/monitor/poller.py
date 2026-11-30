@@ -12,7 +12,7 @@ from job_agent.platforms.base import ReplySource
 from job_agent.config import job_agent_home
 import job_agent.notify as notify
 from job_agent.monitor.config import MonitorSettings
-from job_agent.monitor.repository import ingest, sent_jobs
+from job_agent.monitor.repository import ingest
 from job_agent.monitor.notifications import poll_replies
 from job_agent.monitor.delta import ConversationCursor
 from job_agent.monitor.diagnostics import failure, alert_body

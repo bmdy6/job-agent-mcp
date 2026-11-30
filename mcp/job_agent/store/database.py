@@ -385,6 +385,15 @@ class Store(RuntimeState, Notifications):
                 (' WHERE job_id=?' if job_id is not None else '')+' ORDER BY id',
                 (job_id,) if job_id is not None else ())]
 
+    def list_monitor_jobs(self):
+        """Jobs with a positive application or an unresolved possible effect.
+
+        This view never updates queue, delivery receipts, counters or pauses.
+        """
+        from job_agent.store.monitoring import eligible_job_ids
+        eligible = eligible_job_ids(self.list_deliveries())
+        return [j for j in self.list_jobs(include_deleted=True) if j['id'] in eligible]
+
     def add_reply(self, job_id, *, message_id, direction, body, occurred_at=None,
                   is_excerpt=False, id_origin='platform', source_key=None, chat_url=''):
         if not message_id or direction not in {'inbound','outbound','system'}:
