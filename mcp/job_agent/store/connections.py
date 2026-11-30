@@ -79,6 +79,13 @@ class BootstrapAudit:
             self.close()
             raise
 
+    def begin_event(self, record):
+        import uuid
+        record['call_id'] = uuid.uuid4().hex
+        # A durable started record both tests real allocation and preserves
+        # evidence if an effect completes but the final append cannot persist.
+        self.append_event({**record, 'result': {'status': 'started'}})
+
     def append_event(self, record):
         import fcntl
         import json

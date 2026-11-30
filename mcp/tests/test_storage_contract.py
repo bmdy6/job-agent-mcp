@@ -143,8 +143,10 @@ class StorageContract(unittest.TestCase):
         with patch.object(read_tools, 'status', return_value={}):
             asyncio.run(mcp.call_tool('status', {}))
         self.assertFalse(self.path.exists())
-        row = json.loads(journal.read_text())
-        self.assertEqual(row['tool'], 'status')
+        rows = [json.loads(line) for line in journal.read_text().splitlines()]
+        self.assertEqual([row['result']['status'] for row in rows], ['started', 'ok'])
+        self.assertEqual(rows[0]['call_id'], rows[1]['call_id'])
+        self.assertEqual(rows[0]['tool'], 'status')
         self.assertEqual(journal.stat().st_mode & 0o777, 0o600)
         journal.unlink()
         journal.mkdir()
@@ -171,3 +173,12 @@ finally:
         self.assertEqual(len(rows), 40)
         self.assertTrue(all(json.loads(row)['tool'] == 'status' for row in rows))
         self.assertFalse(self.path.exists())
+
+    def test_bootstrap_disk_full_blocks_tool_before_effect(self):
+        from job_agent.server import mcp
+        from job_agent.service import read_tools
+        with patch('job_agent.store.connections.os.write', side_effect=OSError('synthetic disk full')):
+            with patch.object(read_tools, 'status') as tool:
+                with self.assertRaises(OSError):
+                    asyncio.run(mcp.call_tool('status', {}))
+                tool.assert_not_called()

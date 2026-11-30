@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 
 from mcp.server.fastmcp import FastMCP
 
-from job_agent.store.connections import open_audit
+from job_agent.store.connections import BootstrapAudit, open_audit
 
 
 def parameter_summary(arguments: dict) -> dict:
@@ -58,6 +58,8 @@ class AuditedMCP(FastMCP):
             'caller': os.environ.get('JOB_AGENT_CALLER') or 'unknown',
         }
         try:
+            if isinstance(store, BootstrapAudit):
+                store.begin_event(record)
             result = await super().call_tool(name, arguments)
             record['result'] = result_summary(result)
             return result

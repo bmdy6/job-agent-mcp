@@ -70,3 +70,7 @@ prevents a successful return. Read-only calls cannot upgrade old databases.
 Before business initialization, diagnostics that do not need jobs may still run.
 Their sanitized audit goes to private `logs/mcp-activity.jsonl`, never a fourth
 database or a business import source. Job queries still request initialization.
+
+Bootstrap auditing persists a started record before execution and a result with
+the same call_id afterwards. A started record without a final result means an
+unknown outcome, never success or permission to replay effects.
