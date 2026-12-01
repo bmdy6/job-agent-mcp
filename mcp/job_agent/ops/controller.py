@@ -1,5 +1,5 @@
 """Durable, serialized local automation. External ambiguities are held, never retried blindly."""
-from contextlib import contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from datetime import datetime
 import fcntl
 import json
@@ -1315,6 +1315,7 @@ def _poll(store,config,home,at,*,controller=None):
     data=state(store)
     local=datetime.fromtimestamp(at,ZoneInfo(config.engine.timezone))
     report=None
+    deferred_slots=[]
     for kind,times in [('check',config.ops.check_times),('reply',config.ops.reply_times)]:
         for slot in times:
             key=local.date().isoformat()+':'+kind+':'+slot
@@ -1323,17 +1324,29 @@ def _poll(store,config,home,at,*,controller=None):
             # One durable transaction makes slots and their reports/notification intents atomic.
             from job_agent.notify import SEND_BUDGET_SECONDS
             from job_agent.store.notifications import notification_sender
-            with notification_sender(time.monotonic()+SEND_BUDGET_SECONDS+5,store), store.transaction():
-                if kind=='check': report=run_check(store,config,home,at)
-                else: reminder(store,config,at)
-                data['items']=state(store).get('items',{})
-                data['slots'][key]=at
-                # Keep 14 days of schedule receipts, not an ever-growing state document.
-                data['slots']={k:v for k,v in data['slots'].items() if at-v<14*86400}
-                save(store,data)
+            with ExitStack() as guards:
+                if kind=='check' and config.notify.enabled:
+                    # Only account registration needs sender ownership before the data transaction.
+                    # Catch acquisition timeout alone; check/DB failures must still propagate.
+                    try:
+                        guards.enter_context(notification_sender(time.monotonic()+SEND_BUDGET_SECONDS+5,store))
+                    except TimeoutError:
+                        deferred_slots.append(key)
+                        continue
+                with store.transaction():
+                    if kind=='check': report=run_check(store,config,home,at)
+                    else: reminder(store,config,at)
+                    data['items']=state(store).get('items',{})
+                    data['slots'][key]=at
+                    # Keep 14 days of schedule receipts, not an ever-growing state document.
+                    data['slots']={k:v for k,v in data['slots'].items() if at-v<14*86400}
+                    save(store,data)
     control=controller or Controller(store,config,home)
     control.data=state(store)
     if report is None:
         report=store.latest_run('ops_check')
     control.tick(at,report)
-    return {**control.pass_result(), 'items':len(control.data['items'])}
+    result={**control.pass_result(), 'items':len(control.data['items'])}
+    if deferred_slots:
+        result.update(status='partial', deferred_slots=deferred_slots)
+    return result

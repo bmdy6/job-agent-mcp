@@ -24,7 +24,7 @@ class ScheduledAccountTests(unittest.TestCase):
         self.addCleanup(self.store.close)
         self.config = Settings(notify={'enabled': True, 'channels': {
             'tg': {'enabled': True, 'type': 'telegram', 'chat_id': 'synthetic'}}},
-            ops={'enabled': True, 'check_times': ['21:30'], 'reply_times': []})
+            ops={'enabled': True, 'replies': True, 'check_times': ['21:30'], 'reply_times': []})
         self.store.save_run('monitor', {'platforms': {'boss': {
             'count': 3, 'reason_code': 'risk_control', 'last_failure': {'at': AT}}}})
 
@@ -56,6 +56,53 @@ class ScheduledAccountTests(unittest.TestCase):
         self.assertIsNone(self.store.latest_run('ops_check'))
         self.assertNotIn('2030-01-07:check:21:30', state(self.store)['slots'])
         self.assertEqual(self.store.connection.execute('SELECT count(*) FROM notifications').fetchone()[0], 0)
+
+    def test_disabled_check_and_reply_bypass_sender(self):
+        for kind in ('check', 'reply'):
+            with self.subTest(kind=kind):
+                self.config.notify.enabled = kind == 'reply'
+                self.config.ops.check_times = ['21:30'] if kind == 'check' else []
+                self.config.ops.reply_times = ['21:31'] if kind == 'reply' else []
+                control = Controller(self.store, self.config, self.home)
+                with patch('job_agent.store.notifications.notification_sender',
+                           side_effect=AssertionError('unnecessary sender lock')), \
+                     patch.object(control, 'tick', wraps=control.tick) as tick:
+                    result = _poll(self.store, self.config, self.home, AT, controller=control)
+                tick.assert_called_once()
+                self.assertEqual(result['status'], 'completed')
+                self.assertIn(f'2030-01-07:{kind}:21:{"30" if kind == "check" else "31"}',
+                              state(self.store)['slots'])
+
+    def test_sender_acquisition_timeout_defers_only_check_then_retries_once(self):
+        self.config.ops.reply_times = ['21:31']
+        control = Controller(self.store, self.config, self.home)
+        # Exercise the real sender acquisition loop with a held flock and expired budget.
+        with patch('job_agent.store.notifications.fcntl.flock', side_effect=BlockingIOError), \
+             patch('job_agent.notify.SEND_BUDGET_SECONDS', -5), \
+             patch.object(control, 'tick', wraps=control.tick) as tick:
+            result = _poll(self.store, self.config, self.home, AT, controller=control)
+        tick.assert_called_once()
+        self.assertEqual(result['status'], 'partial')
+        self.assertEqual(result['deferred_slots'], ['2030-01-07:check:21:30'])
+        self.assertNotIn('2030-01-07:check:21:30', state(self.store)['slots'])
+        self.assertIn('2030-01-07:reply:21:31', state(self.store)['slots'])
+        self.assertIsNone(self.store.latest_run('ops_check'))
+        self.assertIsNone(self.store.latest_run('ops_account_recovery:boss'))
+        self.assertEqual(self.store.connection.execute('SELECT count(*) FROM notifications').fetchone()[0], 0)
+        self.poll()
+        before = self.store.connection.execute('SELECT count(*) FROM notifications').fetchone()[0]
+        self.assertGreater(before, 0)
+        self.assertIn('2030-01-07:check:21:30', state(self.store)['slots'])
+        self.assertIsNotNone(self.store.latest_run('ops_account_recovery:boss'))
+        self.poll()
+        self.assertEqual(self.store.connection.execute('SELECT count(*) FROM notifications').fetchone()[0], before)
+
+    def test_check_body_timeout_is_not_acquisition_deferral(self):
+        with patch('job_agent.ops.controller.run_check', side_effect=TimeoutError('synthetic')), \
+             patch.object(Controller, 'tick') as tick, self.assertRaises(TimeoutError):
+            _poll(self.store, self.config, self.home, AT)
+        tick.assert_not_called()
+        self.assertNotIn('2030-01-07:check:21:30', state(self.store)['slots'])
 
     def test_unlocked_transaction_remains_rejected(self):
         from job_agent.user_action import account_action
