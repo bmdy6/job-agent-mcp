@@ -48,3 +48,31 @@ Point `JOB_AGENT_HOME` at a local data directory that already exists and has alr
 `preview_scoring` only estimates the requests and checks the configuration. For a real score, first set the model, the resume, and the credential references as described in [scoring configuration](usage.md). The Agent then shows the preview, and after the user authorizes it, call `start_scoring(confirm=true)`. This can incur an API charge. Scoring goes through service/store and does not depend on Ego Lite. Without model credentials you can still search the jobs you already have, read historical scores, extract the original JD sentences, and view the statistics.
 
 `setup_check` includes a browser login preflight. Without Ego Lite the corresponding items fail. That does not block the local features above. Delivery dry-run also has its own database and a FakeAdapter. The preview and confirmation flow is in the [delivery guide](usage.md). A real delivery is still held by the default-off switch, batch confirmation, and the receipt guardrails.
+
+## Storage and read-only auditing
+
+The store layer owns connection and schema creation for three databases:
+`jobs.sqlite3` holds business data and sanitized events, `llm-usage.sqlite3`
+holds shared model budget claims, and `greeting-generation.sqlite3` holds
+persistent generation claims and cache entries. File names, tables and claim
+transactions remain compatible. Services delegate connection opening to store.
+
+Run the explicit initialization example above before using MCP tools. The MCP
+business query opens only an existing current schema: a missing database requests
+initialization, an older schema requests the protected deployment migration,
+and a future schema is rejected. Queries never initialize or migrate business
+storage, change business tables or advance cursors. They may append sanitized
+records to the existing `events` table: tool names, argument counts/lengths and
+result counts, without argument values, body text or exception messages. An
+audit write probe fails closed before dispatch; a final audit failure also
+prevents a successful return. Read-only calls cannot upgrade old databases.
+
+Before business initialization, diagnostics that do not need jobs may still run.
+Their sanitized audit goes to private `logs/mcp-activity.jsonl`, never a fourth
+database or a business import source. Job queries still request initialization.
+
+Bootstrap auditing persists a started record before execution and a result with
+the same call_id afterwards. A started record without a final result means an
+unknown outcome, never success or permission to replay effects.
+An incomplete trailing record blocks later bootstrap calls; preserve and inspect
+the journal locally rather than automatically truncating unknown evidence.

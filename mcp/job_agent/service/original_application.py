@@ -4,6 +4,8 @@ The caller must obtain the record through the normal platform interface.
 This module does not contact a website, submit anything, establish source
 authenticity, update history, or remove a platform pause.
 """
+from job_agent.store.connections import read_connection
+
 from contextlib import closing
 from datetime import date, datetime
 from pathlib import Path
@@ -97,7 +99,7 @@ def review_resume_record(job_id, evidence, *, database=None):
     if type(job_id) is not int or job_id<1:
         raise ValueError('Invalid owned job ID')
     path=Path(database) if database is not None else job_agent_home()/'jobs.sqlite3'
-    with closing(sqlite3.connect(path.expanduser().resolve().as_uri()+'?mode=ro',uri=True,timeout=5)) as db:
+    with closing(read_connection(path)) as db:
         db.row_factory=sqlite3.Row
         db.execute('PRAGMA query_only=ON')
         db.execute('BEGIN')

@@ -1,4 +1,6 @@
 """Generic, redacted settings with previews and locked, reversible YAML edits."""
+from job_agent.store.connections import read_connection
+
 from contextlib import closing
 from copy import deepcopy
 from datetime import datetime
@@ -108,7 +110,7 @@ def today(config):
     database = job_agent_home()/'jobs.sqlite3'
     if database.exists():
         try:
-            with closing(sqlite3.connect(database.as_uri()+'?mode=ro', uri=True, timeout=1)) as db:
+            with closing(read_connection(database, timeout=1)) as db:
                 for platform, stamp in db.execute('''SELECT j.platform, a.attempted_at FROM delivery_attempts a
                         JOIN jobs j ON j.id=a.job_id'''):
                     if platform in history:

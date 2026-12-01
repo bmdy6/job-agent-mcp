@@ -3,6 +3,8 @@
 Application history and an exact outgoing greeting are separate evidence.
 Never replay a submission, promote queue state, or infer an attachment.
 """
+from job_agent.store.connections import read_connection
+
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
@@ -43,7 +45,7 @@ def verify_uncertain(job_id, *, config=None, home=None, browser=None):
     """Explicit operator audit, not part of daily sends. SQLite is opened mode=ro."""
     home=Path(home) if home is not None else job_agent_home()
     with run_lock(home):
-        with closing(sqlite3.connect((home/'jobs.sqlite3').resolve().as_uri()+'?mode=ro',uri=True)) as db:
+        with closing(read_connection(home/'jobs.sqlite3')) as db:
             db.row_factory=sqlite3.Row
             db.execute('PRAGMA query_only=ON')
             row=db.execute("""SELECT j.id,j.platform,j.platform_job_id,j.company,j.title,
