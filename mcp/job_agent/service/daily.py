@@ -10,9 +10,10 @@ from job_agent.observability import run_scope, current_run_id, report_error
 import logging
 from collections import Counter
 import random
+import time
 from contextlib import contextmanager
 from datetime import datetime
-from job_agent.service.daily_schedule import same_day, wait_until_active
+from job_agent.service.daily_schedule import same_day, wait_until_active, active
 from job_agent.store.state import read_run
 import fcntl
 import json
@@ -204,11 +205,6 @@ def _daily_once(*, result, previous, config=None, max_per_platform=None, collect
         collect_fn=collect_once
     confirm_fn=confirm_fn or confirm
     with run_scope('daily'):
-        if scheduled:
-            wait_until_active(config)
-            if deferred := hold('daily'):
-                result.update(deferred)
-                return result
         result['resumed']=same_day(previous) and previous.get('status') != 'completed'
         result['started_at']=(previous['started_at'] if result['resumed'] else datetime.now().astimezone().isoformat())
         result['last_progress_at']=previous.get('last_progress_at',result['started_at']) if result['resumed'] else result['started_at']
@@ -438,52 +434,67 @@ def _daily_once(*, result, previous, config=None, max_per_platform=None, collect
 
 
 def daily_once(*, config=None, max_per_platform=None, collect_fn=None, confirm_fn=None, collection_page_limit=None, scheduled=False):
-    """Own state under the daily lock, including config validation and store startup."""
+    """Wait outside the lock; own validation, state and effects only while active."""
     from job_agent.service.automation import hold
     if deferred := hold('daily'):
         return deferred
-    with run_scope('daily') as run_id:
-        home=job_agent_home()
-        try:
-            with run_lock(home):
-                result=dict(started_at=datetime.now().astimezone().isoformat(),status='running',
-                            run_id=run_id,reason_code='running',current_step='startup',
-                            collection={},delivery={},notifications={})
-                started=False
-                try:
-                    previous=read_run('daily', home) or {}
-                    if previous.get('last_failure'):
-                        result['last_failure']=previous['last_failure']
-                    if previous.get('status') in {'failed','interrupted'}:
-                        result['last_failure']={k:previous[k] for k in ('run_id','reason_code','error_type','error_message','platform','stage','frames','finished_at') if k in previous}
-                    if previous.get('status')=='completed' and same_day(previous):
-                        return {**previous,'already_completed':True}
-                    save(home,result)
-                    started=True
-                    output=_daily_once(result=result,previous=previous,config=config,
-                        max_per_platform=max_per_platform,collect_fn=collect_fn,confirm_fn=confirm_fn,
-                        collection_page_limit=collection_page_limit,scheduled=scheduled)
-                    if output.get('status')=='failed':
-                        result['last_failure']={k:result[k] for k in ('run_id','reason_code','error_type','error_message','platform','stage','frames') if k in result}
-                        result['last_failure']['finished_at']=datetime.now().astimezone().isoformat()
-                    if output.get('disabled'):
-                        result.update(status='deferred',reason_code='daily_disabled')
-                        output.update(status='deferred',reason_code='daily_disabled',run_id=run_id)
-                    return output
-                except BaseException as error:
-                    step=result.get('current_step','startup')
-                    platform=step.split(':',1)[1] if ':' in step else 'all'
-                    details=report_error(error,platform=platform,stage=step.split(':',1)[0],config=config)
-                    result.update(details,status='terminated' if isinstance(error,Terminated) else 'interrupted' if isinstance(error,(KeyboardInterrupt,SystemExit)) else 'failed',error=details['error_type'])
-                    if not isinstance(error,Terminated):
-                        result['last_failure']={**details,'finished_at':datetime.now().astimezone().isoformat()}
-                    raise
-                finally:
-                    if started or result['status'] in {'failed','interrupted'}:
-                        result['finished_at']=datetime.now().astimezone().isoformat()
+    home=job_agent_home()
+    while True:
+        if scheduled:
+            wait_until_active(config or load_config(), reload=load_config if config is None else None)
+        with run_scope('daily') as run_id:
+            try:
+                with run_lock(home):
+                    if deferred := hold('daily'):
+                        return deferred
+                    current_config = config
+                    if scheduled:
+                        current_config = config or load_config()
+                        previous = read_run('daily', home) or {}
+                        if previous.get('status') == 'completed' and same_day(previous):
+                            return {**previous, 'already_completed': True}
+                        if not current_config.daily.enabled:
+                            return {'disabled': True, 'status': 'deferred', 'reason_code': 'daily_disabled'}
+                        if not active(current_config, time.time()):
+                            continue  # Release ownership before waiting for a changed window.
+                    result=dict(started_at=datetime.now().astimezone().isoformat(),status='running',
+                                run_id=run_id,reason_code='running',current_step='startup',
+                                collection={},delivery={},notifications={})
+                    started=False
+                    try:
+                        previous=read_run('daily', home) or {}
+                        if previous.get('last_failure'):
+                            result['last_failure']=previous['last_failure']
+                        if previous.get('status') in {'failed','interrupted'}:
+                            result['last_failure']={k:previous[k] for k in ('run_id','reason_code','error_type','error_message','platform','stage','frames','finished_at') if k in previous}
+                        if previous.get('status')=='completed' and same_day(previous):
+                            return {**previous,'already_completed':True}
                         save(home,result)
-        except DailyAlreadyRunning:
-            raise
-        except Exception as error:
-            report_error(error,stage='daily')
-            raise
+                        started=True
+                        output=_daily_once(result=result,previous=previous,config=current_config,
+                            max_per_platform=max_per_platform,collect_fn=collect_fn,confirm_fn=confirm_fn,
+                            collection_page_limit=collection_page_limit,scheduled=scheduled)
+                        if output.get('status')=='failed':
+                            result['last_failure']={k:result[k] for k in ('run_id','reason_code','error_type','error_message','platform','stage','frames') if k in result}
+                            result['last_failure']['finished_at']=datetime.now().astimezone().isoformat()
+                        if output.get('disabled'):
+                            result.update(status='deferred',reason_code='daily_disabled')
+                            output.update(status='deferred',reason_code='daily_disabled',run_id=run_id)
+                        return output
+                    except BaseException as error:
+                        step=result.get('current_step','startup')
+                        platform=step.split(':',1)[1] if ':' in step else 'all'
+                        details=report_error(error,platform=platform,stage=step.split(':',1)[0],config=config)
+                        result.update(details,status='terminated' if isinstance(error,Terminated) else 'interrupted' if isinstance(error,(KeyboardInterrupt,SystemExit)) else 'failed',error=details['error_type'])
+                        if not isinstance(error,Terminated):
+                            result['last_failure']={**details,'finished_at':datetime.now().astimezone().isoformat()}
+                        raise
+                    finally:
+                        if started or result['status'] in {'failed','interrupted'}:
+                            result['finished_at']=datetime.now().astimezone().isoformat()
+                            save(home,result)
+            except DailyAlreadyRunning:
+                raise
+            except Exception as error:
+                report_error(error,stage='daily')
+                raise
