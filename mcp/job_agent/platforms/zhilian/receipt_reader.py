@@ -26,6 +26,7 @@ def read_greeting(space, job, *, clock=time.time, sleep=time.sleep):
     page=space.new_page()
     try:
         page.goto(pages.CHAT_URL,wait_ms=10000)
+        pages.guard(page.evaluate(pages.STATE_JS))
         page.wait_for(pages.LIST)
         row = None
         for _ in range(32):
