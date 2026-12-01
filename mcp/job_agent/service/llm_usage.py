@@ -107,7 +107,7 @@ def claim_dispatch(ident, purpose, run_id, model):
     """Consume the persisted dispatch right exactly once, without schema changes."""
     with ledger() as db:
         return bool(db.execute(
-            "UPDATE calls SET status='dispatched' WHERE id=? AND purpose=? AND run_id=? "
+            "UPDATE calls SET status='dispatched' WHERE id=? AND purpose=? AND run_id IS ? "
             "AND model=? AND status='in_progress'", (ident, purpose, run_id, model)).rowcount)
 
 
