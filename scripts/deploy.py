@@ -117,14 +117,18 @@ def restore_database(source, destination):
         destination.unlink(missing_ok=True)
 
 
+class DailyBusy(RuntimeError):
+    """An active daily owns the lock; no service has been touched."""
+
+
 @contextmanager
-def exclusive(path):
+def exclusive(path, *, busy_error=RuntimeError):
     fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
     try:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise RuntimeError(f'Busy: {path.name}; stop writers and retry') from None
+            raise busy_error(f'Busy: {path.name}; stop writers and retry') from None
         yield fd
     finally:
         os.close(fd)
@@ -498,7 +502,7 @@ with deployment_migration() if SCHEMA_VERSION >= 7 else nullcontext():
     @contextmanager
     def transaction(self, kind, prepare=lambda: None):
         self.home.mkdir(parents=True, exist_ok=True, mode=0o700)
-        with exclusive(self.home/'deploy.lock'):
+        with exclusive(self.home/'deploy.lock'), exclusive(self.home/'daily.lock', busy_error=DailyBusy):
             self.validate()
             self.check_writers()
             prepare()
@@ -509,7 +513,6 @@ with deployment_migration() if SCHEMA_VERSION >= 7 else nullcontext():
             try:
                 self.stop()
                 stopped = True
-                locks.enter_context(exclusive(self.home/'daily.lock'))
                 locks.enter_context(exclusive(self.home/'jobs.sqlite3.collect.lock'))
                 self.monitor_fd = locks.enter_context(exclusive(self.home/'monitor-run.lock'))
                 backup_database(self.home/'jobs.sqlite3', backup/'jobs.sqlite3')
@@ -708,4 +711,8 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except DailyBusy:
+        print(json.dumps({'status': 'deferred', 'reason': 'daily_busy'}))
+        raise SystemExit(os.EX_TEMPFAIL)

@@ -12,7 +12,7 @@ OWNERS = ('auto-ops', 'codex-deep', 'user')
 TERMINAL = {'resolved', 'ignored'}
 PHASES = {'queued':'assigned', 'starting':'fixing', 'fixing':'fixing',
           'awaiting_pr':'pr_open', 'merging':'pr_open', 'merged':'pr_open',
-          'deploying':'pr_open', 'deployed':'deployed', 'verifying':'verifying', 'resolved':'resolved'}
+          'awaiting_deploy':'pr_open', 'deploying':'pr_open', 'deployed':'deployed', 'verifying':'verifying', 'resolved':'resolved'}
 
 
 def safe_run_id(value):
