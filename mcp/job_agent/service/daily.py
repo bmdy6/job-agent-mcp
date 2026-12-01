@@ -110,6 +110,7 @@ def delivery_checkpoint(store, result, config):
         from job_agent.service.delivery_report import today_success_counts, next_resume
         from job_agent.store.reporting import hourly_times
         report['today_success'] = today_success_counts(store)
+        report.update(receipt_context(store, config, report))
         report['next_resume_at'] = next_resume(config,report['delivery'],datetime.now().astimezone(),
             hourly_times=hourly_times(store.connection,report['delivery'],datetime.now().astimezone()))
         title, text = delivery_message(report)
@@ -129,6 +130,17 @@ NON_BLOCKING_COLLECTION_ERRORS = frozenset({'collection_timeout', 'daily_limit'}
 BUSY_COLLECTION_ERRORS = frozenset({'platform_busy'})
 
 
+def receipt_context(store, config, report):
+    from zoneinfo import ZoneInfo
+    from job_agent.store.reporting import receipt_counts, receipt_projection
+    when = datetime.now(ZoneInfo(config.engine.timezone))
+    batches = {token for values in report.get('batches', {}).values() for token in values}
+    projection = receipt_projection(store.connection, when, batches)
+    return dict(receipt_date=when.date().isoformat(), receipt_timezone=config.engine.timezone,
+                today_receipts=receipt_counts(store.connection, when, _projection=projection),
+                round_receipts=receipt_counts(store.connection, when, batch_ids=batches, _projection=projection))
+
+
 def delivery_message(report):
     from job_agent.service.delivery_report import render, next_resume
     if 'today_success' not in report or 'next_resume_at' not in report:
@@ -145,7 +157,9 @@ def delivery_message(report):
     if report.get('greeting_generation'):
         extra_lines.append('招呼语生成：' + '、'.join(f'{k} {v}' for k, v in sorted(report['greeting_generation'].items())))
     title, text = render(report.get('delivery', {}), state='failed' if report.get('errors') else report.get('status', 'completed'),
-                  today_success=report.get('today_success'), next_resume_at=report.get('next_resume_at'),
+                  today_success=report.get('today_success'), today_receipts=report.get('today_receipts'),
+                  round_receipts=report.get('round_receipts'), receipt_date=report.get('receipt_date'),
+                  receipt_timezone=report.get('receipt_timezone'), next_resume_at=report.get('next_resume_at'),
                   items=report.get('delivery_items', []), legacy_details=report.get('delivery_details', []),extra_lines=extra_lines,kind='每日投递')
     if report.get('followup'):
         section=report['followup']
@@ -416,6 +430,7 @@ def _daily_once(*, result, previous, config=None, max_per_platform=None, collect
                 from job_agent.service.delivery_report import today_success_counts, next_resume
                 from job_agent.store.reporting import hourly_times
                 result['today_success']=today_success_counts(store)
+                result.update(receipt_context(store, config, result))
                 hourly=hourly_times(store.connection,result.get('delivery',{}),datetime.now().astimezone())
                 result['next_resume_at']=next_resume(config,result.get('delivery',{}),datetime.now().astimezone(),hourly_times=hourly)
                 if config.daily.deliver_enabled and config.notify.delivery_summary:

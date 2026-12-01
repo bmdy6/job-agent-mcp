@@ -93,7 +93,7 @@ def short_reason(code):
     return reason_label(code).split('，')[0]
 
 
-def status_title(state, errors, pending, next_resume_at, dry_run, today_success, kind='投递'):
+def status_title(state, errors, pending, next_resume_at, dry_run, today_success, kind='投递', today_receipts=None):
     # Title marks differ from the ✅/⚠️/❌ detail marks so rows stay countable.
     if dry_run:
         head='🧪 模拟（未投递）'
@@ -109,6 +109,9 @@ def status_title(state, errors, pending, next_resume_at, dry_run, today_success,
             head=f'🕒 推迟，{when:%H:%M} 自动继续' if when.date()==now.date() else f'🕒 推迟到 {when:%m-%d %H:%M} 继续'
     else:
         head='🟢 完成'
+    if kind == '每日投递':
+        total = '、'.join(f'{PLATFORM_LABELS.get(p, p)} '+(f"招呼 {v['greeting_confirmed']}" if v['action_id']=='greeting' else f"申请 {v['application_confirmed']}") for p,v in today_receipts.items()) if today_receipts is not None else '未记录'
+        return f'📮 {kind} {head}｜今日累计 '+(total or '无已记录动作')
     total='、'.join(f'{PLATFORM_LABELS.get(p,"其他平台")} {n}' for p,n in (today_success or {}).items())
     return f'📮 {kind} {head}｜今日成功 '+(total or ('0' if today_success is not None else '未记录'))
 
@@ -117,12 +120,31 @@ def status_title(state, errors, pending, next_resume_at, dry_run, today_success,
 SUCCESS_MEANING = {'boss':'沟通回执，不等于简历送达', 'liepin':'正式简历回执', '51job':'指定附件回执已确认，未发送招呼语'}
 
 
-def render(stats, *, state='completed', today_success=None, next_resume_at=None, items=(), legacy_details=(), dry_run=False, extra_lines=(), kind='投递'):
+def receipt_labels(counts):
+    labels = []
+    for platform, item in (counts or {}).items():
+        label = PLATFORM_LABELS.get(platform, '其他平台')
+        if item['action_id'] == 'greeting':
+            labels.append(f"{label} 招呼已确认 {item['greeting_confirmed']}（不代表申请或简历送达），结果不明 {item['uncertain']}")
+        else:
+            text = (f"{label} 正式申请已确认 {item['application_confirmed']}，完整回执 {item['complete_receipts']}，"
+                    f"申请已确认但完整回执不明 {item['partial']}，申请结果不明 {item['uncertain']}")
+            from job_agent.platforms.spec import spec_for
+            spec = spec_for(platform)
+            if spec.supports_application_receipt:
+                text += f"，招呼已确认 {item['greeting_confirmed']}"
+            if spec.requires_attachment_for_resume:
+                text += f"，指定附件已确认 {item['attachment_confirmed']}"
+            labels.append(text)
+    return labels or ['无已记录动作']
+
+
+def render(stats, *, state='completed', today_success=None, next_resume_at=None, items=(), legacy_details=(), dry_run=False, extra_lines=(), kind='投递', today_receipts=None, round_receipts=None, receipt_date=None, receipt_timezone=None):
     pending=sum(s.get('pending',0) for s in stats.values())
     errors=state in {'failed','interrupted'} or any(s.get('execution_error') or s.get('failed') for s in stats.values())
     if not errors and not pending and any(s.get('unverified',0) for s in stats.values()):
         state='unverified'
-    title=status_title(state, errors, pending, next_resume_at, dry_run, today_success, kind)
+    title=status_title(state, errors, pending, next_resume_at, dry_run, today_success, kind, today_receipts)
     rows=[];empty=[]
     for p,s in stats.items():
         label=PLATFORM_LABELS.get(p,'其他平台')
@@ -146,6 +168,14 @@ def render(stats, *, state='completed', today_success=None, next_resume_at=None,
         notes=list(dict.fromkeys(notes))[:2]
         rows.append([label,s.get('sent',0),s.get('unverified',0),s.get('skipped',0),s.get('pending',0),'、'.join(notes)])
     lines=[]
+    if kind == '每日投递':
+        date = ' '.join(str(v) for v in (receipt_date, receipt_timezone) if v)
+        lines.append('今日累计'+(f'（{date}）' if date else '')+'：'+('；'.join(receipt_labels(today_receipts)) if today_receipts is not None else '未记录'))
+        lines.append('本轮：'+('；'.join(receipt_labels(round_receipts)) if round_receipts is not None else '未记录'))
+        lines.append('本轮状态（成功列为完整回执，不等于正式申请数）：')
+    if kind == '每日投递' and today_receipts is None and today_success:
+        lines.append('旧版今日成功（平台原有回执口径，申请拆分未知）：' +
+                     '、'.join(f'{PLATFORM_LABELS.get(p,p)} {n}' for p,n in today_success.items()))
     if rows:
         lines.extend(table(['平台','成功','不明','跳过','待续','说明'],rows,numeric={1,2,3,4}))
     if empty:lines.append('本轮无动作：'+'、'.join(empty))

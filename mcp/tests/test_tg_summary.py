@@ -24,7 +24,9 @@ class TelegramSummaryTests(unittest.TestCase):
                               '⚠️ 某公司｜开发｜15K｜苏州 — 不明：回执未知','❌ 某公司｜开发｜15K｜苏州 — 失败：未登录'])
         title,text=delivery_message(report)
         self.assertIn('推迟到 11-28 09:00',title)
-        self.assertIn('今日成功 BOSS 25、智联 7',title)
+        self.assertIn('今日累计 未记录',title)
+        self.assertIn('本轮：未记录',text)
+        self.assertNotIn('今日成功',title)
         self.assertRegex(text,r'BOSS +15 +0 +15 +52 本小时额度已用完 32、不在投递时段 20')
         self.assertRegex(text,r'智联 +0 +1 +0 +48 今日额度已用完 48')
         self.assertIn('口径：BOSS 成功＝沟通回执',text)
@@ -125,7 +127,8 @@ class TelegramSummaryTests(unittest.TestCase):
                 return db
             with patch.dict(os.environ,JOB_AGENT_HOME=tmp),patch('job_agent.store.reporting.sqlite3.connect',side_effect=readonly):
                 title,text=delivery_message(report)
-            self.assertIn('今日成功 BOSS 1',title)
+            self.assertIn('今日累计 未记录',title)
+            self.assertIn('本轮：未记录',text)
             self.assertEqual(json.dumps(report),before)
 
     def test_zero_platform_holds_stay_in_the_single_collapsed_line(self):
