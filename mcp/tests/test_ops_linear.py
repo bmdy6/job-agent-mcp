@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 from job_agent.config.ops import LinearSync
 from job_agent.ops.check import problem
 from job_agent.ops.controller import Controller
+from job_agent.ops.github import GitHubRemoteError
 from job_agent.ops.linear import sync
 from job_agent.ops.linear_mcp import CodexMCP, Linear
 import test_auto_ops as baseline
@@ -97,7 +98,7 @@ class LinearTests(unittest.TestCase):
                 self.config.ops.auto_fix = True
                 controller = self.control()
                 item = self.item(controller, reason)
-                getattr(controller.github, failure).side_effect = TimeoutError('github failed')
+                getattr(controller.github, failure).side_effect = GitHubRemoteError('transport')
                 with patch('job_agent.ops.linear.Linear') as client:
                     client.return_value.find.return_value = None
                     client.return_value.create.return_value = COMMENT

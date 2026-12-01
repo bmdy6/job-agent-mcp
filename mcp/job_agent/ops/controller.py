@@ -16,7 +16,7 @@ import uuid
 from zoneinfo import ZoneInfo
 from job_agent.ops.invocation import fixer_command
 from job_agent.ops.check import collect, render, read_json, epoch, problem
-from job_agent.ops.github import GitHub, merge_gate, same_repository, stale_base, trusted
+from job_agent.ops.github import GitHub, merge_gate, same_repository, stale_base, GitHubCommandError, GitHubRemoteError
 from job_agent.store import ops as journal
 from job_agent.ops import incidents
 from job_agent.platforms.spec import PLATFORM_LABELS
@@ -165,6 +165,7 @@ class Controller:
         self._log_dirty=True
         self.data=state(store)
         self.verified_issues={}
+        self.pass_errors=[]
         for item in self.data.get('items',{}).values():
             if 'owner' not in item:
                 item['owner']='codex-deep' if item.get('failed_repairs',0)>=2 or item.get('phase') in ('held','held_running','halted') else 'auto-ops'
@@ -305,14 +306,32 @@ class Controller:
             self.notify('user:'+key, body, title=title)
         self.persist()
 
+    def begin_pass(self):
+        self.pass_errors=[]
+        self.data.pop('remote_errors', None)
+        for item in self.data['items'].values():
+            item.pop('remote_error', None)
+
+    def pass_result(self):
+        held=sum(i.get('phase') in ('held','merging','deploying','issue_pending')
+                 for i in self.data['items'].values())
+        return dict(status='partial' if self.pass_errors else ('held' if held else 'completed'),
+                    held=held, failed=len(self.pass_errors), errors=self.pass_errors[:20])
+
     @contextmanager
     def remote_step(self, stage, item=None):
-        """Persist uncertain intents; a remote failure must not starve other work."""
+        """Isolate only adapter-classified remote faults; local bugs still propagate."""
         try:
             yield
-        except (subprocess.SubprocessError, OSError, ValueError) as error:
+        except (GitHubCommandError, GitHubRemoteError) as error:
+            detail={'stage': stage, 'type': type(error).__name__}
+            if isinstance(error, GitHubCommandError):
+                detail.update(method=error.method, resource=error.resource, http_status=error.http_status)
+            logging.getLogger(__name__).warning('ops remote unavailable stage=%s error_type=%s method=%s resource=%s http_status=%s',
+                stage,detail['type'],detail.get('method','unknown'),detail.get('resource','unknown'),detail.get('http_status','unknown'))
+            self.pass_errors.append(detail)
             target = item if item is not None else self.data.setdefault('remote_errors', {})
-            target['remote_error'] = {'stage': stage, 'type': type(error).__name__}
+            target['remote_error'] = detail
             if item is not None:
                 self.verified_issues.pop(item.get('finding', {}).get('fingerprint'), None)
             self.persist()
@@ -325,7 +344,7 @@ class Controller:
         if create or reconcile_only or any(item.get('issue') for _,item in items):
             actor_id=self.github.api('/user').get('id')
             if type(actor_id) is not int or actor_id<1:
-                raise ValueError('GitHub actor identity unavailable')
+                raise GitHubRemoteError('actor_identity_unavailable')
             for issue in self.github.issues():
                 fp=self.issue_fingerprint(issue,repository,actor_id)
                 if fp: by_fp.setdefault(fp,[]).append(issue)
@@ -361,7 +380,9 @@ class Controller:
                 if item['phase'] not in ('queued','issue_pending','halted','held'): continue
                 if not create and not existing: continue
                 if len(existing)>1:
-                    item['phase']='held'; self.notify('duplicate:'+fp,'发现重复运维 Issue，需要人工合并。'); continue
+                    item['phase']='held'
+                    if not reconcile_only: self.notify('duplicate:'+fp,'发现重复运维 Issue，需要人工合并。')
+                    continue
                 if existing:
                     issue=existing[0]
                     self.bind_issue(fp,item,issue['number'])
@@ -663,12 +684,6 @@ class Controller:
                 evidence=self.evidence(candidate)
                 pr=candidate
             if pr is None: continue
-            pending=receipts.get(key, {}).get('branch_update')
-            if pending:
-                if (not trusted(pr, options) or pr['head']['sha']==pending['head']
-                        or pr['base']['sha']!=pending['target']): continue
-                receipts[key].pop('branch_update')
-                self.persist()
             # Reuse all existing trust/path/size policy before executing PR tests.
             _, reason=merge_gate(pr, evidence, options)
             timer_prefix=options.repository.casefold()+':'+key+':'
@@ -683,10 +698,6 @@ class Controller:
             self.persist()
             if reason=='untrusted_or_stale_pr' and stale_base(pr, evidence[-1], options):
                 if self.local_pr_owned_elsewhere(pr['number']): continue
-                receipt=receipts.setdefault(key, {'repository':options.repository, 'rounds':0})
-                receipt['branch_update'] = dict(head=pr['head']['sha'], base=pr['base']['sha'],
-                    target=evidence[-1], gate=reason)
-                self.persist()
                 try: self.github.update_branch(pr)
                 except Exception as error:
                     self.notify('update-branch:'+str(pr['number'])+':'+evidence[-1],
@@ -865,27 +876,99 @@ class Controller:
                             ('starting','fixing','held_running','merging','awaiting_deploy','deploying')
                             for other in self.data['items'].values()))
 
+    def merge_provenance(self, item, phase):
+        """A pinned PR alone is not evidence that a merge was ever authorized."""
+        intent=item.get('mutation_intent')
+        repository=self.config.ops.repository
+        if intent:
+            if (intent.get('action') != 'merge' or intent.get('pr') != item.get('pr')
+                    or intent.get('head') != item.get('head') or intent.get('gate') != 'ready'
+                    or not same_repository(intent.get('repository'), repository)):
+                return None
+            return intent.get('base')
+        # Legacy controllers persisted the gate/head before entering merging;
+        # after interruption the mutation-unknown receipt is the durable witness.
+        marker='mutation-unknown:'+str(item.get('pr'))
+        legacy=phase == 'merging' or any(marker in i.get('sources', {})
+                    and i.get('finding',{}).get('stage') == 'mutation-unknown'
+                    and i.get('finding',{}).get('reason_code') == 'worker_unknown'
+                    for i in self.data['items'].values())
+        receipt=self.local_receipt(item.get('pr'))
+        if legacy and item.get('gate') == 'ready' and receipt.get('head') == item.get('head'):
+            return receipt.get('base')
+        return None
+
+    def release_evidence(self, sha, main):
+        """Adopt only the current immutable runtime with a successful deployment receipt.
+
+        This also recognizes manual deploy.py releases, without synthesizing health
+        from the absence of errors or trusting an old controller-only receipt.
+        """
+        evidence=journal.successful_current_deployment(self.home)
+        if evidence is None: return None
+        revision=evidence['sha']
+        repo=Path(self.config.ops.repo_path).expanduser()
+        def git(*args):
+            return subprocess.run(['git', *args], cwd=repo, text=True, capture_output=True,
+                                  timeout=30, check=True).stdout.strip()
+        origin=git('remote','get-url','origin')
+        identity=re.fullmatch(r'(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([^/]+/[^/]+?)(?:\.git)?',origin)
+        if not identity or not same_repository(identity[1], self.config.ops.repository): return None
+        try:
+            git('merge-base','--is-ancestor',sha,revision)
+            git('merge-base','--is-ancestor',revision,main)
+        except subprocess.CalledProcessError:
+            return None  # Missing objects or non-ancestry cannot establish a release.
+        return evidence
+
+    def reconcile_release(self, item, sha, *, uncertain=False):
+        ref=self.github.api('git/ref/heads/main')
+        main=ref.get('object',{}).get('sha') if isinstance(ref,dict) else None
+        if not re.fullmatch('[a-f0-9]{40}',main or ''):
+            raise GitHubRemoteError('invalid_main_ref')
+        evidence=self.release_evidence(sha, main)
+        if evidence:
+            self.data['last_deployment']=evidence
+            item.update(phase='verifying', deployed_at=evidence['deployed_at'],
+                        verify_at=evidence['deployed_at']+self.config.ops.verify_after_seconds,
+                        released_sha=evidence['sha'], reconciliation='healthy_release_adopted')
+        elif uncertain or main != sha:
+            item.update(phase='held', reconciliation='release_verification_required')
+        else:
+            item.update(phase='awaiting_deploy', reconciliation='merge_confirmed')
+        self.persist()
+
     def reconcile_mutation(self, fp, item):
-        # No remote mutation here. An open PR, 404 or network failure cannot
-        # prove a previous PUT/POST did not reach GitHub.
-        phase = item['phase']
-        if phase == 'merging': item['phase'] = 'held'
-        intent = item.get('mutation_intent', {})
+        phase=item['phase']
+        intent=item.get('mutation_intent', {})
         if phase == 'deploying' or intent.get('action') == 'deploy' or item.get('merge_sha'):
-            item['mutation_intent'] = {**intent, 'action': 'deploy'}
-            item['phase'] = 'held'
+            if phase == 'deploying':
+                item['mutation_intent']={**intent,'action':'deploy'}
+            item['phase']='held'
+            sha=item.get('merge_sha')
+            confirmed=item.get('confirmed_merge',{})
+            deploy_intent=(intent.get('action') == 'deploy' and intent.get('sha') == sha
+                    and intent.get('pr') == item.get('pr')
+                    and same_repository(intent.get('repository'), self.config.ops.repository))
+            known_merge=(confirmed.get('sha') == sha and confirmed.get('pr') == item.get('pr')
+                    and confirmed.get('head') == item.get('head')
+                    and same_repository(confirmed.get('repository'), self.config.ops.repository))
+            if (self.issue_verified(fp,item) and re.fullmatch('[a-f0-9]{40}', sha or '')
+                    and (deploy_intent or known_merge)):
+                self.reconcile_release(item,sha,uncertain=True)
             return
+        base=self.merge_provenance(item,phase)
+        if phase == 'merging': item['phase']='held'
+        item['reconciliation']='merge_evidence_required'
         number, head = item.get('pr'), item.get('head')
         identity = item.get('pr_identity', {})
         repository = self.config.ops.repository
-        if (not self.issue_verified(fp, item) or type(number) is not int
+        if (not re.fullmatch('[a-f0-9]{40}', base or '')
+                or not self.issue_verified(fp, item) or type(number) is not int
                 or not re.fullmatch('[a-f0-9]{40}', head or '')
                 or identity.get('number') != number
                 or not same_repository(identity.get('repository'), repository)
                 or not same_repository(item.get('pr_repository'), repository)):
-            return
-        if intent and (intent.get('action') != 'merge' or intent.get('pr') != number
-                or intent.get('head') != head or not same_repository(intent.get('repository'), repository)):
             return
         pr = self.github.pr(number)
         if (pr.get('number') != number or pr.get('head', {}).get('sha') != head
@@ -897,22 +980,29 @@ class Controller:
                 or not re.search(r'(?i)\b(?:closes|fixes|resolves)\s+#'+str(item['issue'])+r'\b', pr.get('body') or '')):
             return
         sha = pr.get('merge_commit_sha')
-        if pr.get('merged') is True and re.fullmatch('[a-f0-9]{40}', sha or ''):
-            item['phase'] = 'awaiting_deploy'
-            self.record_merge(item, sha, self.at)
-        elif phase == 'merging':
-            item['phase'] = 'held'
+        if pr.get('merged') is not True or not re.fullmatch('[a-f0-9]{40}', sha or ''): return
+        ancestry=self.github.api(f'compare/{base}...{sha}')
+        if (not isinstance(ancestry,dict) or ancestry.get('status') not in ('ahead','identical')
+                or ancestry.get('merge_base_commit',{}).get('sha') != base): return
+        item['confirmed_merge']=dict(repository=repository,pr=number,head=head,base=base,sha=sha)
+        self.record_merge(item, sha, self.at)
+        self.reconcile_release(item,sha)
 
     def reconcile_uncertain(self, at):
         """Caller holds controller lock. Only GETs; never launch, merge or deploy."""
         self.at = at
+        self.begin_pass()
+        before={fp:i.get('phase') for fp,i in self.data['items'].items()}
         with self.remote_step('reconcile_issues'):
             self.assign_issues(create=False, reconcile_only=True)
         for fp, item in list(self.data['items'].items()):
             if item['phase'] in ('held', 'merging', 'deploying'):
                 with self.remote_step('reconcile_pr', item):
                     self.reconcile_mutation(fp, item)
+        self.data['last_remote_pass']=self.pass_result()
         self.persist()
+        return {**self.pass_result(), 'advanced':sum(i.get('phase') != before.get(fp) and i.get('phase') != 'held'
+                    for fp,i in self.data['items'].items())}
 
     def poll_prs(self,at):
         self.at=at
@@ -927,7 +1017,8 @@ class Controller:
                 phase=item['phase']
                 if item.get('owner')=='user' or not self.issue_verified(fp,item): continue
                 if phase == 'awaiting_deploy':
-                    if self.deployment_writers_idle(item):
+                    self.reconcile_release(item,item['merge_sha'])
+                    if item['phase'] == 'awaiting_deploy' and self.deployment_writers_idle(item):
                         self.perform_deploy(item, item['merge_sha'], at)
                     continue
                 if phase in ('merging','deploying','held'):
@@ -1166,6 +1257,7 @@ class Controller:
         self.persist()
 
     def tick(self,at,report=None):
+        self.begin_pass()
         self.at=at
         self.circuit_breaker(at)
         self.retry_suspensions()
@@ -1197,6 +1289,7 @@ class Controller:
             if self.config.ops.auto_fix:
                 self.start_queue(at,deep=True)
                 self.start_queue(at)
+            self.data['last_remote_pass']=self.pass_result()
             self.persist()
         finally:
             if self.config.ops.enabled and self.config.ops.linear.enabled:
@@ -1241,4 +1334,4 @@ def _poll(store,config,home,at,*,controller=None):
     if report is None:
         report=store.latest_run('ops_check')
     control.tick(at,report)
-    return {'status':'completed','items':len(control.data['items'])}
+    return {**control.pass_result(), 'items':len(control.data['items'])}

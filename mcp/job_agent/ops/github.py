@@ -10,6 +10,10 @@ import time
 from job_agent.ops.review import important, latest as review_latest, policy_id
 
 
+class GitHubRemoteError(RuntimeError):
+    """Transport or malformed remote evidence, without private response text."""
+
+
 class GitHubCommandError(subprocess.CalledProcessError):
     """Only bounded metadata is exposed to the ops CLI."""
 
@@ -48,7 +52,15 @@ class GitHub:
                 if method!='GET' or data is not None or not eof or attempt==2:
                     raise GitHubCommandError(error,method,endpoint) from None
                 time.sleep(attempt+1)
-        value=json.loads(result.stdout)
+            except (OSError, subprocess.TimeoutExpired) as error:
+                raise GitHubRemoteError(type(error).__name__) from None
+        try:
+            value=json.loads(result.stdout)
+        except (ValueError, TypeError):
+            raise GitHubRemoteError('invalid_json') from None
+        if not isinstance(value,(dict,list)) or (pages and (not isinstance(value,list)
+                or any(not isinstance(page,list) for page in value))):
+            raise GitHubRemoteError('invalid_shape')
         return [v for page in value for v in page] if pages else value
 
     def issues(self):
@@ -105,10 +117,10 @@ class GitHub:
     def evidence(self, pr, *, local=False):
         n=pr['number']; sha=pr['head']['sha']
         files=self.api(f'pulls/{n}/files?per_page=100',pages=True)
-        if len(files)!=pr.get('changed_files'): raise ValueError('Incomplete changed-file evidence')
+        if len(files)!=pr.get('changed_files'): raise GitHubRemoteError('incomplete_files')
         checks={'total_count':0,'check_runs':[]} if local else self.api(f'commits/{sha}/check-runs?per_page=100')
         if checks.get('total_count',0)>len(checks.get('check_runs',[])):
-            raise ValueError('Incomplete checks; human review required')
+            raise GitHubRemoteError('incomplete_checks')
         comments=self.api(f'issues/{n}/comments?per_page=100',pages=True)
         reviews=self.api(f'pulls/{n}/reviews?per_page=100',pages=True)
         statuses=self.api(f'commits/{sha}/status')
