@@ -276,6 +276,70 @@ class OpsTests(unittest.TestCase):
         self.assertTrue(any(i.get('owner')=='codex-deep' for i in again.data['items'].values()))
         self.assertFalse(self.store.notifications())
 
+    def test_paused_verification_only_yields_to_independent_platforms(self):
+        gh=Mock()
+        gh.api.return_value={'id':18}
+        fixer=Mock(return_value=123)
+        self.config.ops.fixer.max_concurrent=1
+        self.config.ops.fixer.max_daily=1
+        c=Controller(self.store,self.config,self.home,github=gh,fixer=fixer)
+        findings=[problem(platform,reason,'mcp/job_agent/service/daily.py') for platform,reason in (
+            ('zhilian','precheck_error'),('zhilian','page_structure'),('all','page_structure'),
+            ('boss','page_structure'),('nowcoder','page_structure'))]
+        gh.issues.return_value=[issue_fixture(number,f['fingerprint'])
+                                for number,f in enumerate(findings,1)]
+        c.discover({'run_id':'fixture','problems':findings},AT)
+        for number,f in enumerate(findings,1):
+            c.data['items'][f['fingerprint']]['issue']=number
+        c.assign_issues(create=False)
+        blocked,same,shared,independent,later=[c.data['items'][f['fingerprint']] for f in findings]
+        blocked.update(phase='verifying',deployed_at=AT-600,verify_at=AT+1)
+        c.start_queue(AT)
+        fixer.assert_not_called()  # Active verification still holds the slot.
+        self.store.pause_platform('zhilian','ops_deep_suspended')
+        c.start_queue(AT)
+        fixer.assert_not_called()  # The original observation period is protected.
+        blocked['uncertain_workers']=[{'task':'unconfirmed-worker'}]
+        c.start_queue(AT+1)
+        fixer.assert_not_called()
+        blocked.pop('uncertain_workers')
+        c.verify(AT+1)
+        c.start_queue(AT+1)
+        fixer.assert_called_once()
+        self.assertEqual(blocked['phase'],'verifying')
+        self.assertEqual((same['phase'],shared['phase']),('queued','queued'))
+        self.assertEqual((independent['phase'],later['phase']),('fixing','queued'))
+        self.config.ops.fixer.max_daily=2
+        c.start_queue(AT+2)
+        fixer.assert_called_once()  # A real worker still fills the slot.
+        self.config.ops.fixer.max_daily=1
+        c.fail(independent,AT+2,'test')
+        c.start_queue(AT+2)
+        fixer.assert_called_once()  # Yielding the slot did not restore the daily budget.
+
+    def test_deep_worker_can_yield_past_paused_verification_but_not_an_active_deploy(self):
+        gh=Mock()
+        gh.api.return_value={'id':18}
+        fixer=Mock(return_value=123)
+        self.config.ops.deep_fixer.max_concurrent=1
+        c=Controller(self.store,self.config,self.home,github=gh,fixer=fixer)
+        findings=[problem(platform,'page_structure','mcp/job_agent/service/daily.py')
+                  for platform in ('zhilian','boss')]
+        gh.issues.return_value=[issue_fixture(number,f['fingerprint'])
+                                for number,f in enumerate(findings,1)]
+        c.discover({'run_id':'fixture','problems':findings},AT)
+        old,new=[c.data['items'][f['fingerprint']] for f in findings]
+        old.update(phase='deploying',issue=1,deployed_at=AT-600,verify_at=AT)
+        new.update(owner='codex-deep',issue=2)
+        c.assign_issues(create=False)
+        self.store.pause_platform('zhilian','ops_deep_suspended')
+        c.start_queue(AT,deep=True)
+        fixer.assert_not_called()
+        old['phase']='verifying'
+        c.start_queue(AT,deep=True)
+        fixer.assert_called_once()
+        self.assertEqual((old['phase'],new['phase']),('verifying','fixing'))
+
     def test_issue_dedup_and_ambiguous_create_held(self):
         gh=Mock(); gh.prs.return_value=[]; gh.api.return_value={'id':18}
         f=problem('boss','receipt_unknown','mcp/job_agent/service/daily.py')
