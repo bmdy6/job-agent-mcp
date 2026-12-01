@@ -6,6 +6,7 @@ import subprocess
 import sys
 from job_agent.config import job_agent_home, load_config
 from job_agent.collect.runtime import select_platforms
+from job_agent.collect.runner import DetailBudget
 from job_agent.store import Store
 from job_agent.store.collection import CollectionRepository
 
@@ -56,7 +57,8 @@ def check_collection(platforms=None):
     if paused:
         messages.append('Collection paused: ' + ', '.join(paused))
     return {**state, 'ok': not messages, 'messages': messages, 'platforms': selected,
-            'requested_platforms': requested, 'disabled_platforms': disabled}
+            'requested_platforms': requested, 'disabled_platforms': disabled,
+            'detail_budgets': {p: DetailBudget.limits(config.collect, p) for p in selected}}
 
 
 def start_collection(platforms=None):
