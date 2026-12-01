@@ -14,7 +14,8 @@ def runtime_identity():
 
     revision = 'unknown'
     dirty = 'unknown'
-    source = Path(__file__).resolve().parents[2]
+    module_path = Path(__file__).resolve()
+    source = module_path.parents[2]
     # A wheel has no checkout marker. Do not inspect an enclosing application's Git.
     if (source / '.git').exists() and (source / 'mcp/pyproject.toml').is_file():
         try:
@@ -28,11 +29,13 @@ def runtime_identity():
             revision, dirty = 'unknown', 'unknown'
     else:
         try:
-            direct = json.loads(distribution('job-agent-mcp').read_text('direct_url.json') or '{}')
-            vcs = direct.get('vcs_info', {})
-            if vcs.get('vcs') == 'git':
-                revision = vcs.get('commit_id', 'unknown')
-        except (PackageNotFoundError, ValueError, TypeError, AttributeError):
+            dist = distribution('job-agent-mcp')
+            if Path(dist.locate_file('job_agent/__init__.py')).resolve() == module_path:
+                direct = json.loads(dist.read_text('direct_url.json') or '{}')
+                vcs = direct.get('vcs_info', {})
+                if vcs.get('vcs') == 'git':
+                    revision = vcs.get('commit_id', 'unknown')
+        except (PackageNotFoundError, OSError, ValueError, TypeError, AttributeError):
             pass
     if not isinstance(revision, str) or not re.fullmatch(r'[0-9a-f]{40,64}', revision):
         revision = 'unknown'
