@@ -39,6 +39,7 @@ _GROUPS = (
         'not_due': '尚未到执行时间', 'already_running': '任务已运行',
         'budget_exhausted': '本轮预算用尽', 'collection_timeout': '采集截止，已保存岗位保留',
         'not_started': '适配器确认没有开始动作', 'freshness_unknown': '岗位新鲜度未知',
+        'agency_identity_unverified': '猎头/代招双身份尚未核验',
         'legacy_filtered': '旧版预筛记录', 'duplicate_company': '重复公司',
         'company_duplicate': '重复公司', 'terminated': '运行收到终止信号', 'stopped': '运行主动停止',
         'automation_paused': '自动化已暂停', 'automation_only_reply': '仅监听模式',
@@ -66,7 +67,7 @@ _GROUPS = (
         'application_confirmed_attachment_unknown': '申请已确认，附件回执未知',
     }),
 )
-NON_ALERT_CODES = frozenset({'collection_timeout', 'daily_limit', 'not_started', 'terminated'})
+NON_ALERT_CODES = frozenset({'collection_timeout', 'daily_limit', 'not_started', 'agency_identity_unverified', 'terminated'})
 NON_BLOCKING_COLLECTION_ERRORS = frozenset({'collection_timeout', 'daily_limit'})
 
 

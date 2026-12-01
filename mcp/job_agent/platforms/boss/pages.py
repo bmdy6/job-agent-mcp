@@ -19,6 +19,10 @@ class NotStarted(PlatformStateError):
     code = "not_started"
 
 
+class AgencyIdentityUnverified(NotStarted):
+    code = 'agency_identity_unverified'
+
+
 class LoginRequired(PlatformStateError):
     code = "login_required"
 
@@ -430,7 +434,8 @@ SCROLL_JS = r'''(() => { /* collect.scroll */ const rows=document.querySelectorA
 
 JOB_IDENTITY_JS = """() => { /* boss.identity */
  return {title:document.querySelector('.job-banner h1')?.innerText.trim(),
- company:[...document.querySelectorAll('.company-info a')].map(e=>e.innerText.trim()).find(Boolean)};
+ company:[...document.querySelectorAll('.company-info a')].map(e=>e.innerText.trim()).find(Boolean),
+ agency:!!document.querySelector('.job-banner .job-medium-icon[alt="猎头职位"], .job-banner .job-medium-icon[alt="代招职位"]')};
 }"""
 CHAT_IDENTITY_JS = """() => { /* boss.chat_identity */
  const selected=document.querySelector('.friend-content.selected');

@@ -1,4 +1,5 @@
 import sys
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -167,6 +168,18 @@ class EngineTest(unittest.TestCase):
         first, second = self.store.records()[:2]
         self.assertEqual((first.status, first.reason), (Status.SKIPPED, Reason.NOT_STARTED))
         self.assertNotEqual(second.status, Status.PENDING)
+
+    def test_agency_refusal_has_durable_distinct_reason_and_continues_batch(self):
+        from unittest.mock import patch
+        from job_agent.platforms.boss.pages import AgencyIdentityUnverified
+        self.engine.enqueue(self.jobs(2))
+        with patch.object(self.adapter,'send_greeting',side_effect=[AgencyIdentityUnverified('agency'),None]):
+            self.engine.run()
+        first,second=self.store.records()
+        self.assertEqual((first.status,first.reason),(Status.SKIPPED,Reason.AGENCY_IDENTITY_UNVERIFIED))
+        self.assertEqual(second.status,Status.SENT)
+        self.assertIn('agency_identity',json.loads(first.error_detail))
+        self.assertEqual(len(self.store.attempt_times('boss')),2)
 
     def test_effect_exception_blocks_and_closes(self):
         from unittest.mock import patch

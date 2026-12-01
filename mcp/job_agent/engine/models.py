@@ -57,6 +57,7 @@ class Reason(str, Enum):
     APPLICATION_CONFIRMED = 'application_confirmed_greeting_unknown'  # Original application proven; full greeting not yet verified.
     EFFECT_ERROR = 'effect_error'  # Exception after the effect boundary; outcome uncertain.
     NOT_STARTED = 'not_started'  # Adapter refused before any click; nothing was sent.
+    AGENCY_IDENTITY_UNVERIFIED = 'agency_identity_unverified'
 
 
 @dataclass(frozen=True)
