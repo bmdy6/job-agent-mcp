@@ -3,6 +3,8 @@
 Only this explicit daily opt-in can confirm a batch without an interactive preview.
 The run lock covers selection and effects. Reports survive interrupted processes.
 """
+from job_agent.notification_topics import classify
+from job_agent.lifecycle import Terminated
 from job_agent.observability import run_scope, current_run_id, report_error
 import logging
 from collections import Counter
@@ -19,7 +21,7 @@ from job_agent.engine.models import PLATFORMS, Status, Reason
 from job_agent.engine.resume_contract import resume_block_reason
 from job_agent.platforms.spec import spec_for
 from job_agent.store import SQLiteDeliveryStore
-from job_agent.service.deliver import preview, confirm, DETAIL_MARK, generation_summary
+from job_agent.service.deliver import preview, confirm, generation_summary
 
 
 class DailyAlreadyRunning(RuntimeError):
@@ -45,7 +47,7 @@ def send(config, title, text):
     if not config.notify.enabled:
         return []
     return [name for name,channel in config.notify.channels.items()
-            if channel.enabled and send_one(channel,title,text,durable=False)['success']]
+            if channel.enabled and send_one(channel,title,text,durable=False,topic=classify('daily',title,text),notify_settings=config.notify)['success']]
 
 
 def save(home, result):
@@ -62,7 +64,7 @@ def queue_summary(store, result, config, title, text, *, topic=None):
     # Freeze the originating run ID; a later heartbeat must not relabel the message.
     text += '\n\n运行编号：'+ident[:8]
     items = [dict(key='daily:'+ident+':'+digest(topic or (title,text))+':'+channel,
-                  channel=channel,title=title,text=text) for channel in notification_channels(config)]
+                  channel=channel,title=title,text=text,topic=('delivery_summary' if topic=='delivery' else classify('daily',title,text))) for channel in notification_channels(config)]
     return store.save_daily_report(result, items)
 
 
@@ -229,7 +231,7 @@ def _daily_once(*, result, previous, config=None, max_per_platform=None, collect
                         result.update(deferred)
                         return result
                     result['collection_complete']=not (result['collection'].get('busy') or result['collection'].get('stopped') or any(
-                        s.get('error') and s['error'] not in NON_BLOCKING_COLLECTION_ERRORS for s in result['collection'].get('platforms',{}).values()))
+                        s.get('budget_exhausted') or s.get('lists_deferred') or (s.get('error') and s['error'] not in NON_BLOCKING_COLLECTION_ERRORS) for s in result['collection'].get('platforms',{}).values()))
                     if not result['collection'].get('failed') and not result['collection'].get('busy'):
                         result['last_progress_at']=datetime.now().astimezone().isoformat()
                     from job_agent.service.delivery_report import collection_lines
@@ -315,9 +317,7 @@ def _daily_once(*, result, previous, config=None, max_per_platform=None, collect
                                 result.setdefault('batches',{}).setdefault(p,[]).append(token)
                             save(home,result)
                             try:
-                                text=confirm_fn(store,config,token,daily=True)
-                                if isinstance(text,str) and DETAIL_MARK in text:
-                                    result.setdefault('delivery_details',[]).extend(line for line in text.split(DETAIL_MARK,1)[1].strip().splitlines() if 'http://' not in line and 'https://' not in line)
+                                confirm_fn(store,config,token,daily=True)
                             except Exception as e:
                                 details=report_error(e,platform=','.join(sorted(platforms)),stage='delivery',config=config)
                                 result.update(details)
@@ -394,12 +394,17 @@ def _daily_once(*, result, previous, config=None, max_per_platform=None, collect
                 retry_pending=any((r.status==Status.FAILED and r.reason==Reason.PRECHECK_ERROR) or (r.status==Status.SKIPPED and r.reason==Reason.NOT_STARTED) or r.status==Status.PENDING and r.reason.value not in
                     {'daily_limit','risk_control','disabled','resume_flow_unverified','resume_attachment_required'}
                     for r in store.records() if store.identity(r.job).get('id') in result.get('selected',[]))
+                collection_pending=config.daily.collect_enabled and any(
+                    s.get('budget_exhausted') or s.get('lists_deferred')
+                    for s in result['collection'].get('platforms',{}).values())
+                if collection_pending:
+                    retry_pending=True
                 if any(s.get('error') in BUSY_COLLECTION_ERRORS for s in result['collection'].get('platforms',{}).values()):
                     retry_pending=True
                 if config.daily.deliver_enabled and any(v=='unverified_cooldown' for v in cooling.values()):
                     # Not finished: the cooled platform resumes on the next periodic trigger.
                     retry_pending=True
-                result['reason_code']=(retry_errors[0] if retry_errors else 'delivery_pending' if retry_pending else
+                result['reason_code']=(retry_errors[0] if retry_errors else 'collection_pending' if collection_pending else 'delivery_pending' if retry_pending else
                                        result['errors'][0]['error'] if result.get('errors') else 'ok')
                 result['status']='failed' if result.get('errors') or retry_errors else 'deferred' if retry_pending else 'completed'
                 result['current_step']='complete' if result['status']=='completed' else result['current_step']
@@ -417,7 +422,7 @@ def _daily_once(*, result, previous, config=None, max_per_platform=None, collect
                         result['notifications']['delivery_error']=type(e).__name__
                 return result
             except BaseException as e:
-                result['status']='interrupted' if isinstance(e,(KeyboardInterrupt,SystemExit)) else 'failed'
+                result['status']='terminated' if isinstance(e,Terminated) else 'interrupted' if isinstance(e,(KeyboardInterrupt,SystemExit)) else 'failed'
                 result['error']=type(e).__name__
                 result['reason_code']=getattr(e,'code',type(e).__name__)
                 raise
@@ -464,8 +469,9 @@ def daily_once(*, config=None, max_per_platform=None, collect_fn=None, confirm_f
                     step=result.get('current_step','startup')
                     platform=step.split(':',1)[1] if ':' in step else 'all'
                     details=report_error(error,platform=platform,stage=step.split(':',1)[0],config=config)
-                    result.update(details,status='interrupted' if isinstance(error,(KeyboardInterrupt,SystemExit)) else 'failed',error=details['error_type'])
-                    result['last_failure']={**details,'finished_at':datetime.now().astimezone().isoformat()}
+                    result.update(details,status='terminated' if isinstance(error,Terminated) else 'interrupted' if isinstance(error,(KeyboardInterrupt,SystemExit)) else 'failed',error=details['error_type'])
+                    if not isinstance(error,Terminated):
+                        result['last_failure']={**details,'finished_at':datetime.now().astimezone().isoformat()}
                     raise
                 finally:
                     if started or result['status'] in {'failed','interrupted'}:

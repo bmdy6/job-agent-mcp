@@ -83,6 +83,19 @@ class CollectSettings(Model):
         rest = operations / (sum(policy.rest_every) / 2) * (sum(policy.rest_seconds) / 2)
         return max(1, operations * average + rest + self.timeout_margin_seconds)
 
+    def budget_warnings(self):
+        warnings = []
+        for platform, options in self.platforms.items():
+            if not options.enabled or self.platform_timeout_seconds is None:
+                continue
+            policy = self.rate_policy(platform)
+            operations = self.operations_per_page + (self.details_per_page if self.fetch_jd else 0)
+            average = sum(policy.interval_seconds) / 2
+            required = operations * average + self.timeout_margin_seconds
+            if self.platform_timeout_seconds < required:
+                warnings.append(f'{platform}: budget={self.platform_timeout_seconds:g}s < one page with details ~{required:g}s; lists first, details use remaining budget')
+        return warnings
+
     def rate_policy(self, platform):
         options=self.platforms[platform]
         values=options.rate.model_dump(exclude_unset=True) if options.rate else {}

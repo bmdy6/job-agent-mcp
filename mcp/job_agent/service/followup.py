@@ -175,8 +175,8 @@ def notify_report(store, config, report):
                 key = report['preview_key']+':'+str(index)+':'+channel
                 if store.notification_sent(key):
                     continue
-                ident = store.enqueue_notification(key,channel,title,part,kind='daily')
-                outcome = send_one(settings,title,part,durable=False)
+                ident = store.enqueue_notification(key,channel,title,part,kind='daily',topic='daily_other')
+                outcome = send_one(settings,title,part,durable=False,topic='daily_other',notify_settings=config.notify)
                 store.notification_result(ident,outcome['success'],outcome.get('error_code',''))
                 if outcome['success']:
                     sent.append(channel)
@@ -206,7 +206,7 @@ def execute(store, config, token, confirm_fn):
                 continue
             for index,part in enumerate(notification_parts(text)):
                 key='followup-result:'+token+':'+str(index)+':'+channel
-                store.enqueue_notification(key,channel,title,part,kind='delivery',delivery_id=latest)
+                store.enqueue_notification(key,channel,title,part,kind='delivery',delivery_id=latest,topic='daily_other')
                 store.refresh_notification(key,title,part)
     store.result_notification_hook = checkpoint
     try:

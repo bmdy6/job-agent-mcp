@@ -186,27 +186,36 @@ class RiskAndCleanupTest(unittest.TestCase):
             self.assertEqual(error.exception.code,'login_required')
             self.assertTrue(error.exception.alert_failed)
     def test_live_queue_login_skip_has_no_attempt_and_other_platform_continues(self):
+        from datetime import datetime
+        from functools import partial
+        from zoneinfo import ZoneInfo
         from job_agent.store import SQLiteDeliveryStore
         from job_agent.service.deliver import preview,confirm
         from job_agent.engine.queue import DeliveryEngine
         from job_agent.engine.models import Status,Reason
         import json
         config=Settings(engine={'backend':'own','dry_run':False,'live_send_enabled':True,'platforms':{
-            p:{'enabled':True,'greeting':'hi','greeting_max_length':500,'rate':{'interval_seconds':[0,0],'allowed_hours':['00:00','23:59']}}
+            p:{'enabled':True,'greeting':'hi','greeting_max_length':500,'rate':{'interval_seconds':[0,0],'allowed_hours':['09:00','18:00']}}
             for p in ('boss','zhilian')}})
-        with tempfile.TemporaryDirectory() as tmp,SQLiteDeliveryStore(Path(tmp)/'live.sqlite3',dry_run=False) as store:
-            ids=[store.upsert_job(platform=p,platform_job_id='test-'+p,url='https://example.invalid/'+p) for p in ('zhilian','boss')]
+        noon=datetime(2026,11,30,12,tzinfo=ZoneInfo(config.engine.timezone))
+        engine=partial(DeliveryEngine,clock=noon.timestamp)
+        with (tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,JOB_AGENT_HOME=tmp),
+              SQLiteDeliveryStore(Path(tmp)/'live.sqlite3',dry_run=False) as store):
+            ids=[store.upsert_job(platform=p,platform_job_id='test-'+p,url='https://example.invalid/'+p,
+                                  collected_at=noon.isoformat()) for p in ('zhilian','boss')]
             token=json.loads(preview(store,config,job_ids=ids))['token']
             from job_agent.engine.rate import RateDeferred
             def require(safety,platform):
                 if platform=='zhilian':raise RateDeferred('login_required')
-            def deliver(engine,job,settings,space):store.update(job,Status.SENT,Reason.NONE,1795654800)
-            with patch.object(PlatformSafety,'require',require),patch.object(DeliveryEngine,'_deliver',deliver),patch('job_agent.browser.ego.EgoBrowser.shutdown'):
+            def deliver(engine,job,settings,space):store.update(job,Status.SENT,Reason.NONE,noon.timestamp())
+            with (patch('job_agent.service.deliver.DeliveryEngine',engine),
+                  patch.object(PlatformSafety,'require',require),patch.object(DeliveryEngine,'_deliver',deliver),
+                  patch('job_agent.browser.ego.EgoBrowser.shutdown')):
                 text=confirm(store,config,token)
             records={r.job.platform:r for r in store.records()}
             self.assertEqual(records['zhilian'].status,Status.PENDING)
             self.assertIsNone(records['zhilian'].attempted_at)
-            self.assertEqual(records['boss'].status,Status.SENT)
+            self.assertEqual(records['boss'].status,Status.SENT,records['boss'].reason)
             self.assertRegex(text,r'智联 +0 +0 +0 +1 未登录 1')
 
 class EntryPointTest(unittest.IsolatedAsyncioTestCase):

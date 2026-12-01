@@ -71,6 +71,34 @@ for name,data in {'monitor-state.json':diag,'monitor-runtime.json':dict(state='r
             after['dashboard_html']=re.sub(r'<section><h2>模型调用与费用</h2>.*?</section>','',after['dashboard_html'])
             # The cohort note dropped an internal ticket number; the meaning is unchanged.
             before=json.loads(json.dumps(before,ensure_ascii=False).replace('（复用 #'+'59）','（与招呼语版本哈希相同）'))
+            # The new diagnostic contract makes provenance and unchecked state explicit.
+            old_monitor = before['status']['monitor']
+            queried = old_monitor['deployment']
+            old_monitor['client_deployment'] = {'executing_commit': queried['executing_commit']}
+            old_monitor['installation_deployment'] = {k: queried[k] for k in ('commit','schema_version','runtime')}
+            old_monitor['deployment'] = dict.fromkeys(('commit','executing_commit','schema_version','runtime'))
+            old_monitor['deployment']['verified'] = False
+            checks = before['setup_check']
+            checks['collection_budget'] = {'ok':True,'required':False,'warnings':[]}
+            checks['daily_last_run'].update(ok=False,required=False,status='not_checked',verified=False)
+            checks['ego'].update(executable=sys.executable,required=True)
+            checks['ego_spaces'].update(required=False,status='not_checked',
+                reason='本检查不验证投递/监听空间所有权，需相应引擎预检确认；登录预检使用采集空间')
+            checks['monitor_diagnostics'].update(required=False,status='passed',verified=True)
+            checks['platform_limits']['required'] = False
+            checks['platform_sessions'].update(required=True,status='passed')
+            checks['platform_sessions']['platforms']['boss'].update(required=True,status='passed',verified=True)
+            # Dashboard additions are intentional; retain exact old data comparison
+            # and compare the stable metric contract across the new HTML layout.
+            for key in ('ops', 'roles', 'selection', 'reply_details'):
+                self.assertIn(key, after['dashboard'])
+                after['dashboard'].pop(key)
+            from test_dashboard import Document
+            old_html = before.pop('dashboard_html')
+            new_html = after.pop('dashboard_html')
+            self.assertEqual(Document(old_html).metrics, Document(new_html).metrics)
+            for heading in ('全量求职漏斗', '待本人回复', '自动运维'):
+                self.assertIn(heading, new_html)
             for key in before:
                 self.assertEqual(before[key],after[key],key)
             # Optional local evidence contains synthetic data only.

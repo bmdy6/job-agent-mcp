@@ -169,7 +169,11 @@ def poll_healthy(state, baseline):
     if baseline is None:
         return not result.get('failed')
     rows = result.get('platforms', {})
-    return all(platform_ok((rows.get(p) or {}).get('status')) for p in baseline)
+    statuses = [(rows.get(p) or {}).get('status') for p in baseline]
+    # platform_busy: daily holds that platform's lock, so the monitor skipped it this poll.
+    # That is not a regression, but at least one baseline platform must really poll ok.
+    return (all(platform_ok(s) or s == 'platform_busy' for s in statuses)
+            and (not statuses or any(s == 'ok' for s in statuses)))
 
 
 class Launchd:

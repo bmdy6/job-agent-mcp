@@ -57,6 +57,7 @@ class DiagnosticTests(unittest.TestCase):
         source=Source('liepin',error=self.error('summary_field_missing:latestMsgId'))
         with patch('job_agent.monitor.runtime.create_browser',return_value=self.browser), \
              patch('job_agent.monitor.runtime.create_sources',return_value=[source]), \
+             patch('job_agent.config.monitor.in_hours',return_value=True), \
              patch('job_agent.service.safety.PlatformSafety.require'), \
              patch('job_agent.engine.rate.RateLimiter.acquire'):
             self.assertEqual(run(once=True),1)

@@ -62,7 +62,7 @@ The Agent decides what to do; Python workers execute the workflow. Model APIs sc
 
 ## Contributing
 
-See [CI, advisory review and controlled deployment](docs/ci.md). Use isolated data and [run the tests](docs/en/usage.md#tests); never submit resumes, credentials, private messages or databases. Keep API adapters, browser access, receipt policy and persistence in their existing layers.
+Use isolated data and [run the tests](docs/en/usage.md#tests); never submit resumes, credentials, private messages or databases. Keep API adapters, browser access, receipt policy and persistence in their existing layers.
 
 ## License
 

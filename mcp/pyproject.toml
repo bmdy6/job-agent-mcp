@@ -23,3 +23,4 @@ exclude = ["tests*"]
 "job_agent.service" = ["prompts/*.txt"]
 
 "job_agent" = ["prompts/*.md", "prompts/*.json", "prompts/*.yaml"]
+"job_agent.ops" = ["task.md"]

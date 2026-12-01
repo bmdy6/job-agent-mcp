@@ -153,7 +153,7 @@ class SQLiteDeliveryStore(DailyQueue, Store):
             self.record_delivery(row['job_id'], status=status.value, reason_code=reason.value,
                                  greeting=greeting, attachment_name=attachment, batch_id=row['batch_id'], error_detail=error_detail, kind=kind,
                                  notifications=[dict(key='delivery-summary:'+row['batch_id']+':'+channel,
-                                    channel=channel, title='', text='') for channel in self._notification_channels]
+                                    channel=channel, title='', text='', topic='daily_other' if kind=='followup' else 'delivery_summary') for channel in self._notification_channels]
                                  if row['batch_id'] and status != Status.PENDING and reason != Reason.INTERRUPTED else [])
             if self._notification_channels and self._notification_renderer and row['batch_id']:
                 try:

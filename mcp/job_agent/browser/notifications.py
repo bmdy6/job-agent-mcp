@@ -18,7 +18,7 @@ def space_alert(settings, name, event):
         if channel.enabled and channel.type == 'telegram':
             problem, action = labels[event]
             outcome = notify.send_one(channel, '⚠️ job-agent 浏览器告警',
-                                      kv([('空间', name), ('问题', problem), ('原因码', event), ('处理', action)]))
+                                      kv([('空间', name), ('问题', problem), ('原因码', event), ('处理', action)]),topic='alert',notify_settings=settings)
             failed |= not outcome['success']
     if failed:
         raise RuntimeError('Telegram browser alert failed')

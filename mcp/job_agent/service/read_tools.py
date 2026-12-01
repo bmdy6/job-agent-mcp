@@ -8,7 +8,6 @@ import json
 from pathlib import Path
 import re
 import sqlite3
-from urllib.parse import parse_qs, unquote, urlsplit
 
 from job_agent.config import load_config, job_agent_home
 from job_agent.applications import SENT, REPLIED
@@ -290,6 +289,8 @@ def setup_checks():
     else:
         checks['platform_sessions']['status']=('not_checked' if not checks['ego']['ok'] else
             'passed' if checks['platform_sessions']['ok'] else 'failed')
+    budget_warnings=config.collect.budget_warnings()
+    checks['collection_budget']={'ok':not budget_warnings,'required':False,'warnings':budget_warnings}
     from job_agent.service.scoring import setup_checks as scoring_checks
     checks.update(scoring_checks())
     daily=daily_status()
@@ -305,14 +306,3 @@ def setup_checks():
                                      'platforms': runtime.get('platforms', {}),
                                      'last_poll_at': runtime.get('last_poll_at')}
     return checks
-
-
-def read_api(path, body=None):
-    if body is not None:
-        raise ValueError('This read interface does not support writes')
-    parsed = urlsplit(path)
-    if parsed.path == '/api/jobs/search':
-        return search(parse_qs(parsed.query))
-    if parsed.path.startswith('/api/jobs/'):
-        return get_job(unquote(parsed.path[len('/api/jobs/'):]))
-    raise ValueError('Unsupported own read endpoint: '+parsed.path)

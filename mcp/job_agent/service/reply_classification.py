@@ -33,6 +33,9 @@ def result(category,confidence,body,*,source='rule',model='',error=''):
 def rule(body):
     if re.fullmatch(r'\s*(?:您好|你好)(?:啊)?[，,！!。\s]*(?:(?:可以)?聊一聊[~～！!。\s]*)?',body):
         return result('other',.99,body)
+    # A screening questionnaire can mention rejection criteria; it still asks for a reply.
+    if re.search(r'(?:回答|回复|解答|填写).{0,12}(?:以下|下列|几个|问题)|(?:以下|下列|几个).{0,12}问题|回答完.{0,12}(?:附|发|简历)',body):
+        return result('question',.96,body)
     if re.search(r'不[太]?匹配|不太合适|不是很合适|不合适|不符合|暂不考虑|暂不安排面试|不[再]?安排面试|取消面试|婉拒|暂时不招|已招满|祝[您你].*(?:工作|前程)|经验不足|(?:简历|经历|经验).{0,30}(?:招聘要求|岗位要求).{0,8}(?:出入|差距)',body):
         return result('rejection',.95,body)
     if (re.search(r'面试|面谈',body) and re.search(r'邀请|邀约|方便|安排|参加|有空|过来|来公司|到公司|可以.*[吗么？?]',body)

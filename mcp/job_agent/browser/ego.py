@@ -137,6 +137,7 @@ async function run() {
       }
     });
     const selector=request.args[0];
+    inputStep="selector_wait";
     if(request.method!=="click_projected")await page.waitForSelector(selector, {timeout:5000});
     inputStep="target_geometry";
     const box = request.method==="click_projected" ? await page.evaluate(selector) : await page.evaluate(async (selector) => {
@@ -206,6 +207,7 @@ async function run() {
     }
     gesture.duration_ms=Date.now()-started;
     if(request.method==="fill") {
+      inputStep="keyboard_input";
       await page.keyboard.press("ControlOrMeta+A");
       await page.keyboard.press("Backspace");
       for(const step of typing) {
@@ -227,6 +229,7 @@ async function run() {
   const allowed = ["goto", "url", "evaluate", "snapshot", "click", "fill",
     "waitForSelector", "waitForURL", "screenshot", "close"];
   if (!allowed.includes(request.method)) throw {code: "browser_error"};
+  inputStep="page_operation";
   const value=await page[request.method](...request.args);
   if(request.method==="goto")await assertOrigin();
   return value;
@@ -370,8 +373,14 @@ class EgoBrowser:
                 log.debug('pointer at=%s x=%s y=%s',point['at'],point['x'],point['y'])
             cls = {'connection_error': EgoConnectionError, 'space_unavailable': SpaceUnavailable, 'page_timeout': PageTimeout,'risk_control':RiskControl}.get(payload.get('code'), BrowserError)
             step=payload.get('step','unknown')
-            if step not in {'resolve','target_geometry','mouse.move','target_recheck','mouse.down','mouse.up','post_click_observation'}: step='unknown'
-            raise cls(f'Ego {operation}.{step} failed: {cls.code}')
+            if step not in {'connection','resolve','selector_wait','target_geometry','mouse.move','target_recheck','mouse.down','mouse.up','post_click_observation','keyboard_input','page_operation'}: step='unknown'
+            error = cls(f'Ego {operation}.{step} failed: {cls.code}')
+            if cls is BrowserError:
+                method = request.get('method', operation)
+                if method not in {'space','keepalive','new_page','tabs','shutdown','ready','click','hover','fill','click_projected','read_detail','goto','keyboard.press','evaluate','snapshot','url','waitForSelector','waitForURL','close','screenshot'}:
+                    method = 'unknown'
+                error.code = 'browser_' + method.replace('.', '_') + '_' + step.replace('.', '_')
+            raise error
         return payload.get('value')
 
     def _notify(self, name, event):
