@@ -229,7 +229,8 @@ def channel_identity(config):
     return hashlib.sha256(json.dumps([fields, destination], sort_keys=True).encode()).hexdigest()
 
 
-def send_one(config, title, text, url=None, retries=2, *, durable=True, queue_only=False, keep_failed=False, dedupe_key=None, topic=None, notify_settings=None):
+def send_one(config, title, text, url=None, retries=2, *, durable=True, queue_only=False, keep_failed=False, dedupe_key=None, topic=None, notify_settings=None, outbox_store=None):
+    """Send or queue a message. A supplied outbox store must hold the sender lock."""
     from job_agent.notification_topics import classify, allowed, suppress, entry_topic
     topic = topic or classify('user', title, text)
     filtered = notify_settings is not None and not allowed(notify_settings, config, topic)
@@ -252,8 +253,13 @@ def send_one(config, title, text, url=None, retries=2, *, durable=True, queue_on
             # Suppressed messages need no credentials, but still get a local receipt.
             identity = hashlib.sha256(json.dumps(config.model_dump(), sort_keys=True).encode()).hexdigest()
         from job_agent.store.notifications import notification_sender
+        from job_agent.user_action import current_account_action, retire_account_entry
         try:
-            with notification_sender(deadline) as store:
+            from contextlib import nullcontext
+            # The ops drainer already holds this same sender lock.
+            with (nullcontext(outbox_store) if outbox_store is not None else notification_sender(deadline)) as store:
+                if not current_account_action(store, dedupe_key):
+                    return {'success': True, 'suppressed': True}
                 stable_key = 'user:'+dedupe_key+':'+identity if dedupe_key else None
                 entries = store.notifications(channel=identity)
                 if notify_settings is not None:
@@ -262,9 +268,13 @@ def send_one(config, title, text, url=None, retries=2, *, durable=True, queue_on
                             suppress(store, entry, notify_settings, config)
                 saved = next((e for e in store.notifications(channel=identity) if stable_key and e['dedupe_key']==stable_key),None)
                 if saved and saved['status']=='sent':
+                    if saved['error'] == 'telegram_topic_suppressed':
+                        return {'success': True, 'suppressed': True}
                     return {'success': True}
                 pending = [e for e in store.notifications(channel=identity, pending=True) if e['kind']=='user']
-                current = saved or next((e for e in pending if (e['title'],e['body'],e['url']) == (title,text,url)), None)
+                current = saved
+                if current is None and stable_key is None:
+                    current = next((e for e in pending if (e['title'],e['body'],e['url']) == (title,text,url)), None)
                 if current is None:
                     ident = store.enqueue_notification(stable_key or 'user:'+uuid.uuid4().hex, identity, title, text, url, topic=topic)
                     current = next(e for e in store.notifications(channel=identity, pending=True) if e['id']==ident)
@@ -276,9 +286,20 @@ def send_one(config, title, text, url=None, retries=2, *, durable=True, queue_on
                     return {'success': True, 'suppressed': True}
                 if queue_only:
                     return {'success': False, 'error_code': 'deferred', 'queued': True}
-                for entry in pending[:10]:
+                attempts = 0
+                for entry in pending:
+                    queued_key = entry.get('dedupe_key') or ''
+                    if queued_key.startswith('user:platform-action:') and not current_account_action(
+                            store, queued_key.removeprefix('user:').rsplit(':', 1)[0]):
+                        retire_account_entry(store, entry['id'])
+                        if entry['id'] == current['id']:
+                            return {'success': True, 'suppressed': True}
+                        continue
                     if notify_settings is not None and not allowed(notify_settings, config, entry_topic(entry)):
                         continue
+                    if attempts == 10:
+                        break
+                    attempts += 1
                     result = _attempts(adapter, entry['title'], entry['body'], entry['url'], retries, deadline)
                     permanent = not result['success'] and result['error_code'] != 'transport' and not keep_failed
                     store.notification_result(entry['id'], result['success'], result.get('error_code',''),

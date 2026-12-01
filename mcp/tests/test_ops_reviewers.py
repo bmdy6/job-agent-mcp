@@ -1,5 +1,6 @@
 """Named model invocations and read-time legacy policy migration."""
 import unittest
+from pathlib import Path
 from job_agent.config import Settings
 
 
@@ -198,7 +199,8 @@ print(json.dumps({'findings': []}))
         self.c.local_checks = checks
         self.c.poll_prs(AT)
         self.assertEqual(self.c.current_gate(self.pr), (True, 'ready'))
-        log = next((self.home / 'ops/tasks/pr-17').rglob('grok-review.log'))
+        task = Path(self.c.data['local_prs']['17']['task'])
+        log = task / 'grok-review.log'
         self.assertEqual(json.loads(log.read_text())['status'], 'skipped')
         # The same real exit failure becomes blocking when required changes.
         self.config.ops.reviewers[-1].required = True

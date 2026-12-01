@@ -129,7 +129,8 @@ class MonitorSettingsTests(unittest.TestCase):
             s=MonitorSettings(allowed_hours=hours)
             limiter=Mock()
             m=Monitor(self.browser,[Source('boss')],self.store,self.config,s,limiter=limiter)
-            m.poll_once()
+            with patch('job_agent.monitor.poller.time.time',return_value=stamp('23:59')):
+                m.poll_once()
             policy=limiter.acquire.call_args.args[2]
             self.assertTrue(policy.allowed(stamp('23:59')))
             self.assertEqual(policy.allowed(stamp('00:00')),hours[0]=='00:00')
