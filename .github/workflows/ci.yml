@@ -3,12 +3,14 @@ on:
   push:
     branches: [main]
   pull_request:
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   offline:
     name: Offline (${{ matrix.os }}, Python ${{ matrix.python }})
@@ -36,18 +38,39 @@ jobs:
         with:
           version: '0.9.18'
           enable-cache: false
-      - name: Install frozen dependencies
-        run: uv sync --project mcp --frozen --python '${{ matrix.python }}'
-      - name: Validate example configuration in temporary home
-        run: uv run --project mcp --frozen python .github/scripts/check_example_config.py
-      - name: Offline unit tests
-        run: uv run --project mcp --frozen python -m unittest discover -s mcp/tests -t mcp -q
-      - name: CI safety tests and documentation links
+      - name: Run shared offline checks
+        run: python3 scripts/ci-checks.py --section offline --python '${{ matrix.python }}'
+
+  lint:
+    name: Python correctness
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0d8abe699bfb85fec6de9f7adb5ae17292296ff # v6
+        with:
+          version: '0.9.18'
+          enable-cache: false
+      - name: Initialize isolated job data directory
+        run: echo "JOB_AGENT_HOME=$(mktemp -d)" >> "$GITHUB_ENV"
+      - name: Run shared correctness checks
+        env:
+          JOB_AGENT_TESTING: '1'
+        run: python3 scripts/ci-checks.py --section lint
+
+  gate:
+    name: CI gate
+    if: always()
+    needs: [offline, lint]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require all deterministic checks
+        env:
+          OFFLINE_RESULT: ${{ needs.offline.result }}
+          LINT_RESULT: ${{ needs.lint.result }}
         run: |
-          uv run --project mcp --frozen python -m unittest discover -s .github/tests -v
-          uv run --project mcp --frozen python .github/scripts/check_docs.py
-          uv run --project mcp --frozen python .github/scripts/check_public_hygiene.py
-      - name: Offline demo
-        run: uv run --project mcp --frozen python examples/offline-demo.py
-      - name: Build wheel and sdist
-        run: uv build --project mcp --out-dir dist
+          test "$OFFLINE_RESULT" = success
+          test "$LINT_RESULT" = success

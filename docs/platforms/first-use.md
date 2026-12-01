@@ -21,7 +21,7 @@
 
 1. 登录前五个平台时，按本机 `ego-browser skill` 在既有配置空间中让本人完成登录。脉脉公开目录不要求 App 登录；这个例外只适用于公开采集，不适用于 App 私信或招聘投递。
 2. 调 `check_collection(platforms=[所选平台])`。`requested_platforms` 是请求名单，`platforms` 是启用名单，`disabled_platforms` 会列出被省略的平台。`paused_platforms` 才是当前有效暂停；`errors` 标明 `errors_scope: last_collection_attempt`，是历史最近采集错误，不能直接当当前风控。
-3. 经本人授权后调 `start_collection(platforms=[所选平台], confirm=true)`，只做一页、小批量测试。`daily_page_limit` 限制列表操作数（牛客一页计两次），列表和详情还共享 `rate` 的每日及每小时操作预算；未单独设置 `rate.daily_limit` 时，它使用 `daily_page_limit`。`details_per_page` 是每页通过筛选、去重后最多访问的详情数，`0` 禁止详情访问；它不会增加每日/每小时额度或跳过访问间隔。
+3. 经本人授权后调 `start_collection(platforms=[所选平台], confirm=true)`，只做一页、小批量测试。`daily_page_limit` 限制列表操作数（牛客一页计两次），列表和详情还共享 `rate` 的每日及每小时操作预算；未单独设置 `rate.daily_limit` 时，它使用 `daily_page_limit`。`details_per_page` 是每页通过筛选、去重后最多访问的详情数，`0` 禁止详情访问；而且同一平台本轮新任务与历史积压共用 `daily_page_limit × details_per_page` 的详情总上限。详情上限不会增加每日/每小时操作额度或跳过访问间隔。
 4. 等任务退出后用 `search_jobs(platforms=[所选平台])` 获取精简列表，核对城市、标题与链接；用所选本地 ID 调 `get_job(job_id=实际ID)` 读取完整 JD，不能把列表摘要当全文。某些平台会推荐异地、其他毕业届数或不相关职位；不得只看标题包含 AI 就申请。
 5. `risk_control` / `unexpected_redirect` 时停止访问，先检查原站。当前暂停仍存在、原站问题已解决且本人授权恢复时，使用项目的 `job-agent resume-platform <平台>` 复核并解除；不删除数据库暂停记录。历史错误但没有有效暂停时，不需要解除。
 

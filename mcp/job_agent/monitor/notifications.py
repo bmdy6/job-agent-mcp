@@ -112,8 +112,8 @@ def poll_replies(store, config, *, wait_for_classification=False):
                     if store.notification_sent(receipt_key):
                         result['skipped'] += 1
                         continue
-                    ident = store.enqueue_notification(receipt_key, name, title, text_prefix+chunk, link or None, kind='reply')
-                    outcome = notify.send_one(channel, title, text_prefix + chunk, link or None, durable=False)
+                    ident = store.enqueue_notification(receipt_key, name, title, text_prefix+chunk, link or None, kind='reply', topic='reply')
+                    outcome = notify.send_one(channel, title, text_prefix + chunk, link or None, durable=False, topic='reply', notify_settings=config.notify)
                     store.notification_result(ident, outcome['success'], outcome.get('error_code',''))
                     if not outcome['success']:
                         result['failed'] += 1

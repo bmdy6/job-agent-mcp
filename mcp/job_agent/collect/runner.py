@@ -1,7 +1,6 @@
 """Coordinate JobSource calls. Browser driver and SQLite are opaque interfaces."""
 from job_agent.observability import observed, report_error
 from contextlib import ExitStack
-from itertools import islice
 from job_agent.browser.platform_lock import platform_lock, PlatformBusy
 import random
 import logging
@@ -15,6 +14,44 @@ from job_agent.engine.rate import RateDeferred
 
 
 log = logging.getLogger(__name__)
+
+
+class DetailBudget:
+    """One admission path for fresh rows and durable catch-up, per platform/run."""
+    @staticmethod
+    def limits(settings, platform):
+        per_page = settings.details_per_page if settings.fetch_jd else 0
+        limit = settings.platforms[platform].daily_page_limit * per_page
+        return dict(per_page=per_page, cycle_limit=limit, backlog_only_limit=limit)
+
+    def __init__(self, settings, platform):
+        self.bounds = self.limits(settings, platform)
+        self.current_ids, self.selected = set(), {}
+        self.page_count = 0
+
+    def begin_page(self):
+        self.page_count = 0
+
+    def _admit(self, listing):
+        identity = listing.platform_job_id
+        if identity in self.selected or len(self.selected) >= self.bounds['cycle_limit']:
+            return False
+        self.selected[identity] = listing
+        return True
+
+    def current(self, listing, eligible):
+        identity = listing.platform_job_id
+        duplicate = identity in self.current_ids
+        self.current_ids.add(identity)
+        if (eligible and not duplicate and self.page_count < self.bounds['per_page']
+                and self._admit(listing)):
+            self.page_count += 1
+
+    def backlog(self, listings):
+        for listing in listings:
+            # Rows seen this run cannot bypass their page cap through catch-up.
+            if listing.platform_job_id not in self.current_ids:
+                self._admit(listing)
 
 
 class Collector:
@@ -42,11 +79,22 @@ class Collector:
     def _platform(self, source, space, result):
         name = source.platform
         self.repo.begin_cycle(name, self.settings.keywords, self.settings.cities, refresh_daily=self.settings.refresh_daily)
-        checked_details = set()
+        details = DetailBudget(self.settings, name)
+        result['detail_budget'] = details.bounds
+        limited = False
         limit = self.settings.platforms[name].daily_page_limit
+        policy = self.settings.rate_policy(name)
+        list_operation_limit = max(1, min(policy.hourly_limit, policy.daily_limit if policy.daily_limit is not None else policy.hourly_limit) // 2)
         for keyword in self.settings.keywords:
             for city in self.settings.cities:
                 while True:
+                    # Reserve part of a bounded cycle for JD reads after saving lists.
+                    if self.settings.fetch_jd and result['pages'] and (
+                            result.get('remaining_budget', float('inf')) <= result['timeout_seconds'] / 2 + policy.interval_seconds[1]
+                            or (self.limiter is not None and result['pages'] >= list_operation_limit)):
+                        result['lists_deferred'] = True
+                        limited = True
+                        break
                     page = self.repo.next_page(name, keyword, city)
                     if page is None:
                         break
@@ -54,7 +102,8 @@ class Collector:
                     cost = source.search_page_cost(query) if hasattr(source, 'search_page_cost') else 1
                     if not self.repo.reserve_page(name, limit, cost):
                         result['limited'] = True
-                        return
+                        limited = True
+                        break
                     yield
                     result['pages'] += cost
                     result['last_page'] = page
@@ -76,7 +125,7 @@ class Collector:
                         self.repo.visited(name)
                     result['skipped_rows'] = result.get('skipped_rows', 0) + getattr(source, 'skipped_rows', 0)
                     self.repo.error(name, '')
-                    pending_details = {}
+                    details.begin_page()
                     for listing in listings:
                         if listing.platform != name or not listing.platform_job_id:
                             raise ValueError('JobSource returned invalid identity')
@@ -86,18 +135,27 @@ class Collector:
                         result['new' if not existed else 'refreshed'] += 1
                         result['jobs'] += 1
                         result['filtered'] += bool(reasons)
-                        if self.settings.fetch_jd and (not reasons or self.settings.refresh_daily) and listing.platform_job_id not in checked_details and (not job['jd'] or not job['hr_name']):
-                            pending_details[listing.platform_job_id] = listing
-                    for listing in islice(pending_details.values(), self.settings.details_per_page):
-                        checked_details.add(listing.platform_job_id)
-                        yield
-                        jd = source.detail(space, listing)
-                        if jd:
-                            self.repo.set_jd(listing, jd)
-                            result['details'] += 1
+                        details.current(listing, (not reasons or self.settings.refresh_daily)
+                                        and (not job['jd'] or not job['hr_name']))
                     self.repo.complete(name, query, done=not listings or self.settings.refresh_daily)
                     if not listings or self.settings.refresh_daily:
                         break
+                if limited: break
+            if limited: break
+        # Commit list cursors before optional details; slow detail reads must not
+        # keep every query stuck on page one. Missing JDs remain eligible later.
+        if details.bounds['cycle_limit']:
+            backlog = self.repo.pending_details(name, include_filtered=self.settings.refresh_daily,
+                limit=details.bounds['cycle_limit'] + len(details.current_ids))
+            # Fresh candidates first; catch-up spends only the same remaining cap.
+            details.backlog(backlog)
+        result['details_selected'] = len(details.selected)
+        for listing in details.selected.values():
+            yield
+            jd = source.detail(space, listing)
+            if jd:
+                self.repo.set_jd(listing, jd)
+                result['details'] += 1
 
     @observed('collection')
     def run(self):
@@ -132,7 +190,7 @@ class Collector:
                     name=source.platform
                     options=self.settings.platforms.get(name)
                     if not options or not options.enabled: continue
-                    stats=result['platforms'][name]=dict(pages=0,jobs=0,new=0,refreshed=0,filtered=0,details=0)
+                    stats=result['platforms'][name]=dict(pages=0,jobs=0,new=0,refreshed=0,filtered=0,details=0,operations=0)
                     if name in self.repo.store.paused_platforms():
                         stats['error']='risk_control_paused'
                         result['failed']+=1
@@ -168,12 +226,19 @@ class Collector:
                             return {**result, **deferred, 'stopped': True}
                         gen,stats,budget=active[name]
                         started=time.monotonic()
+                        stats['remaining_budget'] = budget
                         try:
-                            if budget<=0:
-                                from job_agent.collect.deadline import CollectionTimeout
-                                raise CollectionTimeout('Platform collection timed out')
+                            # Leave the configured margin for an in-flight read/cleanup.
+                            # Waiting at the normal rate is healthy, not a timeout.
+                            if stats['operations'] and budget <= self.settings.timeout_margin_seconds:
+                                stats['budget_exhausted'] = True
+                                gen.close()
+                                active.pop(name)
+                                progressed = True
+                                continue
                             with platform_deadline(budget):
                                 self._visit(name)
+                                stats['operations'] += 1
                                 next(gen)
                             active[name]=(gen,stats,budget-(time.monotonic()-started))
                             progressed=True

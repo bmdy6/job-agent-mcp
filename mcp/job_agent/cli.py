@@ -1,8 +1,10 @@
 """job-agent CLI for owned services and saved-reply notifications."""
+from job_agent.lifecycle import Terminated
 from job_agent.observability import observed, report_error
 import argparse
 import json
 import logging
+import os
 import time
 
 from job_agent.config import load_config
@@ -11,13 +13,18 @@ from job_agent.watch import poll_once
 log = logging.getLogger(__name__)
 
 
-def _setup_logging(command):
-    """Rotate INFO logs under $JOB_AGENT_HOME/logs; fall back to stderr when config is unusable."""
+def _setup_logging(command, *, stderr_enabled=True):
+    """Rotate command logs under $JOB_AGENT_HOME/logs, with default limits on config errors."""
     from job_agent.logsetup import setup_logging
+    from job_agent.config import job_agent_home
+    options = {}
     try:
-        from job_agent.config import load_config, job_agent_home
         obs = load_config().observability
-        setup_logging(command, home=job_agent_home(), max_bytes=obs.log_max_bytes, backups=obs.log_backups)
+        options.update(max_bytes=obs.log_max_bytes, backups=obs.log_backups)
+    except Exception:
+        pass
+    try:
+        setup_logging(command, home=job_agent_home(), stderr_enabled=stderr_enabled, **options)
     except Exception:
         setup_logging(command)
 
@@ -92,7 +99,22 @@ def main(argv=None):
     commands = sub.add_parser('command', help='私有求职指令；只读或修改数据库运行模式')
     commands.add_argument('action', choices=('status','today','pause','resume','only_reply'))
     commands.add_argument('--json', action='store_true')
+    from job_agent.ops.cli import add_parser
+    add_parser(sub)
     args = parser.parse_args(argv)
+    if args.command == 'ops':
+        from job_agent.ops.cli import run
+        from job_agent.ops.github import GitHubCommandError
+        _setup_logging('ops', stderr_enabled=os.environ.get('JOB_AGENT_OPS_SCHEDULED') != '1')
+        try:
+            return run(args)
+        except GitHubCommandError as error:
+            log.error('ops failed action=%s provider=github method=%s resource=%s exit_code=%s http_status=%s',
+                      args.ops_action,error.method,error.resource,error.returncode,error.http_status)
+            return 1
+        except Exception as error:
+            log.error('ops failed action=%s error_type=%s',args.ops_action,type(error).__name__)
+            return 1
     if args.command == 'command':
         from job_agent.service.commands import command
         try:
@@ -203,6 +225,8 @@ def main(argv=None):
             print(json.dumps(result, ensure_ascii=False))
             return 0 if (result.get('status') in {'completed', None}
                          or (result.get('status') == 'deferred' and result.get('reason_code', '').startswith('automation_'))) else 1
+        except Terminated:
+            return 0
         except KeyboardInterrupt:
             return 130
         except DailyAlreadyRunning:

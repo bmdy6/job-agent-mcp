@@ -23,7 +23,8 @@ class Job51Adapter:
         self.space = self.browser.space(task_space)
         self.page = self.space.new_page()
         self.page.goto(job.url, wait_ms=15000)
-        wait_job_ready(self.page, pages.READY)
+        wait_job_ready(self.page, pages.READY, state_js=pages.PREFLIGHT_JS)
+        pages.preflight_guard(self.page.evaluate(pages.PREFLIGHT_JS))
 
     def check_applied(self):
         if self.page is None:

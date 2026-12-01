@@ -13,6 +13,7 @@ class BossAdapter:
 
     def __init__(self, browser: Browser, settings):
         self.browser, self.settings = browser, settings
+        self.salutation = None
         self.delivery_kind = 'attempt'
         self.page: Page | None = None
         self.space = None
@@ -185,6 +186,10 @@ class BossAdapter:
         if self.delivery_kind == 'followup':
             from job_agent.platforms.boss.followup import send
             return send(self,greeting)
+        if self.salutation is not None:
+            from job_agent.platforms.salutation import prefix
+            identity = self.page.evaluate(pages.SALUTATION_JS) or ''
+            greeting = prefix(greeting, identity, self.salutation)
         greeting = prepare_greeting(self.platform, greeting,
                                     self._setting('greeting_newline_separator', '；'))
         if self.attempted:

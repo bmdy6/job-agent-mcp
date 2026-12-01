@@ -209,7 +209,7 @@ class AlertRecoveryTest(unittest.TestCase):
         return Settings(daily={'enabled':True,'deliver_enabled':False},
             notify={'enabled':True,'channels':{'tg':{'type':'telegram','enabled':True,'chat_id':'fixture'}}})
 
-    def test_platform_and_error_alerts_expire_and_reset_on_recovery(self):
+    def test_platform_alerts_recover_but_error_alerts_remain_once_daily(self):
         from job_agent.observability import report_error, run_scope
         from job_agent.service.safety import PlatformSafety, telegram_alert
         from job_agent.platforms.session import SessionResult
@@ -228,7 +228,8 @@ class AlertRecoveryTest(unittest.TestCase):
                 self.assertEqual(send.call_count,1)
                 now.return_value+=1
                 alert()
-                self.assertEqual(send.call_count,2)
+                self.assertEqual(send.call_count,1)
+                # A continuing account fault stays quiet. Verified recovery re-arms it.
                 # Recovery survives a new safety object; a durable risk pause stays intact.
                 with Store(Path(tmp)/'jobs.sqlite3') as store:
                     store.pause_platform('boss')
@@ -236,8 +237,9 @@ class AlertRecoveryTest(unittest.TestCase):
                         check=lambda b,p,s:SessionResult(p,True,'',True))
                     safety.inspect('boss')
                     self.assertIn('boss',store.paused_platforms())
+                now.return_value+=1
                 alert()
-                self.assertEqual(send.call_count,3)
+                self.assertEqual(send.call_count,2 if kind=='platform' else 1)
 
     def test_daily_platform_check_transport_failure_is_queued_without_failure(self):
         self._daily_alert_failure(locked=False)

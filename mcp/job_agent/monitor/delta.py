@@ -15,7 +15,9 @@ class ConversationCursor:
     def select(self, summary):
         self.listed += 1
         previous = self.previous.get(summary.conversation_id)
-        changed = previous is None or previous['last_message_id'] != summary.last_message_id
+        changed = (previous is None or previous['last_message_id'] != summary.last_message_id
+                   or (self.platform == 'boss' and summary.last_time is not None and
+                       summary.last_time > (previous.get('last_time') or 0)))
         # The first poll only seeds read sessions; unread ones are still opened so a
         # reply that arrives during a deploy is not swallowed (message ids dedupe).
         wanted = summary.unread_count > 0 or (changed and not self.baseline)

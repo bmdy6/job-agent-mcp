@@ -1,6 +1,6 @@
 import time
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 import test_monitor
 from test_monitor import Source
 from job_agent.monitor import Monitor
@@ -11,7 +11,8 @@ from job_agent.browser.platform_lock import platform_lock
 class MonitorCooldownLockTests(unittest.TestCase):
     setUp=test_monitor.MonitorTests.setUp
 
-    def test_cooldown_yields_without_failure_or_delaying_the_next_due_poll(self):
+    @patch('job_agent.config.monitor.in_hours', return_value=True)
+    def test_cooldown_yields_without_failure_or_delaying_the_next_due_poll(self, _in_hours):
         previous=time.time()-600
         self.store.save_monitor_state({'boss':{'last_poll_at':previous,'count':2,'kind':'fetch'}})
         source=Source('boss')

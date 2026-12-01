@@ -1,9 +1,13 @@
 from job_agent.platforms.availability import wait_job_ready
 """One visible application effect; verify the official history independently of chat UI."""
 from time import time
-from job_agent.browser.base import Browser, Page, PageTimeout
+from job_agent.browser.base import Browser, Page, PageTimeout, BrowserError
 from job_agent.engine.models import Job
 from job_agent.platforms.zhilian import pages, receipt_reader
+
+
+class ApplicationNotStarted(pages.PlatformStateError):
+    code = 'not_started'
 
 
 class ZhilianAdapter:
@@ -38,11 +42,22 @@ class ZhilianAdapter:
         self.page = self.space.new_page()
         try:
             self.page.goto(job.url, wait_ms=15000)
-            self._guard()
-            wait_job_ready(self.page, pages.JOB_READY)
-            self._guard()
-            if pages.job_id(self.page.url()) != job.job_id:
-                raise pages.PlatformStateError('岗位跳转后 ID 不一致')
+            for observation in range(2):
+                # A document can navigate during the read-only readiness poll.
+                # Reobserve once on the same page; never replay navigation/input.
+                try:
+                    self._guard()
+                    if observation and pages.job_id(self.page.url()) != job.job_id:
+                        raise pages.PlatformStateError('岗位跳转后 ID 不一致')
+                    wait_job_ready(self.page, pages.JOB_READY)
+                    self._guard()
+                    if pages.job_id(self.page.url()) != job.job_id:
+                        raise pages.PlatformStateError('岗位跳转后 ID 不一致')
+                    break
+                except BrowserError as exc:
+                    if (observation or type(exc) is not BrowserError
+                            or exc.code != 'browser_evaluate_page_operation'):
+                        raise
         except Exception:
             self.close()
             raise
@@ -87,6 +102,15 @@ class ZhilianAdapter:
         except PageTimeout as exc:
             # The effect acknowledgement itself is unknown. No action replay.
             raise PageTimeout(f'zhilian.submit_application: {exc.code}') from None
+        except BrowserError as exc:
+            # Ego checks the hit target before mouse.down. Only this proven
+            # pre-effect failure is a skip; never replay or reset attempted.
+            # Older drivers exposed the same fixed diagnostic with a generic code.
+            if (exc.code == 'browser_click_target_recheck'
+                    or (type(exc) is BrowserError and exc.code == 'browser_error'
+                        and str(exc) == 'Ego click.target_recheck failed: browser_error')):
+                raise ApplicationNotStarted('申请按钮命中校验失败，未点击；不重放申请') from None
+            raise
         if before:
             from urllib.parse import urlsplit
             for tab in self.space.tabs():

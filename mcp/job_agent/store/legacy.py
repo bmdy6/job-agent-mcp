@@ -3,6 +3,7 @@
 Writers must be quiesced by deploy.py during upgrade/rollback. The SQL import
 ledger commits with data; archive retries after a crash cannot duplicate rows.
 """
+from job_agent.notification_topics import classify
 import fcntl
 import hashlib
 import json
@@ -49,11 +50,12 @@ def import_file(store, path, digest):
                 elif 'alert_at' in row or event.startswith(('error:', 'platform-error:')):
                     store.save_alert_receipt(event, channel, row)
                 else:
-                    store.enqueue_notification('reply:'+event+':'+channel, channel, '', '', kind='reply', status='sent')
+                    store.enqueue_notification('reply:'+event+':'+channel, channel, '', '', kind='reply', status='sent', topic='reply')
             else:
                 if not all(isinstance(row[k], str) for k in ('id','channel','title','text')) or row.get('url') is not None and not isinstance(row['url'], str):
                     raise ValueError('Invalid legacy outbox')
-                store.enqueue_notification('legacy:'+row['id'], row['channel'], row['title'], row['text'], row.get('url'))
+                store.enqueue_notification('legacy:'+row['id'], row['channel'], row['title'], row['text'], row.get('url'),
+                    topic=classify('user', row['title'], row['text']))
         return
     value = json.loads(raw)
     if not isinstance(value, dict):

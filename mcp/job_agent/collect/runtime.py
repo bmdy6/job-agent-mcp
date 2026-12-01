@@ -1,6 +1,5 @@
 """CLI composition; only this module selects live versus Fake dependencies."""
 from job_agent.observability import observed, report_error
-import importlib
 import logging
 import signal
 from job_agent.config import job_agent_home, load_config
@@ -30,32 +29,10 @@ class MissingSource:
 
 
 def create_sources(browser, settings, platforms):
-    """Use the registry factory when available; adapters remain owned by L/M.
-
-    L/M register create_sources() and search.JobSource aliases. Sources receive
-    their Browser Space on every call; construction never opens a page.
-    """
+    """Construct registered sources without opening a page."""
     from job_agent.platforms import registry
-    factory = getattr(registry, 'create_sources', None)
-    if factory is not None:
-        sources = factory()
-        if isinstance(sources, dict):
-            return [sources.get(p, MissingSource(p)) for p in platforms]
-        by_platform = {s.platform: s for s in sources}
-        return [by_platform.get(p, MissingSource(p)) for p in platforms]
-    from job_agent.platforms.spec import SPECS
-    sources = []
-    for platform in platforms:
-        directory = SPECS[platform].module_dir if platform in SPECS else platform
-        try:
-            module = importlib.import_module(f'job_agent.platforms.{directory}.search')
-            source = module.JobSource()
-            if source.platform != platform:
-                raise ValueError('Source platform mismatch')
-        except (ImportError, AttributeError):
-            source = MissingSource(platform)
-        sources.append(source)
-    return sources
+    sources = registry.create_sources()
+    return [sources.get(p, MissingSource(p)) for p in platforms]
 
 
 def telegram_alert(config, platform, code):

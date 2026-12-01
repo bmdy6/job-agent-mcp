@@ -20,7 +20,8 @@ def main():
         for name,value in json.loads(secret_file.read_text()).items():
             os.environ.setdefault(name,value)
     def stop(*_):
-        raise KeyboardInterrupt
+        from job_agent.lifecycle import Terminated
+        raise Terminated()
     signal.signal(signal.SIGTERM,stop)
     from job_agent.cli import main as cli
     return cli(['daily','--once','--scheduled',*sys.argv[1:]])

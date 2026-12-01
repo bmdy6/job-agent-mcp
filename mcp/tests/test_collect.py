@@ -88,7 +88,7 @@ class CollectTest(unittest.TestCase):
         self.assertEqual(len(good.calls), 3)
         self.assertEqual(len(self.store.list_jobs(platform='liepin')), 2)
 
-    def test_interrupted_detail_replays_page_without_duplicate(self):
+    def test_interrupted_detail_preserves_completed_lists_without_duplicate(self):
         source = Source()
         def interrupt(*a):
             raise KeyboardInterrupt
@@ -97,9 +97,11 @@ class CollectTest(unittest.TestCase):
             self.run_collect([source])
         source = Source()
         self.run_collect([source])
-        self.assertEqual(source.calls[0].page, 1)
+        self.assertEqual(source.calls, [])
         self.assertEqual(len(self.store.list_jobs()), 2)
-        self.assertEqual(self.repo.status()['pages_today']['boss'], 4)
+        self.assertEqual(self.repo.status()['pages_today']['boss'], 3)
+        self.assertEqual(source.details, ['1'])
+        self.assertEqual(self.store.get_job(1)['jd'], 'JD正文')
 
     def test_config_validates_interval_and_platform(self):
         with self.assertRaises(ValueError):
@@ -174,7 +176,7 @@ class MoreCollectTest(unittest.TestCase):
         bad.detail = fail
         result = self.run_collect([bad, good])
         self.assertEqual(result['failed'], 1)
-        self.assertEqual(len(bad.calls), 1)
+        self.assertEqual(len(bad.calls), 3)
         self.assertEqual(len(good.calls), 3)
         self.assertEqual(self.store.list_jobs(platform='boss')[0]['jd'], '')
         self.assertEqual(len(self.store.list_jobs(platform='boss')), 2)
@@ -251,6 +253,200 @@ class FilterCollectTest(unittest.TestCase):
             factory.assert_called_once_with()
             self.assertIs(sources[0], source)
             self.assertEqual(sources[1].platform, 'liepin')
+
+class DailyOpsBudgetTest(unittest.TestCase):
+    setUp = CollectTest.setUp
+    run_collect = CollectTest.run_collect
+    def test_production_budget_lists_complete_before_detail_budget_ends(self):
+        cfg=self.settings.model_copy(deep=True)
+        cfg.platform_timeout_seconds=600
+        cfg.details_per_page=30
+        cfg.platforms={'boss':cfg.platforms['boss']}
+        cfg.platforms['boss'].daily_page_limit=2
+        cfg.interval_seconds=(45,120)
+        cfg.platforms['boss'].rate.interval_seconds=(45,120)
+        source=Source()
+        def search(space,query):
+            source.calls.append(query)
+            return [JobListing('boss',str(query.page*100+i),'https://example.test/'+str(i),'公司','AI工程师',salary='10-20K') for i in range(30)]
+        source.search=search
+        source.detail=lambda space,listing: (source.details.append(listing.platform_job_id) or 'JD')
+        result=self.run_collect([source],cfg)
+        stats=result['platforms']['boss']
+        self.assertEqual(stats['pages'],2)
+        self.assertEqual(stats['jobs'],60)
+        self.assertNotIn('error',stats)
+        self.assertTrue(stats['budget_exhausted'])
+        self.assertLess(stats['details'],60)
+        self.assertEqual(self.repo.next_page('boss','AI','苏州'),3)
+
+    def test_setup_budget_warning_for_impossible_page(self):
+        cfg=self.settings.model_copy(deep=True)
+        cfg.platform_timeout_seconds=600
+        cfg.platforms['boss'].rate.interval_seconds=(45,120)
+        warnings=cfg.budget_warnings()
+        self.assertTrue(any('boss' in w and '600' in w for w in warnings))
+
+    def test_jd_backlog_survives_budget_and_restart_without_replaying_lists(self):
+        cfg=self.settings.model_copy(deep=True)
+        cfg.platforms={'boss':cfg.platforms['boss']}
+        cfg.platforms['boss'].daily_page_limit=1
+        source=Source()
+        source.detail=lambda *args: (_ for _ in ()).throw(KeyboardInterrupt())
+        with self.assertRaises(KeyboardInterrupt):self.run_collect([source],cfg)
+        self.assertEqual(self.repo.next_page('boss','AI','苏州'),2)
+        self.store.close()
+        self.store=Store(self.path);self.addCleanup(self.store.close)
+        self.repo=CollectionRepository(self.store)
+        source=Source()
+        self.run_collect([source],cfg)
+        self.assertEqual(source.calls,[])
+        self.assertEqual(source.details,['1'])
+        self.assertEqual(self.store.get_job(1)['jd'],'JD正文')
+
+    def test_lists_reserve_rate_quota_for_details_even_with_auto_timeout(self):
+        from job_agent.engine.rate import RateLimiter
+        from job_agent.store.automation import AutomationRepository
+        cfg=self.settings.model_copy(deep=True)
+        cfg.platforms={'boss':cfg.platforms['boss']}
+        cfg.platforms['boss'].daily_page_limit=10
+        cfg.platforms['boss'].rate.daily_limit=6
+        cfg.platforms['boss'].rate.hourly_limit=6
+        cfg.platforms['boss'].rate.allowed_hours=('00:00','23:59')
+        source=Source()
+        def search(space,query):
+            source.calls.append(query)
+            return [JobListing('boss',str(query.page),'https://example.test/'+str(query.page),'公司','AI工程师',salary='10-20K')]
+        source.search=search
+        def sleep(delay):self.clock[0]+=delay
+        limiter=RateLimiter(AutomationRepository(self.store),clock=lambda:self.clock[0],sleep=sleep,seed=42)
+        result=Collector(self.browser,[source],self.repo,cfg,clock=lambda:self.clock[0],sleep=sleep,limiter=limiter,seed=42).run()
+        self.assertEqual(len(source.calls),3)
+        self.assertEqual(result['platforms']['boss']['details'],3)
+        self.assertTrue(result['platforms']['boss']['lists_deferred'])
+
+
+class DetailBudgetTest(unittest.TestCase):
+    setUp = CollectTest.setUp
+    run_collect = CollectTest.run_collect
+
+    def config(self, details=1, pages=1):
+        cfg = self.settings.model_copy(deep=True)
+        cfg.platforms = {'boss': cfg.platforms['boss']}
+        cfg.platforms['boss'].daily_page_limit = pages
+        cfg.details_per_page = details
+        return cfg
+
+    def listing(self, identity, title='AI'):
+        return JobListing('boss', identity, 'https://example.test/' + identity,
+                          'Example', title, salary='10-20K', hr_name='Recruiter')
+
+    def source(self, pages):
+        source = Source()
+        def search(space, query):
+            source.calls.append(query)
+            return pages.get(query.page, [])
+        source.search = search
+        return source
+
+    def test_single_page_caps_filtering_and_duplicates(self):
+        for cap in (0, 1, 2, 5):
+            with self.subTest(cap=cap):
+                # Separate platform day/cursors for every case.
+                self.store.connection.execute('DELETE FROM collection_cursors')
+                self.store.connection.execute('DELETE FROM collection_usage')
+                self.store.connection.execute('DELETE FROM collection_filters')
+                self.store.connection.execute('DELETE FROM jobs')
+                source = self.source({1: [self.listing('filtered', '销售'),
+                    self.listing('a'), self.listing('a'), self.listing('b'), self.listing('c')]})
+                stats = self.run_collect([source], self.config(cap))['platforms']['boss']
+                self.assertEqual(source.details, ['a', 'b', 'c'][:cap])
+                self.assertEqual(stats['detail_budget']['cycle_limit'], cap)
+
+    def test_multiple_pages_overlap_and_backlog_only_restart(self):
+        cfg = self.config(pages=2)
+        self.repo.ingest(self.listing('old'), [])
+        source = self.source({1: [self.listing('a'), self.listing('b')],
+                              2: [self.listing('a'), self.listing('c')]})
+        self.run_collect([source], cfg)
+        self.assertEqual(source.details, ['a', 'c'])
+        self.assertEqual(self.repo.next_page('boss', 'AI', '苏州'), 3)
+        self.store.close()
+        self.store = Store(self.path); self.addCleanup(self.store.close)
+        self.repo = CollectionRepository(self.store)
+        source = self.source({})
+        self.run_collect([source], cfg)
+        self.assertEqual(source.calls, [])
+        self.assertEqual(set(source.details), {'b', 'old'})
+        self.assertTrue(all(job['jd'] for job in self.store.list_jobs()))
+
+    def test_new_candidates_precede_old_backlog_and_refresh_keeps_filters(self):
+        cfg = self.config(pages=3)
+        cfg.refresh_daily = True
+        self.repo.ingest(self.listing('old'), [])
+        source = self.source({1: [self.listing('filtered', '销售'), self.listing('a')]})
+        self.run_collect([source], cfg)
+        self.assertEqual(source.details, ['filtered', 'old'])
+        # The unselected current row becomes durable backlog on the next run.
+        source = self.source({})
+        self.run_collect([source], cfg)
+        self.assertEqual(source.calls, [])
+        self.assertEqual(source.details, ['a'])
+
+    def test_search_steps_and_details_share_persistent_smaller_limit(self):
+        from job_agent.engine.rate import RateLimiter
+        from job_agent.store.automation import AutomationRepository
+        for quota in (3, 4):
+            with self.subTest(quota=quota):
+                cfg = self.config(details=3, pages=10)
+                cfg.platforms['boss'].rate.daily_limit = quota
+                cfg.platforms['boss'].rate.hourly_limit = 20
+                cfg.platforms['boss'].rate.allowed_hours = ('00:00', '23:59')
+                source = self.source({1: [self.listing(str(quota) + str(i)) for i in range(3)]})
+                def search_steps(space, query):
+                    yield
+                    return source.search(space, query)
+                source.search_steps = search_steps
+                self.clock[0] += 86400
+                repo = AutomationRepository(self.store)
+                def sleep(delay): self.clock[0] += delay
+                limiter = RateLimiter(repo, clock=lambda: self.clock[0], sleep=sleep, seed=42)
+                previous = len(repo.operations('boss', 'collect'))
+                stats = Collector(self.browser, [source], self.repo, cfg,
+                    clock=lambda: self.clock[0], sleep=sleep, limiter=limiter).run()['platforms']['boss']
+                self.assertEqual(len(source.calls), 1)
+                self.assertEqual(len(source.details), quota - 2)
+                self.assertEqual(stats['operations'], quota)
+                self.assertEqual(len(repo.operations('boss', 'collect')) - previous, quota)
+                # Recreate the limiter; the same day's reserved quota still blocks I/O.
+                before = len(source.details)
+                limiter = RateLimiter(AutomationRepository(self.store), clock=lambda: self.clock[0])
+                Collector(self.browser, [source], self.repo, cfg,
+                    clock=lambda: self.clock[0], sleep=sleep, limiter=limiter).run()
+                self.assertEqual(len(source.details), before)
+
+    def test_backlog_and_empty_details_spend_same_total_cap(self):
+        for i in range(5): self.repo.ingest(self.listing('old' + str(i)), [])
+        source = self.source({1: [self.listing('new'), self.listing('later')]})
+        source.detail = lambda space, row: (source.details.append(row.platform_job_id) or '')
+        cfg = self.config(pages=3)
+        cfg.refresh_daily = True
+        stats = self.run_collect([source], cfg)['platforms']['boss']
+        self.assertEqual(source.details, ['new', 'old4', 'old3'])
+        self.assertEqual(stats['details_selected'], 3)
+        self.assertEqual(stats['details'], 0)
+        cfg.platforms['boss'].daily_page_limit = 0
+        source = self.source({})
+        self.run_collect([source], cfg)
+        self.assertEqual(source.calls + source.details, [])
+
+    def test_check_exposes_same_budget_without_platform_access(self):
+        from job_agent.service.collection import check_collection
+        cfg = Settings(collect=self.config(details=2, pages=3))
+        with patch('job_agent.service.collection.load_config', return_value=cfg):
+            budget = check_collection(['boss'])['detail_budgets']['boss']
+        self.assertEqual(budget, {'per_page': 2, 'cycle_limit': 6, 'backlog_only_limit': 6})
+
 
 class CollectionDetailLimitTest(unittest.TestCase):
     setUp = CollectTest.setUp

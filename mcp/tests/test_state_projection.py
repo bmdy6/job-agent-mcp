@@ -71,6 +71,19 @@ for name,data in {'monitor-state.json':diag,'monitor-runtime.json':dict(state='r
             after['dashboard_html']=re.sub(r'<section><h2>模型调用与费用</h2>.*?</section>','',after['dashboard_html'])
             # The cohort note dropped an internal ticket number; the meaning is unchanged.
             before=json.loads(json.dumps(before,ensure_ascii=False).replace('（复用 #'+'59）','（与招呼语版本哈希相同）'))
+            # A new read-only config diagnostic is additive, not persisted state.
+            self.assertEqual(after['setup_check'].pop('collection_budget'),{'ok':True,'warnings':[]})
+            # Dashboard additions are intentional; retain exact old data comparison
+            # and compare the stable metric contract across the new HTML layout.
+            for key in ('ops', 'roles', 'selection', 'reply_details'):
+                self.assertIn(key, after['dashboard'])
+                after['dashboard'].pop(key)
+            from test_dashboard import Document
+            old_html = before.pop('dashboard_html')
+            new_html = after.pop('dashboard_html')
+            self.assertEqual(Document(old_html).metrics, Document(new_html).metrics)
+            for heading in ('全量求职漏斗', '待本人回复', '自动运维'):
+                self.assertIn(heading, new_html)
             for key in before:
                 self.assertEqual(before[key],after[key],key)
             # Optional local evidence contains synthetic data only.
