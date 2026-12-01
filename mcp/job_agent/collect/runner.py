@@ -1,4 +1,5 @@
 """Coordinate JobSource calls. Browser driver and SQLite are opaque interfaces."""
+from job_agent.platforms.pause import pause_status
 from job_agent.observability import observed, report_error
 from contextlib import ExitStack
 from job_agent.browser.platform_lock import platform_lock, PlatformBusy
@@ -191,8 +192,9 @@ class Collector:
                     options=self.settings.platforms.get(name)
                     if not options or not options.enabled: continue
                     stats=result['platforms'][name]=dict(pages=0,jobs=0,new=0,refreshed=0,filtered=0,details=0,operations=0)
-                    if name in self.repo.store.paused_platforms():
-                        stats['error']='risk_control_paused'
+                    pauses = self.repo.store.paused_platforms()
+                    if name in pauses:
+                        stats['error']=pause_status(pauses[name])
                         result['failed']+=1
                         continue
                     budget=self.settings.timeout_seconds(name)
