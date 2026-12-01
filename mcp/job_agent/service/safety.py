@@ -42,6 +42,10 @@ def telegram_alert(config,platform,reason,space_name=None):
     action = info.owner_action
     if reason in {'login_required', 'login_paused', 'not_logged_in', 'login_expired', 'auth_required'}:
         action = f'在 Ego 空间「{space}」登录'
+    elif reason == 'ego_cli_unavailable':
+        action = '检查 Ego CLI 可执行路径和权限。'
+    elif reason in {'ego_connection_error', 'ego_startup_failed', 'browser_error', 'page_timeout'}:
+        action = '检查 Ego Lite 是否可启动、连接及任务空间状态，再重试检查。'
     text=kv([('平台',LABELS[platform]),('原因码',info.code),('问题',info.description),('处理',action)])
     from job_agent.monitor.receipts import digest
     key='platform-error:'+digest(platform,reason,space)

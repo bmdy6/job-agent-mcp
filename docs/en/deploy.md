@@ -35,7 +35,41 @@ One deployment proceeds in this order:
 7. Switch current atomically, and write the two plists atomically and separately. The switch finishes while both services are stopped. On failure, the whole set of state is restored.
 8. Reinstall the daily plist. The calendar stays, and RunAtLoad plus a 1800-second interval trigger are added. Then start monitoring. Daily does not set KeepAlive and is not kickstarted. On start it checks that day's completion marker and the active window first. While deployment holds daily.lock, it does not deliver. Monitoring must finish one new poll on the new PID with no failures. The default wait limit is 600 seconds, and `--health-timeout` changes it.
 
-After the output shows `status: deployed` and a new poll record, the Mac main repository can pull the deployed commit, and then the MCP can be restored. The `deployment` field of `setup_check`, MCP `status`, and `reply_monitor_status` returns the current full commit, the schema, the runtime, and `executing_commit`. `executing_commit` shows whether the MCP is still running old code. When the working-tree code has no deployment manifest, executing_commit is null, and it is not presented as the snapshot that is running.
+After the output shows `status: deployed` and a new poll record, the Mac main repository can pull the deployed commit, and then the MCP can be restored. Verify background upgrades and MCP reconnection separately:
+
+- `setup_check.deployment` and MCP `status.deployment` retain the installation target's `commit/schema_version/runtime` and the querying client's `executing_commit`. A worktree without a deployment manifest returns null for `executing_commit`; its client version cannot be confirmed from the manifest.
+- `reply_monitor_status.deployment` (also `status.monitor.deployment`) preserves the background process's saved startup identity. Queries never overwrite it with the current installation target. With no background record, the existing keys return null and `verified: false`.
+- `reply_monitor_status.installation_deployment` identifies the current installation target; `client_deployment.executing_commit` identifies the querying client when known. Neither proves the background version. Check a running PID, a `last_poll_at` after this deployment, and the background `deployment.executing_commit` matching the reviewed target. A stopped process's historical record remains visible and does not mean it is running.
+
+Reconnecting MCP does not upgrade the background service. Deploying the background service does not reload an existing MCP process. Check both identities separately.
+
+For an MCP registered from a source checkout without a deployment manifest, verify the querying client separately:
+
+1. Inspect the effective registration in the environment of the client you are using. Choose the corresponding read-only command:
+
+   ```sh
+   codex mcp get job-agent
+   # For Claude Code instead: claude mcp get job-agent
+   ```
+
+   Check the executable, absolute `--project` path, launcher path and `JOB_AGENT_HOME`. Another client's registration is not evidence for this client. If a launcher wraps startup, check which project it actually imports. Inspect environment values locally; do not copy them into public logs.
+2. Replace the example path below with the registered `--project` path. Verify the repository and full commit against the reviewed target. If the path differs, correct this client's registration using the [Mac setup guide](../mac-quickstart.md), rather than updating a different checkout.
+
+   ```sh
+   git -C "/absolute/path/to/job-agent/mcp" rev-parse --show-toplevel
+   git -C "/absolute/path/to/job-agent/mcp" rev-parse HEAD
+   git -C "/absolute/path/to/job-agent/mcp" status --short
+   ```
+
+   Uncommitted source changes affect execution too. A matching HEAD with a modified worktree does not establish that the reviewed commit is running unchanged.
+3. Use the current client's MCP reconnect/restart control. If unavailable, end and restart only the current CLI session. Call `setup_check()` and `status()` in the new connection. Do not use global `pkill` or stop other clients or the background monitor to refresh MCP.
+4. Use that client's startup logs or process information to identify its new MCP child process after reconnection. Correlate its actual launch command, project path, PID and start time. On macOS, inspect the MCP PID already identified as belonging to this client:
+
+   ```sh
+   ps -p "<MCP_PID>" -o pid=,ppid=,lstart=,command=
+   ```
+
+   `reply_monitor_status.pid` belongs to the background monitor, not MCP. Source mode may still return null for `executing_commit`. Without evidence of a new process and its launch path, report only the verified disk checkout and reconnection attempt. Git HEAD, callable tools and the installation target's `commit` (sometimes displayed as installed commit) do not establish that this client loaded the target version. Keep that uncertainty explicit and verify the background identity separately as described above.
 
 `service.deployment.status()` is the shared deployment-status interface. A Telegram command entry point should reuse it. Real sending and receiving of Telegram commands still has to be accepted on its own in that notification environment.
 

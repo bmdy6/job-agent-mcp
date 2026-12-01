@@ -33,7 +33,41 @@ uv run --project mcp python scripts/deploy.py                       # 默认 ori
 7. 原子切换 current，并分别原子写入两份 plist。两项服务停用期间完成切换，失败时恢复整组状态。
 8. 重装每日 plist（保留 calendar，增加 RunAtLoad 和 1800 秒周期触发），再启动监听。每日不设置 KeepAlive，也不 kickstart；启动时先检查当日完成标记和活跃时段，部署持有 daily.lock 时不会投递。监听需由新 PID 完成一次新轮询且无失败，默认等待上限 600 秒（可用 `--health-timeout` 修改）。
 
-确认输出 `status: deployed` 和新轮询记录后，Mac 主仓库才可 pull 已部署提交，再恢复 MCP。`setup_check`、MCP `status`、`reply_monitor_status` 的 `deployment` 返回当前完整提交、schema、runtime 和 `executing_commit`；后者用于识别 MCP 是否仍在执行旧代码。工作树代码没有部署清单时 executing_commit 为 null，不冒充当前运行快照。
+确认输出 `status: deployed` 和新轮询记录后，Mac 主仓库才可 pull 已部署提交，再恢复 MCP。后台升级和 MCP 重连分别核验：
+
+- `setup_check.deployment`、MCP `status.deployment` 保留安装目标 `commit/schema_version/runtime` 和查询客户端的 `executing_commit`。工作树没有部署清单时 `executing_commit` 为 null，表示无法凭清单确认客户端版本。
+- `reply_monitor_status.deployment`（也见 `status.monitor.deployment`）来自后台启动时保存的实际运行记录；查询不会用安装目标覆盖它。没有后台记录时保留原字段并返回 null、`verified: false`。
+- `reply_monitor_status.installation_deployment` 是当前安装目标；`client_deployment.executing_commit` 是本次查询客户端的版本线索。两者都不能代替后台实际记录。确认后台 PID 正在运行、`last_poll_at` 在本次部署后更新，并核对后台 `deployment.executing_commit` 与目标提交一致；停用后的历史记录也会保留，不代表仍在运行。
+
+只重连 MCP 不会升级后台，只部署后台也不会让已运行的 MCP 自动重载代码。分别完成上述核对，不用一次工具能调用成功替代版本核验。
+
+源码方式注册的 MCP 没有部署清单时，按以下步骤核验查询客户端：
+
+1. 在正在使用的客户端所属环境查看注册项；以下只读取配置，不重启服务（选择对应客户端）：
+
+   ```sh
+   codex mcp get job-agent
+   # Claude Code 用户改用：claude mcp get job-agent
+   ```
+
+   核对命令、参数中的 `--project` 绝对路径、启动包装器路径和 `JOB_AGENT_HOME`。必须是该客户端实际生效的注册项；不要用另一个客户端的注册项替代。若通过包装器启动，继续核对包装器实际导入的项目。只在本机查看配置，不把其中的环境变量值贴进公开日志。
+2. 将下面路径替换为注册项中的实际 `--project` 路径，确认所属仓库和完整提交与已审查目标一致。若路径不符，先按 [Mac 安装教程](mac-quickstart.md) 修正该客户端注册项；不要只更新另一份检出目录。
+
+   ```sh
+   git -C "/absolute/path/to/job-agent/mcp" rev-parse --show-toplevel
+   git -C "/absolute/path/to/job-agent/mcp" rev-parse HEAD
+   git -C "/absolute/path/to/job-agent/mcp" status --short
+   ```
+
+   未提交源码改动也会影响执行内容；`HEAD` 相同但工作树有改动时，不能声称运行的是原样已审查提交。
+3. 使用当前客户端的 MCP 重连/重启入口；若没有该入口，结束并重新启动当前 CLI 会话。在新连接中调用 `setup_check()` 和 `status()`。只处理自己的当前客户端会话，不使用全局 `pkill` 或停止其他客户端、后台监听来“刷新 MCP”。
+4. 从该客户端的启动日志或进程信息确认这是重连后的新 MCP 子进程，关联实际启动命令、项目路径、PID 和启动时间。macOS 可对已确认属于当前客户端的 MCP PID 做只读检查：
+
+   ```sh
+   ps -p "<MCP_PID>" -o pid=,ppid=,lstart=,command=
+   ```
+
+   `reply_monitor_status.pid` 属于后台监听，不是 MCP PID。源码模式的 `executing_commit` 仍可能为 null；没有新进程及其启动路径证据时，只能确认磁盘源码和重连操作，不能仅凭 Git HEAD、工具可调用、安装目标 `commit`（有的界面称 installed commit）声称客户端已加载目标版本。保留这一未核实项，后台版本仍按前述后台记录单独核对。
 
 `service.deployment.status()` 提供共享部署状态接口；TG 指令入口应复用它。TG 指令的真实收发仍需在自己的通知环境中独立验收。
 

@@ -146,14 +146,14 @@ claude mcp add job-agent --transport stdio --scope user \
 
 若客户端找不到 `uv`，先在终端 `command -v uv`，将注册命令中的 `-- uv` 换为输出的绝对可执行路径。别把 API key 放进注册参数。重新打开客户端会话，让 AI 调用 `setup_check()`、`search_jobs()`、`funnel_stats()`。
 
-成功标准：客户端能列出 job-agent 工具，岗位库查询返回空列表而不是数据库错误。`setup_check.ok` 是所有诊断项的合取，不能作为单一安装或在线判断：
+成功标准：客户端能列出 job-agent 工具，岗位库查询返回空列表而不是数据库错误。在提供 `required/status` 字段的诊断版本中，`setup_check.ok` 只汇总 `required: true` 的必需项，可选项未通过或 `not_checked` 不会单独让总结果失败。较旧版本可能把可选项也计入总结果，应逐项查看，不能把总结果当作完整在线状态：
 
 | 项目 | 首次安装时怎么理解 |
 | --- | --- |
 | `config`、`database` | 应通过；缺库回到第 2 步。旧库版本不匹配走部署迁移。 |
 | `resume`、`scoring_credentials` | 准备评分时应通过。缺主简历不代表采集和监听服务离线。 |
-| `experience` | 可选补充，没有额外经历可暂留缺项。 |
-| `ego_spaces` | 当前检查实现固定返回未验证，甚至已运行时也如此；不能要求它全绿，更不要据此反复建空间。 |
+| `experience` | 可选补充；没有额外经历可暂留缺项，不影响必需项的总体结果。 |
+| `ego_spaces` | 新诊断中是可选项，`not_checked` 表示本次未检查空间；旧版可能仅返回未验证。两者都不证明空间缺失或服务离线，应按实际配置和浏览器状态核对，不据此反复建空间。 |
 | `platform_sessions` | starter 未选平台时未验证正常；选定平台并本人登录后再检查。 |
 | `daily_last_run`、`monitor_diagnostics` | 最后记录，不等于当前完整运行状态；结合 `status()` / `reply_monitor_status()`、时间戳和原因码。 |
 
