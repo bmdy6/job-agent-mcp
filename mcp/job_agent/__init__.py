@@ -5,7 +5,7 @@ __version__ = "0.2.0"
 
 def runtime_identity():
     """Report only verified provenance; never infer a revision from the caller cwd."""
-    from importlib.metadata import distribution, version
+    from importlib.metadata import PackageNotFoundError, distribution, version
     import json
     import os
     from pathlib import Path
@@ -32,11 +32,15 @@ def runtime_identity():
             vcs = direct.get('vcs_info', {})
             if vcs.get('vcs') == 'git':
                 revision = vcs.get('commit_id', 'unknown')
-        except (ValueError, TypeError, AttributeError):
+        except (PackageNotFoundError, ValueError, TypeError, AttributeError):
             pass
     if not isinstance(revision, str) or not re.fullmatch(r'[0-9a-f]{40,64}', revision):
         revision = 'unknown'
-    return {'version': __version__, 'sdk': version('mcp'), 'source': revision,
+    try:
+        sdk = version('mcp')
+    except PackageNotFoundError:
+        sdk = 'unknown'
+    return {'version': __version__, 'sdk': sdk, 'source': revision,
             'dirty': dirty, 'pid': os.getpid()}
 
 
