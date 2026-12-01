@@ -31,7 +31,7 @@ mcp = AuditedMCP(
 mcp._mcp_server.version = __version__
 mcp._mcp_server.instructions += "\nRuntime: " + version_banner()
 
-Platform = Literal["boss", "liepin", "51job", "zhilian", "nowcoder", "maimai"]
+from job_agent.platforms.spec import ToolPlatform as Platform
 Platforms = Annotated[list[Platform], Field(min_length=1, max_length=len(get_args(Platform)))]
 JobID = Annotated[str, Field(pattern=r"^[A-Za-z0-9:_-]{1,160}$")]
 JobIDs = Annotated[list[JobID], Field(min_length=1, max_length=100)]
