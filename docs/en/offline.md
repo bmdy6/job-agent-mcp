@@ -8,6 +8,7 @@ After Python 3.10+ and uv are installed, `uv sync --project mcp` is enough to us
 
 Run the commands below from the repository root. `JOB_AGENT_HOME` points at a newly created temporary directory. The demo configuration and the jobs are created by the example.
 
+<!-- ci-offline -->
 ```sh
 export JOB_AGENT_HOME="$(mktemp -d)"
 cat > "$JOB_AGENT_HOME/config.yaml" <<'YAML'
@@ -20,6 +21,7 @@ uv run --project mcp job-agent collect --once --dry-run --platform boss
 
 Collection dry-run uses FakeBrowser / FakeSource and writes only `collect-dry-run.sqlite3`. To try the read tools, the next block creates a separate synthetic job in the temporary directory's `jobs.sqlite3`. It was not collected from a recruiting site, and it was not scored by a model.
 
+<!-- ci-offline -->
 ```sh
 uv run --project mcp python - <<'PY'
 import json
@@ -76,3 +78,6 @@ the same call_id afterwards. A started record without a final result means an
 unknown outcome, never success or permission to replay effects.
 An incomplete trailing record blocks later bootstrap calls; preserve and inspect
 the journal locally rather than automatically truncating unknown evidence.
+CI executes the marked shell blocks above verbatim with synthetic data in a temporary
+`JOB_AGENT_HOME`. Ubuntu CI verifies local Linux behavior. WSL has not been tested
+in a real WSL environment; native Windows is unsupported (POSIX locks are required).
