@@ -1,27 +1,53 @@
 """Session skips, durable risk pause, and explicit login-guarded resume."""
 import logging
+import sqlite3
 from job_agent.platforms.session import check_session
 from job_agent.engine.rate import RateDeferred
 from job_agent.store.automation import AutomationRepository
 
 from job_agent.platforms.spec import PLATFORM_LABELS as LABELS
+from job_agent.user_action import (
+    PAUSE_REASONS, SESSION_REASONS, account_action, account_reason, rearm_account_actions,
+)
 
 
 def telegram_alert(config,platform,reason,space_name=None):
     if not config.notify.enabled:
         return
+    from job_agent.observability import notify_once
+    canonical = account_reason(platform, reason)
+    space = space_name or config.collect.task_space_name
+    telegram_ok = True
+    types = {channel.type for channel in config.notify.channels.values() if channel.enabled}
+    if canonical and 'telegram' in types:
+        from job_agent.store import Store
+        impact = '该平台的自动操作已暂停。' if canonical in PAUSE_REASONS else '本轮需要该账号的自动操作已跳过。'
+        try:
+            with Store() as store:
+                action = account_action(config, store, platform, reason, space=space, impact=impact)
+        except (OSError, sqlite3.Error):
+            logging.getLogger(__name__).warning('account alert registration unavailable platform=%s', platform)
+            telegram_ok = False
+        else:
+            if action:
+                key, title, text = action
+                telegram_ok = notify_once(config, key, title, text, platform=platform, daily=True,
+                                          topic='user_action', channel_type='telegram')
+    if canonical and 'webhook' not in types:
+        return telegram_ok
+
     from job_agent.textfmt import kv
     from job_agent.runtime_policy import describe
     info = describe(reason, stage='session_preflight', platform=platform)
     action = info.owner_action
     if reason in {'login_required', 'login_paused', 'not_logged_in', 'login_expired', 'auth_required'}:
-        action = f'在 Ego 空间「{space_name or config.collect.task_space_name}」登录'
+        action = f'在 Ego 空间「{space}」登录'
     text=kv([('平台',LABELS[platform]),('原因码',info.code),('问题',info.description),('处理',action)])
-    from job_agent.observability import notify_once
     from job_agent.monitor.receipts import digest
-    key='platform-error:'+digest(platform,reason,space_name or config.collect.task_space_name)
-    return notify_once(config,key,'job-agent 平台检查',text,
-                       platform=platform)
+    key='platform-error:'+digest(platform,reason,space)
+    legacy_ok = notify_once(config,key,'job-agent 平台检查',text,
+                            platform=platform,channel_type='webhook' if canonical else None)
+    return telegram_ok and legacy_ok
 
 
 class PlatformSafety:
@@ -51,6 +77,7 @@ class PlatformSafety:
         else:
             from job_agent.observability import recover_alerts
             recover_alerts(self.config,platform)
+            rearm_account_actions(self.repo.store, platform, SESSION_REASONS, space=self.space_name)
             self.alert_failed.discard(platform)
         return result
 
@@ -75,6 +102,8 @@ class PlatformSafety:
         if not result.ok:
             return {'resumed':False,**result.as_dict()}
         resumed=self.repo.resume(platform,expected=original)
+        if resumed:
+            rearm_account_actions(self.repo.store, platform, PAUSE_REASONS)
         return {**result.as_dict(),'resumed':resumed,**({'reason':'pause_changed'} if not resumed else {})}
 
 

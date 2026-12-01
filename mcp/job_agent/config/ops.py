@@ -80,6 +80,18 @@ def default_reviewers():
             Reviewer(name='cross', lane='cross', enabled=False)]
 
 
+class LinearSync(Strict):
+    enabled: bool = Field(default=False, strict=True)
+    issue_id: str = Field(default='', pattern=r'^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})?$')
+    mcp_server: str = Field(default='linear-personal', pattern=r'^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$')
+
+    @model_validator(mode='after')
+    def require_issue(self):
+        if self.enabled and not self.issue_id:
+            raise ValueError('Linear sync requires the UUID of an existing issue')
+        return self
+
+
 class OpsSettings(Strict):
     enabled: bool = False
     replies: bool = False
@@ -112,6 +124,7 @@ class OpsSettings(Strict):
     review_login: str = ''
     reviewers: list[Reviewer] = Field(default_factory=default_reviewers)
     rules: Rules = Field(default_factory=Rules)
+    linear: LinearSync = Field(default_factory=LinearSync)
     fixer: Fixer = Field(default_factory=Fixer)
     deep_fixer: DeepFixer = Field(default_factory=DeepFixer)
 

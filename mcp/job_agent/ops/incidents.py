@@ -60,7 +60,8 @@ def rows(data, owner=None, opened=False):
         row=dict(safe_finding(item['finding']),fingerprint=fp,owner=item.get('owner','auto-ops'),
                  status=status(item),count=item.get('count',item['finding'].get('count',1)),
                  first_seen=item.get('first_seen',item.get('created_at')),last_seen=item.get('last_seen'),
-                 issue=item.get('issue'),pr=item.get('pr'))
+                 issue=item.get('issue'),issue_repository=item.get('issue_repository'),
+                 issue_binding_error=item.get('issue_binding_error'),pr=item.get('pr'))
         if owner and row['owner']!=owner or opened and row['status'] in TERMINAL: continue
         result.append(row)
     return sorted(result,key=lambda r:(r['owner'],r['fingerprint']))
@@ -100,7 +101,8 @@ def sync(store,data,at):
         if 'finding' not in item: continue
         item.setdefault('owner','auto-ops')
         projection=dict(owner=item['owner'],status=status(item),count=item.get('count',item['finding'].get('count',1)),
-                        issue=item.get('issue'),pr=item.get('pr'),failed_repairs=item.get('failed_repairs',0),
+                        issue=item.get('issue'),issue_repository=item.get('issue_repository'),
+                        issue_binding_error=item.get('issue_binding_error'),pr=item.get('pr'),failed_repairs=item.get('failed_repairs',0),
                         deep_failures=item.get('deep_failures',0),last_failure=token(item.get('last_failure'),''))
         item['status']=projection['status']
         if projection==item.get('_journal'): continue

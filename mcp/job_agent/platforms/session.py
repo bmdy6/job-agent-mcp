@@ -57,6 +57,8 @@ class SessionResult:
     account_type: str = 'unknown'
 
     def as_dict(self):
+        if self.ok:
+            return asdict(self)
         from job_agent.runtime_policy import describe
         return {**asdict(self), 'reason_info': describe(self.reason, stage='session_preflight', platform=self.platform).as_dict()}
 
