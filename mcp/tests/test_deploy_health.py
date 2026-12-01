@@ -27,6 +27,26 @@ class DeployHealthTest(unittest.TestCase):
         self.assertFalse(deploy.poll_healthy(state(boss="fetch_failed", job51="risk_control_paused"), baseline))
         self.assertTrue(deploy.poll_healthy(state(boss="ok", job51="risk_control_paused"), baseline))
 
+    def test_staggered_reads_require_success_in_this_process_and_a_current_read(self):
+        poll = state(boss="not_due", liepin="ok", job51="risk_control_paused")
+        poll.update(started_at=100, last_poll_at=150)
+        baseline = ["boss", "liepin", "job51"]
+        boss = poll["result"]["platforms"]["boss"]
+        boss.update(consecutive_failures=0, last_success_at=120)
+        self.assertTrue(deploy.poll_healthy(poll, baseline))
+
+        for timestamp in (None, 99, 151):
+            with self.subTest(timestamp=timestamp):
+                boss["last_success_at"] = timestamp
+                self.assertFalse(deploy.poll_healthy(poll, baseline))
+        boss.update(last_success_at=120, consecutive_failures=1)
+        self.assertFalse(deploy.poll_healthy(poll, baseline))
+        boss.update(consecutive_failures=0, status="page_timeout")
+        self.assertFalse(deploy.poll_healthy(poll, baseline))
+        boss["status"] = "not_due"
+        poll["result"]["platforms"]["liepin"].update(status="not_due", last_success_at=130, consecutive_failures=0)
+        self.assertFalse(deploy.poll_healthy(poll, baseline))
+
     def test_already_failing_platform_does_not_block_deploy(self):
         self.assertTrue(deploy.poll_healthy(state(boss="ok", liepin="receipt_unknown"), ["boss"]))
 
