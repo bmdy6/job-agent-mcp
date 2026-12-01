@@ -225,6 +225,15 @@ JOB_AGENT_DEPLOY_REHEARSE=1 uv run --project mcp python -m unittest discover -s 
 本机运行状态在 `ops status` 可审查；held/held_running 由 codex-deep 核对外部实际结果后处理，
 不提供自动清空预算的命令；不明进程须先核对外部事实，不能清状态抢占。
 
+`job-agent ops reconcile-uncertain` 在控制器锁内仅执行 GitHub GET 和本机台账对账，
+不启动 worker、发送通知、合并或部署。它要求可信 Issue、仓库和固定 head/base 的合并意图；
+旧 held 记录还须有历史不明操作标记与匹配的检查回执。只有明确的已合并结果和 base 祖先证据
+才能确认合并。当前 main 已前进时，旧 SHA 不会重新排入部署；若当前不可变运行时、
+部署成功及健康回执、可信仓库的提交祖先关系均匹配，则采用已成功部署的后继版本进入观察，
+不明部署也只凭该正向证据对账，不重试部署。缺证据保持 held。
+返回值包含 advanced、held、failed 和有界错误阶段；partial/held 或控制器锁忙返回退出码 75。
+`ops status` 展示最近一轮远程诊断、已确认合并及采用的发布 SHA；下一轮健康读取清除旧的瞬时错误。
+
 ## 七层防线与风险分级
 
 | 文章防线 | 当前实现 | 边界 / 未做部分 |
