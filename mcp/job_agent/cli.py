@@ -67,7 +67,7 @@ def main(argv=None):
     collect.add_argument('--platform', action='append', choices=('boss', 'zhilian', 'liepin', '51job', 'nowcoder', 'maimai'))
     collect.add_argument('--dry-run', action='store_true', help='Fake sources and a separate SQLite database; no browser or notifications')
     daily = sub.add_parser('daily', help='Run an explicitly authorized daily collection/delivery round')
-    daily.add_argument('--scheduled', action='store_true', help='Wait for active hours under daily lock')
+    daily.add_argument('--scheduled', action='store_true', help='Wait for active hours before acquiring daily lock')
     daily.add_argument('--once', action='store_true', required=True)
     daily.add_argument('--collection-page-limit', type=int, choices=range(1,21), help='Temporary lower collection page ceiling for acceptance')
     daily.add_argument('--max-per-platform', type=int, help='Acceptance-only cap, 1..3 jobs per platform')

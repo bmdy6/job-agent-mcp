@@ -45,12 +45,12 @@ class BootResumeTest(unittest.TestCase):
         self.assertEqual(result['status'], 'completed')
         self.assertTrue(result['resumed'])
 
-    def test_scheduled_wait_holds_lock(self):
+    def test_scheduled_wait_releases_lock(self):
         from job_agent.service.daily import run_lock
-        def wait(config):
-            with self.assertRaisesRegex(RuntimeError, 'already running'):
-                with run_lock(self.home): pass
-        with patch('job_agent.service.daily.wait_until_active', side_effect=wait) as waiting:
+        def wait(config, **kwargs):
+            with run_lock(self.home): pass
+        with patch('job_agent.service.daily.wait_until_active', side_effect=wait) as waiting, \
+             patch('job_agent.service.daily.active', return_value=True):
             daily_once(config=self.cfg, scheduled=True)
         waiting.assert_called_once()
 
