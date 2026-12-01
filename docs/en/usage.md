@@ -2,7 +2,7 @@
 
 # Usage and tool reference
 
-For a first installation use the [complete Mac walkthrough (Chinese)](../mac-quickstart.md) and [minimal starter](../../examples/mac-starter.yaml). When storing credentials in a private local file, use its MCP launcher wrapper. The direct registration below assumes the MCP process already receives the scoring key in its environment.
+For a first installation follow the [English quickstart](quickstart.md). It uses the generated local launcher and stops before real collection. The direct registration below assumes the MCP process already receives credentials in its environment.
 
 The only backend is `engine.backend: own`. All business data lives in `~/.job-agent/jobs.sqlite3`. MCP and the CLI share the service. Platform pages are visited only by the adapters and the Ego Lite driver. TG is currently a notification outlet. A command inlet is planned.
 
@@ -44,7 +44,7 @@ The example uses `gpt-6.1-sol` and `service_tier: priority`. Replace them with a
 
 New jobs written by collection appear automatically in the pending-score statistics. Only a job that has a JD and was not filtered can be scored. The daily task does not run paid scoring on its own. An imported old score and reason (including a zero score that has a reason) are kept and skipped. There is no automatic rescore. Fill in a missing JD before scoring. `failed/invalid_model_result` does not store a score. The user can preview and authorize again. A request that was already sent, and then timed out, lost its connection, or was cut off because the process exited, keeps an unknown status and a placeholder so it is not charged twice. A person has to check it before it is handled. It cannot be rerun directly.
 
-`setup_check` checks the local database, scoring credentials, main resume and Ego configuration, then runs login preflight in the configured collection space. `ok/missing` aggregate only checks with `required: true`; optional experience, unstarted delivery/monitor spaces and historical run diagnostics remain separately visible. `status` distinguishes `passed/failed/not_checked/not_applicable`; daily history retains its original run status. `verified: false` is not verified success. Login checks are not applicable with no enabled platforms. Anonymous public Maimai collection needs no App login, while enabled delivery or monitoring still requires strict preflight. The Ego CLI resolves from PATH, falling back to `~/.local/bin/ego-browser`; detection and execution use the same path. CLI, connection and startup errors retain browser reason codes rather than claiming the account is logged out. `platform_limits` warnings are project reference values, not official platform quotas. Paid scoring uses the three tools above.
+`setup_check` defaults to local checks. Inspect `capabilities` for local queries, collection, scoring, delivery, monitoring and notifications; each has `ready`, `missing` and `next_step`. Only explicit `setup_check(live_probe=true, platforms=["boss"])` visits temporary platform pages. Login, CAPTCHA and risk controls go to the owner. See the [quickstart](quickstart.md).
 
 ## Data and logs
 

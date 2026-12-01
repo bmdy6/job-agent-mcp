@@ -2,7 +2,7 @@
 
 # Unified deployment
 
-New owners should first follow the [Mac walkthrough (Chinese)](../mac-quickstart.md), log in themselves and authorize a single monitor pass. Native deployment requires the default `$HOME/.job-agent`; custom homes are supported for manual use and injected-controller rehearsals only. First deployment starts monitoring; keep `daily.enabled: false` until daily automation is separately authorized.
+New owners should first complete the [local quickstart](quickstart.md), then install Ego, log in themselves and separately authorize a single monitor pass. Native deployment requires the default `$HOME/.job-agent`; custom homes are supported for manual use and injected-controller rehearsals only. First deployment starts monitoring; keep `daily.enabled: false` until daily automation is separately authorized.
 
 Monitor and heartbeat launchers resolve configured Telegram tokens from the environment, then the private (0600) `daily.env.json`, then the optional legacy key file. An invalid private file stops startup instead of silently falling back. Only configured Telegram token names are exported to the monitor child. Daily loads all values from this file, including scoring credentials. MCP needs the walkthrough's wrapper to load the file for scoring.
 
@@ -72,6 +72,8 @@ For an MCP registered from a source checkout without a deployment manifest, veri
    `reply_monitor_status.pid` belongs to the background monitor, not MCP. Source mode may still return null for `executing_commit`. Without evidence of a new process and its launch path, report only the verified disk checkout and reconnection attempt. Git HEAD, callable tools and the installation target's `commit` (sometimes displayed as installed commit) do not establish that this client loaded the target version. Keep that uncertainty explicit and verify the background identity separately as described above.
 
 `service.deployment.status()` is the shared deployment-status interface. A Telegram command entry point should reuse it. Real sending and receiving of Telegram commands still has to be accepted on its own in that notification environment.
+
+The transaction acquires the daily lock before taking its snapshot or stopping either service. An active daily run makes the CLI return exit code 75 and reason `daily_busy`. The ops controller retains the confirmed merge SHA, then retries on a later poll after the lock is free.
 
 ## Daily tasks and credentials
 

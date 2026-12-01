@@ -483,6 +483,12 @@ class OpsTests(unittest.TestCase):
         cmd,kw=calls[-1]
         self.assertEqual(cmd[-2:],['--health-timeout','900']); self.assertIn('/opt/homebrew/bin',kw['env']['PATH'])
         self.assertEqual(kw['cwd'],ROOT)
+        def busy(cmd, **kw):
+            if cmd[0] == 'git':
+                return run(cmd, **kw)
+            raise subprocess.CalledProcessError(os.EX_TEMPFAIL, cmd,
+                output=json.dumps({'status':'deferred', 'reason':'daily_busy'}))
+        self.assertEqual(deploy_main(self.config, MERGE, runner=busy)['reason'], 'daily_busy')
         def dirty(cmd,**kw): return subprocess.CompletedProcess(cmd,0,'dirty' if cmd[1]=='status' else 'main','')
         with self.assertRaises(ValueError): deploy_main(self.config,MERGE,runner=dirty)
 
@@ -641,6 +647,37 @@ print(json.dumps([out] if '--slurp' in args else out))
         self.assertEqual(item['phase'],'resolved')
         self.assertEqual(len(json.loads(ghstate.read_text())['issues']),1)
         self.assertEqual(self.store.schema_version,7)
+
+    def test_busy_deployment_resumes_after_restart_without_remerging_or_breaker(self):
+        gh = Mock()
+        gh.prs.return_value = []
+        gh.api.return_value = {'id': 18}
+        busy = {'status':'deferred', 'reason':'daily_busy'}
+        deployer = Mock(side_effect=[busy, busy, {'status':'deployed'}])
+        controller = Controller(self.store, self.config, self.home, github=gh, deployer=deployer)
+        finding = problem('boss', 'receipt_unknown', 'mcp/job_agent/service/daily.py')
+        fp = finding['fingerprint']
+        controller.discover({'run_id':'r', 'problems':[finding]}, AT)
+        gh.issues.return_value = [issue_fixture(9, fp)]
+        controller.assign_issues(create=True)
+        item = controller.data['items'][fp]
+        item.update(phase='merging', pr=17)
+        controller.perform_deploy(item, MERGE, AT)
+        self.assertEqual((item['phase'], item['merge_sha']), ('awaiting_deploy', MERGE))
+
+        restarted = Controller(self.store, self.config, self.home, github=gh, deployer=deployer)
+        restarted.assign_issues(create=False)
+        with patch.object(restarted, 'local_active', return_value=1):
+            restarted.poll_prs(AT+150)
+        self.assertEqual(deployer.call_count, 1)
+        restarted.poll_prs(AT+300)
+        self.assertEqual(restarted.data['items'][fp]['phase'], 'awaiting_deploy')
+        restarted.poll_prs(AT+600)
+        self.assertEqual(restarted.data['items'][fp]['phase'], 'verifying')
+        self.assertEqual([call.args[1] for call in deployer.call_args_list], [MERGE]*3)
+        self.assertEqual(restarted.data['auto_merges'][MERGE]['merged_at'], AT)
+        self.assertNotIn('failure', restarted.data['auto_merges'][MERGE])
+        gh.merge.assert_not_called()
 
     def test_deployment_failure_held_and_does_not_call_second_rollback(self):
         c=Controller(self.store,self.config,self.home,github=Mock(),deployer=Mock(side_effect=RuntimeError))
