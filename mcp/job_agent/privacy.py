@@ -20,6 +20,7 @@ DATABASES = {
     'greeting-generation.sqlite3': ('calls', 'cache'),
 }
 EXCLUDED = {'runtime'}  # immutable executable snapshots are reinstalled from a pinned revision
+SQLITE_SUFFIXES = {'.sqlite3', '.sqlite', '.db'}
 
 
 def _regular(path):
@@ -121,18 +122,22 @@ def _parents(root, relative):
         root.mkdir(mode=0o700, exist_ok=True)
 
 
+def _copy_file(source, target):
+    with source.open('rb') as src:
+        fd = os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, 'wb') as dst:
+            shutil.copyfileobj(src, dst)
+
+
 def _snapshot(source, target):
-    if source.suffix in {'.sqlite3', '.sqlite', '.db'}:
+    if source.suffix in SQLITE_SUFFIXES:
         _write(target, b'')
         with closing(read_connection(source)) as src, closing(sqlite3.connect(target)) as dst:
             src.backup(dst)
             if dst.execute('PRAGMA quick_check').fetchone()[0] != 'ok':
                 raise ValueError('Database integrity check failed')
     else:
-        with source.open('rb') as src:
-            fd = os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
-            with os.fdopen(fd, 'wb') as dst:
-                shutil.copyfileobj(src, dst)
+        _copy_file(source, target)
 
 
 def _outside(source, target):
@@ -191,6 +196,11 @@ def restore(source, destination, *, writers_stopped=False, confirm=False):
         if path.resolve() != path.absolute():
             raise ValueError('Backup member must not traverse symlinks')
         _regular(path)
+        if path.suffix in SQLITE_SUFFIXES:
+            for suffix in ('-wal', '-shm', '-journal'):
+                sidecar = path.with_name(path.name + suffix)
+                if sidecar.exists() or sidecar.is_symlink():
+                    raise ValueError('Backup database must not have SQLite sidecars')
         if _digest(path) != digest:
             raise ValueError('Backup checksum mismatch')
     if not confirm:
@@ -202,7 +212,9 @@ def restore(source, destination, *, writers_stopped=False, confirm=False):
         for name in files:
             target = destination / name
             _parents(destination, Path(name).parent)
-            _snapshot(source / 'data' / name, target)
+            # Snapshots are already standalone databases. Never reopen them through
+            # SQLite here: only the main-file bytes were covered by the manifest.
+            _copy_file(source / 'data' / name, target)
     except BaseException:
         shutil.rmtree(destination)
         raise
