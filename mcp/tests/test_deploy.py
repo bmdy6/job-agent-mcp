@@ -195,10 +195,12 @@ class DeployTests(unittest.TestCase):
         self.assertEqual(deploy.schema_version(self.home/'jobs.sqlite3'), 4)
         self.assertEqual(len(self.app.state()['history']), 2)
 
-    def test_busy_daily_refuses_migration_and_restores_unloaded_services(self):
-        with deploy.exclusive(self.home/'daily.lock'):
-            with self.assertRaisesRegex(RuntimeError, 'Busy: daily.lock'):
+    def test_busy_daily_defers_before_snapshot_or_stopping_any_service(self):
+        with deploy.exclusive(self.home/'daily.lock'), patch.object(self.app, 'snapshot') as snapshot:
+            with self.assertRaisesRegex(deploy.DailyBusy, 'Busy: daily.lock'):
                 self.perform()
+        snapshot.assert_not_called()
+        self.assertEqual(self.launchd.events, [])
         self.assertEqual(deploy.schema_version(self.home/'jobs.sqlite3'), 3)
         self.assertFalse(self.app.current.exists())
         self.assertEqual(self.launchd.loaded, set(deploy.LABELS))

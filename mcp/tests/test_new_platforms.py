@@ -20,6 +20,23 @@ class NewSources(unittest.TestCase):
         with self.assertRaises(Unverified): parse_search({'ready':False,'items':[]},SearchQuery('AI','苏州'))
         with self.assertRaises(RiskControl): parse_search({'risk':True},SearchQuery('AI','苏州'))
 
+    def test_nowcoder_nationwide_keeps_keyword_and_identity_filters(self):
+        from job_agent.platforms.nowcoder.pages import parse_search
+        row={'url':'https://www.nowcoder.com/jobs/detail/475028','title':'AI应用开发',
+             'company':'示例','city':'南京/苏州','experience':'2026届'}
+        data=lambda item: {'ready':True,'items':[item]}
+        for city in ('全国','苏州','南京'):
+            with self.subTest(city=city):
+                result=parse_search(data(row),SearchQuery('AI应用',city))
+                self.assertEqual([job.city for job in result],['南京/苏州'])
+        self.assertEqual(parse_search(data(row),SearchQuery('AI应用','上海')),[])
+        for change in ({'title':'测试工程师'},{'city':''},{'city':'   '},{'company':''},
+                       {'company':'   '},{'title':'   '},
+                       {'url':'https://evil.example/jobs/detail/475028'},
+                       {'url':'https://www.nowcoder.com/jobs/detail/unknown'}):
+            with self.subTest(change=change):
+                self.assertEqual(parse_search(data({**row,**change}),SearchQuery('AI应用','全国')),[])
+
     def test_detail_rejects_wrong_identity(self):
         from job_agent.platforms.nowcoder.pages import parse_detail, Unverified
         listing=JobListing('nowcoder','1','https://www.nowcoder.com/jobs/detail/1','示例','AI')

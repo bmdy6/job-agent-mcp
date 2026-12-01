@@ -144,7 +144,12 @@ def deploy_main(config, merge_sha, *, runner=subprocess.run):
     if run(['git','rev-parse','origin/main']).stdout.strip()!=merge_sha:
         raise ValueError('main advanced; human deployment review required')
     run(['git','merge','--ff-only','origin/main'])
-    result=run([sys.executable,'scripts/deploy.py','--revision',merge_sha,'--health-timeout','900'],timeout=1800)
+    try:
+        result=run([sys.executable,'scripts/deploy.py','--revision',merge_sha,'--health-timeout','900'],timeout=1800)
+    except subprocess.CalledProcessError as error:
+        if error.returncode == os.EX_TEMPFAIL and json.loads(error.stdout or 'null') == {'status':'deferred','reason':'daily_busy'}:
+            return {'status':'deferred','reason':'daily_busy'}
+        raise
     data=json.loads(result.stdout)
     if data.get('status')!='deployed' or data.get('commit')!=merge_sha or not data.get('health'):
         raise ValueError('Deployment health not confirmed')
@@ -446,7 +451,7 @@ class Controller:
         used=sum(datetime.fromtimestamp(json.loads(r[0])['at'],zone).date()==today
             for r in self.store.connection.execute("SELECT summary FROM events WHERE source_key LIKE ?", ('ops-deep-attempt:%' if deep else 'ops-attempt:%',)))
         uncertain=sum(bool(i.get('uncertain_workers')) for i in self.data['items'].values())
-        active=(sum(v.get('phase')=='repairing' for v in self.data.get('local_prs',{}).values()) if deep else self.local_active()+uncertain)+sum(i['phase'] in (('starting','fixing','held_running','merging','deploying','verifying') if deep else ('starting','fixing','awaiting_pr','held_running','merging','deploying','verifying'))
+        active=(sum(v.get('phase')=='repairing' for v in self.data.get('local_prs',{}).values()) if deep else self.local_active()+uncertain)+sum(i['phase'] in (('starting','fixing','held_running','merging','awaiting_deploy','deploying','verifying') if deep else ('starting','fixing','awaiting_pr','held_running','merging','awaiting_deploy','deploying','verifying'))
                    for i in self.data['items'].values())
         paused=self.store.paused_platforms()
         paused_verifications=[
@@ -676,7 +681,7 @@ class Controller:
                     receipt['phase']='halted'; self.persist()
                     self.notify('local-no-head:'+key, '本地 CI 修复没有产生新 head，需要人工核对 PR #'+key)
                 continue
-            active=self.local_active()+sum(i['phase'] in ('starting','fixing','held_running','merging','deploying')
+            active=self.local_active()+sum(i['phase'] in ('starting','fixing','held_running','merging','awaiting_deploy','deploying')
                                           for i in self.data['items'].values())
             if active>=options.fixer.max_concurrent: continue
             scope=options.repository.lower().replace('/','@')
@@ -811,6 +816,15 @@ class Controller:
                 return False, 'local_' + name + '_review_not_completed'
         return True, 'ready'
 
+    def deployment_writers_idle(self, item):
+        # A deployment snapshots and may restore the database. Recheck at every
+        # attempt, including a retry after daily has freed its lock.
+        return (not self.local_active()
+                and not any(other.get('uncertain_workers') for other in self.data['items'].values())
+                and not any(other is not item and other['phase'] in
+                            ('starting','fixing','held_running','merging','awaiting_deploy','deploying')
+                            for other in self.data['items'].values()))
+
     def poll_prs(self,at):
         self.at=at
         prs=self.github.prs()
@@ -819,6 +833,10 @@ class Controller:
         for fp,item in list(self.data['items'].items()):
             phase=item['phase']
             if item.get('owner')=='user' or not self.issue_verified(fp,item): continue
+            if phase == 'awaiting_deploy':
+                if self.deployment_writers_idle(item):
+                    self.perform_deploy(item, item['merge_sha'], at)
+                continue
             if phase in ('merging','deploying'):
                 # Reconcile a lost merge response without issuing a second merge or deployment.
                 pr=self.github.pr(item['pr'])
@@ -866,10 +884,7 @@ class Controller:
                 continue
             item.pop('gate_since',None)
             if not self.config.ops.auto_merge and not self.recovery_allowed(item): continue
-            if self.local_active() or any(other.get('uncertain_workers') for other in self.data['items'].values()): continue
-            if any(other is not item and other['phase'] in ('starting','fixing','held_running','deploying')
-                   for other in self.data['items'].values()):
-                continue  # Quiesce all ops writers before deploy.py snapshots/restores the database.
+            if not self.deployment_writers_idle(item): continue
             # Refresh the complete evidence immediately before mutation; SHA is pinned by GitHub PUT.
             fresh=self.github.pr(pr['number'])
             if fresh['head']['sha']!=pr['head']['sha']: continue
@@ -967,13 +982,18 @@ class Controller:
         dry_run=bool(self.store.connection.execute('SELECT dry_run FROM store_mode WHERE id=1').fetchone()[0])
         self.store.close()
         error_type=None
+        result=None
         try:
-            self.deployer(self.config,sha)
+            result=self.deployer(self.config,sha)
         except Exception as error:
             error_type=type(error).__name__
         finally:
             reopened=type(self.store)(path,dry_run=dry_run)
             self.store.connection=reopened.connection
+        if result == {'status':'deferred','reason':'daily_busy'}:
+            item['phase']='awaiting_deploy'
+            self.persist()
+            return
         if error_type:
             item.update(phase='held',last_failure='deployment_failed')
             if item.get('owner')=='codex-deep': self.fail(item,at,'deploy_failed')
@@ -1077,6 +1097,7 @@ class Controller:
             if self.config.ops.repository:
                 self.assign_issues(create=self.config.ops.auto_fix)
             if (self.config.ops.auto_fix or self.config.ops.auto_merge or
+                    any(i['phase']=='awaiting_deploy' for i in self.data['items'].values()) or
                     (self.config.ops.enabled and self.config.ops.gate.mode=='local'
                      and self.config.ops.repository and self.config.ops.repo_path)):
                 self.poll_prs(at)

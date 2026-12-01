@@ -2,6 +2,7 @@
 import logging
 from job_agent.browser.base import PageTimeout
 from job_agent.platforms.boss import pages
+from job_agent.platforms.boss.reconciliation import select_existing_session
 
 log = logging.getLogger(__name__)
 
@@ -38,7 +39,7 @@ class BossReplySource:
                     empty += 1
                     continue
                 stage, selector = 'session_identity', '[role=listitem] .friend-content'
-                projection = pages.select_session(row)
+                projection = select_existing_session(row)
                 ready = pages.session_ready(row)
                 stage = 'session_select'
                 if row.get('encryptBossId'):

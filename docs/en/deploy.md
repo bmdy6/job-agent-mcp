@@ -73,6 +73,8 @@ For an MCP registered from a source checkout without a deployment manifest, veri
 
 `service.deployment.status()` is the shared deployment-status interface. A Telegram command entry point should reuse it. Real sending and receiving of Telegram commands still has to be accepted on its own in that notification environment.
 
+The transaction acquires the daily lock before taking its snapshot or stopping either service. An active daily run makes the CLI return exit code 75 and reason `daily_busy`. The ops controller retains the confirmed merge SHA, then retries on a later poll after the lock is free.
+
 ## Daily tasks and credentials
 
 config.yaml, daily.yaml, daily.enabled, delivery quotas, and secret files are left unchanged. An existing calendar, environment variables, and temporary cap parameters of the daily task are kept. hour and minute are read from the merged configuration only on the first install. A redeploy does not turn daily tasks on. When the calendar reaches its set time, it still runs under the authorized configuration that was already there.

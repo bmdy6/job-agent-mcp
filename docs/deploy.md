@@ -71,6 +71,8 @@ uv run --project mcp python scripts/deploy.py                       # 默认 ori
 
 `service.deployment.status()` 提供共享部署状态接口；TG 指令入口应复用它。TG 指令的真实收发仍需在自己的通知环境中独立验收。
 
+部署事务在备份和停服务前获取 daily 锁，并一直持有至事务完成。daily 运行中时，CLI 返回退出码 75 和原因 `daily_busy`；运维控制器保留已合并的 SHA，在后续轮询重试。
+
 ## 每日任务与凭据
 
 不改 config.yaml、daily.yaml、daily.enabled、投递额度或任何密钥文件。已有 calendar、环境变量及每日任务临时 cap 参数会保留；首次安装才从合并配置读 hour/minute。不会因为重新部署开启每日任务。calendar 到达既定时间后仍按原有授权配置执行。
