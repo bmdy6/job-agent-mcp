@@ -5,6 +5,7 @@ import json
 from pathlib import PurePosixPath
 import re
 import subprocess
+import time
 
 from job_agent.ops.review import important, latest as review_latest, policy_id
 
@@ -35,11 +36,18 @@ class GitHub:
         if pages: command+=['--paginate','--slurp']
         if method!='GET': command+=['--method',method]
         if data is not None: command+=['--input','-']
-        try:
-            result=self.runner(command,input=json.dumps(data) if data is not None else None,
-                text=True,capture_output=True,timeout=60,check=True)
-        except subprocess.CalledProcessError as error:
-            raise GitHubCommandError(error,method,endpoint) from None
+        for attempt in range(3):
+            try:
+                result=self.runner(command,input=json.dumps(data) if data is not None else None,
+                    text=True,capture_output=True,timeout=60,check=True)
+                break
+            except subprocess.CalledProcessError as error:
+                # Only a read with a transport EOF is safe to replay. A mutation's
+                # remote effect is unknown even when its response was lost.
+                eof=re.search(r'(?:^|[\s:])(?:unexpected )?EOF\s*$',error.stderr or '')
+                if method!='GET' or data is not None or not eof or attempt==2:
+                    raise GitHubCommandError(error,method,endpoint) from None
+                time.sleep(attempt+1)
         value=json.loads(result.stdout)
         return [v for page in value for v in page] if pages else value
 
