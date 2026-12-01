@@ -2,7 +2,7 @@
 
 # Unified deployment
 
-New owners should first follow the [Mac walkthrough (Chinese)](../mac-quickstart.md), log in themselves and authorize a single monitor pass. Native deployment requires the default `$HOME/.job-agent`; custom homes are supported for manual use and injected-controller rehearsals only. First deployment starts monitoring; keep `daily.enabled: false` until daily automation is separately authorized.
+New owners should first complete the [local quickstart](quickstart.md), then install Ego, log in themselves and separately authorize a single monitor pass. Native deployment requires the default `$HOME/.job-agent`; custom homes are supported for manual use and injected-controller rehearsals only. First deployment starts monitoring; keep `daily.enabled: false` until daily automation is separately authorized.
 
 Monitor and heartbeat launchers resolve configured Telegram tokens from the environment, then the private (0600) `daily.env.json`, then the optional legacy key file. An invalid private file stops startup instead of silently falling back. Only configured Telegram token names are exported to the monitor child. Daily loads all values from this file, including scoring credentials. MCP needs the walkthrough's wrapper to load the file for scoring.
 
