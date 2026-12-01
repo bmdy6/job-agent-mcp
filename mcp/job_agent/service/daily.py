@@ -401,11 +401,16 @@ def _daily_once(*, result, previous, config=None, max_per_platform=None, collect
                         result['notifications']['followup']=notify_report(store,config,followups)
                         result['followup']={**followups,'items':[{k:v for k,v in item.items() if k!='message'} for item in followups['items']]}
                 summarize(result,config)
-                retry_errors=[s.get('error') for s in result['collection'].get('platforms',{}).values()
-                              if s.get('error') and s.get('error') not in NON_BLOCKING_COLLECTION_ERRORS | BUSY_COLLECTION_ERRORS
-                              and s.get('error') not in PAUSED_STATUSES | {'risk_control','login_required'}]
-                if result['collection'].get('busy') or result['collection'].get('stopped'):
-                    retry_errors.append('collection_busy_or_stopped')
+                ignored_errors = (NON_BLOCKING_COLLECTION_ERRORS | BUSY_COLLECTION_ERRORS
+                                  | PAUSED_STATUSES | {'risk_control', 'login_required'})
+                failed_platform, collection_error = next((
+                    (platform, stats['error']) for platform, stats in result['collection'].get('platforms', {}).items()
+                    if stats.get('error') and stats['error'] not in ignored_errors
+                ), (None, None))
+                if failed_platform is not None:
+                    result.update(platform=failed_platform, stage='collection')
+                elif result['collection'].get('busy') or result['collection'].get('stopped'):
+                    collection_error = 'collection_busy_or_stopped'
                 retry_pending=any((r.status==Status.FAILED and r.reason==Reason.PRECHECK_ERROR) or (r.status==Status.SKIPPED and r.reason==Reason.NOT_STARTED) or r.status==Status.PENDING and r.reason.value not in
                     {'daily_limit','risk_control','disabled','resume_flow_unverified','resume_attachment_required'}
                     for r in store.records() if store.identity(r.job).get('id') in result.get('selected',[]))
@@ -419,9 +424,10 @@ def _daily_once(*, result, previous, config=None, max_per_platform=None, collect
                 if config.daily.deliver_enabled and any(v=='unverified_cooldown' for v in cooling.values()):
                     # Not finished: the cooled platform resumes on the next periodic trigger.
                     retry_pending=True
-                result['reason_code']=(retry_errors[0] if retry_errors else 'collection_pending' if collection_pending else 'delivery_pending' if retry_pending else
-                                       result['errors'][0]['error'] if result.get('errors') else 'ok')
-                result['status']='failed' if result.get('errors') or retry_errors else 'deferred' if retry_pending else 'completed'
+                result['reason_code'] = collection_error or (
+                    'collection_pending' if collection_pending else 'delivery_pending' if retry_pending else
+                    result['errors'][0]['error'] if result.get('errors') else 'ok')
+                result['status']='failed' if result.get('errors') or collection_error else 'deferred' if retry_pending else 'completed'
                 result['current_step']='complete' if result['status']=='completed' else result['current_step']
                 from job_agent.service.delivery_report import today_success_counts, next_resume
                 from job_agent.store.reporting import hourly_times
