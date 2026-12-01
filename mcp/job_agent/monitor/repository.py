@@ -5,8 +5,8 @@ def jobs_by_id(store):
     return {j['id']: j for j in store.list_jobs(include_deleted=True)}
 
 def sent_jobs(store):
-    sent = {d['job_id'] for d in store.list_deliveries() if d['status'] == 'sent'}
-    return {i: j for i, j in jobs_by_id(store).items() if i in sent}
+    """Compatibility name: listenable jobs, not a delivery-success statistic."""
+    return {j['id']: j for j in store.list_monitor_jobs()}
 
 def ingest(store, platform, events, *, cursor=None):
     with store.transaction():
