@@ -280,9 +280,11 @@ class DeliveryEngine:
         except Exception as exc:
             report_error(exc,platform=job.platform,stage='delivery',
                          alert=not self.store.dry_run and getattr(exc,'code','') not in {'risk_control','unexpected_redirect','login_required'})
-            if getattr(exc,'code','') == 'not_started':
+            if getattr(exc,'code','') in {'not_started','agency_identity_unverified'}:
                 # The adapter proved nothing was clicked; this is a skip, not an unknown outcome.
-                self.store.update(job, Status.SKIPPED, Reason.NOT_STARTED, error_detail=str(exc)[:2000])
+                reason=(Reason.AGENCY_IDENTITY_UNVERIFIED if getattr(exc,'code','')=='agency_identity_unverified'
+                        else Reason.NOT_STARTED)
+                self.store.update(job, Status.SKIPPED, reason, error_detail=str(exc)[:2000])
                 return
             if getattr(exc,'code','') in {'risk_control','unexpected_redirect'} and self.safety is not None:
                 # Keep the original unverified/effect boundary; persistence precedes notification.

@@ -17,13 +17,13 @@ class DailyQueue:
         A real unknown receipt (including one from another batch) always wins.
         """
         latest=self.connection.execute('SELECT * FROM deliveries WHERE job_id=? ORDER BY id DESC LIMIT 1',(job_id,)).fetchone()
-        if not latest or latest['status']!='skipped' or latest['reason_code']!='not_started':
+        if not latest or latest['status']!='skipped' or latest['reason_code'] not in {'not_started','agency_identity_unverified'}:
             return False
         return not self.connection.execute("""SELECT 1 FROM deliveries u WHERE job_id=? AND
             (status='sent' OR (status='unverified' AND
                 (reason_code<>'interrupted' OR batch_id IS NULL OR NOT EXISTS (
                     SELECT 1 FROM deliveries n WHERE n.job_id=u.job_id AND n.batch_id=u.batch_id
-                    AND n.id>u.id AND n.status='skipped' AND n.reason_code='not_started')))) LIMIT 1""",
+                    AND n.id>u.id AND n.status='skipped' AND n.reason_code IN ('not_started','agency_identity_unverified'))))) LIMIT 1""",
             (job_id,)).fetchone()
 
     def uncertain_events(self):
@@ -85,7 +85,7 @@ class DailyQueue:
                 counts[reason]=counts.get(reason,0)+1
 
         eligible=[]
-        for row in self.connection.execute('''SELECT j.*,q.status AS queue_status,q.reason_code,q.attempted_at
+        for row in self.connection.execute('''SELECT j.*,q.status AS queue_status,q.reason_code,q.attempted_at,q.error_detail AS queue_error_detail
                 FROM jobs j LEFT JOIN delivery_queue q ON j.id=q.job_id
                 WHERE j.deleted_at IS NULL AND j.url<>'' '''):
             j=dict(row); p=j['platform']; status=j['queue_status']
@@ -117,11 +117,16 @@ class DailyQueue:
             if status and not describe(j['reason_code']).known:
                 exclude(p, 'unknown_reason')
                 continue
+            if status=='skipped' and j['reason_code']=='agency_identity_unverified':
+                from job_agent.platforms.boss.identity import agency_quarantined
+                if agency_quarantined(j,j['queue_error_detail']):
+                    exclude(p,'agency_identity_unverified')
+                    continue
             if j['id'] in sent_today:
                 continue
-            if j['id'] in uncertain or status=='unverified' or (status=='skipped' and j['reason_code'] not in {'cooldown','legacy_filtered','duplicate_company','company_duplicate','not_started'}):
+            if j['id'] in uncertain or status=='unverified' or (status=='skipped' and j['reason_code'] not in {'cooldown','legacy_filtered','duplicate_company','company_duplicate','not_started','agency_identity_unverified'}):
                 continue
-            if status=='skipped' and j['reason_code']=='not_started' and not self.not_started_proven(j['id']):
+            if status=='skipped' and j['reason_code'] in {'not_started','agency_identity_unverified'} and not self.not_started_proven(j['id']):
                 continue
             # Match the confirmed-batch rebind rule; an attempted pending/failed
             # snapshot is not a fresh job, even if its latest status is stale.
@@ -157,7 +162,8 @@ class DailyQueue:
                     chosen.append(j)
                     if remaining[j['platform']] is not None:
                         remaining[j['platform']]-=1
-            if any(j not in chosen for j in old):
+            if any(j not in chosen and j['platform'] not in blocked
+                   and (remaining[j['platform']] is None or remaining[j['platform']]>0) for j in old):
                 break
         return chosen
 
@@ -171,11 +177,15 @@ class DailyQueue:
             return False
         if not row:
             return True
+        if row['status']=='skipped' and row['reason_code']=='agency_identity_unverified':
+            from job_agent.platforms.boss.identity import agency_quarantined
+            if agency_quarantined(self.identity(job),row['error_detail']):
+                return False
         if row['status'] in {'unverified'}:
             return False
-        if row['status']=='skipped' and row['reason_code'] not in {'cooldown','legacy_filtered','duplicate_company','company_duplicate','not_started'}:
+        if row['status']=='skipped' and row['reason_code'] not in {'cooldown','legacy_filtered','duplicate_company','company_duplicate','not_started','agency_identity_unverified'}:
             return False
-        if row['status']=='skipped' and row['reason_code']=='not_started':
+        if row['status']=='skipped' and row['reason_code'] in {'not_started','agency_identity_unverified'}:
             return self.not_started_proven(self.identity(job)['id'])
         if row['status'] in {'sent','skipped'}:
             return not self.duplicate_for(job,CooldownSettings.model_validate(config.get('cooldown',{})))
