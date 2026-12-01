@@ -164,7 +164,7 @@ class MonitorConfigConsumerTests(unittest.TestCase):
                 'SELECT classification_source FROM replies WHERE id=?', (ids[0],)).fetchone()[0]
             self.assertEqual(state, 'processing')
             with llm_usage.ledger() as db:
-                self.assertEqual(db.execute("SELECT COUNT(*) FROM calls WHERE status='in_progress'").fetchone()[0], 1)
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM calls WHERE status='dispatched'").fetchone()[0], 1)
             raise TimeoutError('synthetic unknown outcome')
         with patch('job_agent.service.reply_classification.resolve_key', return_value='fixture'), \
              patch('job_agent.service.reply_classification.request_completion', side_effect=transport) as api, \

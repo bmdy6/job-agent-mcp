@@ -1,4 +1,4 @@
-"""Rules first, bounded optional model fallback using the scoring provider/config.
+"""Rules first, bounded optional model fallback using the shared request interface.
 
 Never sends or accepts invitations. Model errors are terminal observable fallbacks,
 not retries. Historical replay supplies explicit reply IDs to an isolated store.
@@ -6,15 +6,14 @@ not retries. Historical replay supplies explicit reply IDs to an isolated store.
 import json
 import re
 from pathlib import Path
-from job_agent.service.scoring import request_completion, resolve_key, ProviderRejected
+from job_agent.service.model_requests import ModelRequest, request_completion, resolve_key, ProviderRejected, ProviderUnknown
 from job_agent.store import signals as sql
 
 CATEGORIES={'interview','resume_request','rejection','question','other'}
 FORMS={'online','onsite','phone','unknown'}
 
-from job_agent.config.llm import provider_settings, resolve_model
+from job_agent.config.llm import provider_settings
 from job_agent.service.prompt_files import render_prompt
-from job_agent.service import llm_usage
 
 
 def evidence(body):
@@ -83,16 +82,16 @@ def classify(body,settings,*,use_model=False,config=None,run_id=None):
              'max_completion_tokens':settings.max_completion_tokens,
              'response_format':{'type':'json_object'},
              'messages':[{'role':'system','content':render_prompt('reply_classification',config)},{'role':'user','content':json.dumps({'message':body},ensure_ascii=False)}]}
-    call_id,reason=llm_usage.reserve(config,'reply_classification',run_id)
+    request = ModelRequest(config, 'reply_classification', run_id,
+        transport=request_completion, credential_resolver=resolve_key)
+    call_id,reason=request.reserve()
     if not call_id:return result('other',0,body,source='fallback',error=reason)
     try:
-        response,_=request_completion(payload,settings,resolve_key(settings))
+        response,_=request.complete(payload)
     except Exception as exc:
-        llm_usage.finish(call_id,None,resolve_model(config,'reply_classification'),'provider_error')
         out=result('other',0,body,source='fallback',model=settings.model,error='provider_unavailable')
-        out['failure_kind'] = str(exc) if isinstance(exc,ProviderRejected) and re.fullmatch(r'HTTP_\d{3}',str(exc)) else type(exc).__name__ if isinstance(exc,(TimeoutError,ConnectionError,OSError)) else 'unavailable'
+        out['failure_kind'] = str(exc) if isinstance(exc,ProviderRejected) and re.fullmatch(r'HTTP_\d{3}',str(exc)) else exc.failure_kind if isinstance(exc,ProviderUnknown) else 'unavailable'
         return out
-    llm_usage.finish(call_id,response.get('usage') if isinstance(response,dict) else None,resolve_model(config,'reply_classification'))
     try: return parse_result(response,body,settings)
     except ValueError:
         return result('other',0,body,source='fallback',model=settings.model,error='invalid_model_result')

@@ -73,7 +73,7 @@ def reserve(config,purpose,run_id, *, historical_calls=0):
                         reason='budget_currency_mismatch';break
                     if sum(r['cost'] or 0 for r in subset)>=limit:
                         reason='daily_cost_exhausted';break
-                    if any(r['status']=='in_progress' for r in subset):
+                    if any(r['status'] in {'in_progress','dispatched'} for r in subset):
                         reason='budget_call_in_progress';break
                     if any(r['cost'] is None and r['currency'] for r in subset):
                         reason='budget_cost_unknown';break
@@ -101,6 +101,14 @@ def reserve(config,purpose,run_id, *, historical_calls=0):
         except Exception:
             pass  # The durable daily claim still prevents repeated alert dispatch.
     return ident,reason
+
+
+def claim_dispatch(ident, purpose, run_id, model):
+    """Consume the persisted dispatch right exactly once, without schema changes."""
+    with ledger() as db:
+        return bool(db.execute(
+            "UPDATE calls SET status='dispatched' WHERE id=? AND purpose=? AND run_id IS ? "
+            "AND model=? AND status='in_progress'", (ident, purpose, run_id, model)).rowcount)
 
 
 def finish(ident,usage,model,status='completed'):
