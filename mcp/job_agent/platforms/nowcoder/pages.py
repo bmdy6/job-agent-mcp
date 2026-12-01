@@ -61,8 +61,10 @@ def parse_search(data,query):
         if not isinstance(row,dict):raise Unverified('牛客列表行结构已变')
         try:url=clean_job_url(row.get('url',''))
         except ValueError:continue
-        if not all(isinstance(row.get(k),str) and row[k] for k in ('title','company','city')):continue
-        if query.keyword.casefold() not in row['title'].casefold() or query.city not in row['city'].split('/'):continue
+        if not all(isinstance(row.get(k),str) and row[k].strip() for k in ('title','company','city')):continue
+        if query.keyword.casefold() not in row['title'].casefold():continue
+        # 全国 is the site's unrestricted search scope, not a listing city name.
+        if query.city != '全国' and query.city not in row['city'].split('/'):continue
         graduation=row.get('experience','')
         result.append(JobListing('nowcoder',url.rsplit('/',1)[-1],url,row['company'],row['title'],
                                  city=row['city'],salary=row.get('salary',''),experience=graduation,
