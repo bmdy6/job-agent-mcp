@@ -253,7 +253,11 @@ try {
 
 
 class EgoConnectionError(BrowserError):
-    pass
+    code = 'ego_connection_error'
+
+
+class EgoCLIUnavailable(BrowserError):
+    code = 'ego_cli_unavailable'
 
 
 class EgoConnectionTimeout(PageTimeout):
@@ -265,7 +269,7 @@ class EgoStartupError(BrowserError):
 
 
 class EgoBrowser:
-    def __init__(self, executable: str = '~/.local/bin/ego-browser', *, timeout_s: float = 30,
+    def __init__(self, executable: str | None = None, *, timeout_s: float = 30,
                  keepalive_seconds: float = 300, on_event=None, human_input=None, startup_timeout_s=60, auto_launch=True):
         if timeout_s <= 0:
             raise ValueError('timeout_s must be positive')
@@ -274,7 +278,9 @@ class EgoBrowser:
         self.startup_timeout_s = startup_timeout_s
         self.auto_launch = auto_launch
         self._startup_retry_at = 0
-        self.executable = str(Path(executable).expanduser())
+        from shutil import which
+        self.executable = (str(Path(executable).expanduser()) if executable is not None
+                           else which('ego-browser') or str(Path('~/.local/bin/ego-browser').expanduser()))
         self.timeout_s = timeout_s
         self.human_input = human_input or InputSettings()
         self._mouse_samples = deque(maxlen=self.human_input.mouse_sample_window)
@@ -346,7 +352,7 @@ class EgoBrowser:
             # Outcome may be unknown; never repeat a click/fill/navigation automatically.
             raise EgoConnectionTimeout(f'Ego {operation} timed out; outcome unknown') from None
         except OSError:
-            raise EgoConnectionError('Could not start Ego CLI') from None
+            raise EgoCLIUnavailable('Could not start Ego CLI; check its executable path and permissions') from None
         if proc.returncode:
             raise EgoConnectionError(f'Ego {operation} CLI failed; outcome unknown')
         try:

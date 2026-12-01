@@ -154,7 +154,17 @@ def baseline_ok_platforms(home):
     platforms = state.get('result', {}).get('platforms')
     if not isinstance(platforms, dict) or not platforms:
         return None
-    return sorted(p for p, row in platforms.items() if platform_ok((row or {}).get('status')))
+    healthy = []
+    for platform, row in platforms.items():
+        if not row:
+            continue
+        status = row.get('status')
+        # A scheduled skip carries the last read's diagnostics. Keep that
+        # platform in the baseline; only a fresh read may satisfy the new poll.
+        if platform_ok(status) or (status == 'not_due' and row.get('last_success_at')
+                                   and row.get('consecutive_failures') == 0):
+            healthy.append(platform)
+    return sorted(healthy)
 
 
 def poll_healthy(state, baseline):

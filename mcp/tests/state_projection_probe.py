@@ -23,7 +23,7 @@ def emit():
          patch('job_agent.browser.ego.EgoBrowser',return_value=browser), \
          patch('job_agent.platforms.session.check_session',return_value=SessionResult('boss',True,'',True,'professional')), \
          patch('job_agent.service.scoring.setup_checks',return_value={'scoring_credentials':{'ok':False},'resume':{'ok':False}}), \
-         patch('job_agent.service.deployment.status',return_value={'executing_commit':'synthetic'}):
+         patch('job_agent.service.deployment.status',return_value={'executing_commit':'synthetic','commit':'fixture','schema_version':7,'runtime':'synthetic'}):
         state={**read_tools.status(),'monitor':monitor_status(),'deployment':{'executing_commit':'synthetic'}}
         # max_job_age_hours is additive; assert its default independently,
         # while this v6/v7 regression compares the shared public fields.

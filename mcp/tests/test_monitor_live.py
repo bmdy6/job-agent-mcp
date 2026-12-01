@@ -17,7 +17,7 @@ class BackfillTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.home = Path(self.temp.name)
-        self.env = patch.dict(os.environ, JOB_AGENT_HOME=self.temp.name)
+        self.env = patch.dict(os.environ, JOB_AGENT_HOME=self.temp.name, JOB_AGENT_TG_BOT_TOKEN='offline-fixture')
         self.env.start()
         self.addCleanup(self.env.stop)
         self.config = Settings.model_validate({'notify': {'enabled': True, 'channels': {
