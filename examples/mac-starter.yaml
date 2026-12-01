@@ -18,6 +18,10 @@ collect:
       enabled: false
       daily_page_limit: 3 # List and detail visits share this operation budget.
       rate: {interval_seconds: [45, 120], hourly_limit: 3}
+    nowcoder:
+      enabled: false
+      daily_page_limit: 3 # Two search operations, with room for one detail in the shared rate budget.
+      rate: {interval_seconds: [120, 240], hourly_limit: 3}
 scoring:
   model: replace-with-your-model
   base_url: https://api.openai.com/v1

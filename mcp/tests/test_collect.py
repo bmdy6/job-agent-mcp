@@ -446,3 +446,105 @@ class DetailBudgetTest(unittest.TestCase):
         with patch('job_agent.service.collection.load_config', return_value=cfg):
             budget = check_collection(['boss'])['detail_budgets']['boss']
         self.assertEqual(budget, {'per_page': 2, 'cycle_limit': 6, 'backlog_only_limit': 6})
+
+
+class CollectionDetailLimitTest(unittest.TestCase):
+    setUp = CollectTest.setUp
+    run_collect = CollectTest.run_collect
+
+    def test_detail_limit_applies_to_each_page_after_filtering_and_dedup(self):
+        class ManyRows(Source):
+            def search(self, space, query):
+                self.calls.append(query)
+                if query.page > 2:
+                    return []
+                def listing(identity, salary='10-20K'):
+                    return JobListing('boss', identity, 'https://example.test/'+identity,
+                                      '公司', 'AI工程师', salary=salary)
+                rows = [listing(f'{query.page}-filtered', '1-2K')]
+                rows += [listing(f'{query.page}-{i}') for i in range(3)]
+                return rows[:2] + [rows[1]] + rows[2:]
+
+        for limit in (0, 1, 2):
+            with self.subTest(limit=limit):
+                self.store.connection.execute('DELETE FROM collection_filters')
+                self.store.connection.execute('DELETE FROM jobs')
+                self.store.connection.execute('DELETE FROM collection_cursors')
+                self.settings.details_per_page = limit
+                source = ManyRows()
+                result = self.run_collect([source])
+                self.assertEqual(source.details,
+                                 [f'{page}-{i}' for page in (1, 2) for i in range(limit)])
+                self.assertEqual(result['platforms']['boss']['details'], 2*limit)
+                self.assertEqual(len(self.store.list_jobs()), 8)
+
+    def test_starter_nowcoder_can_search_and_fetch_one_detail_with_real_limiter(self):
+        import yaml
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        from job_agent.engine.rate import RateLimiter
+        from job_agent.store.automation import AutomationRepository
+        from job_agent.platforms.nowcoder.search import NowcoderJobSource
+
+        class TwoStepSource(Source):
+            platform = 'nowcoder'
+            search_page_cost = staticmethod(NowcoderJobSource.search_page_cost)
+            def __init__(self):
+                super().__init__('nowcoder')
+            def search_steps(self, space, query):
+                self.calls.append(('navigate', query))
+                yield
+                self.calls.append(('submit', query))
+                return [JobListing('nowcoder', str(i), 'https://example.test/'+str(i),
+                                   '公司', '软件开发工程师', salary='10-20K') for i in range(3)]
+
+        raw = yaml.safe_load((Path(__file__).resolve().parents[2]/'examples/mac-starter.yaml').read_text())
+        cfg = Settings.model_validate(raw).collect
+        self.assertIn('nowcoder', cfg.platforms, 'starter needs an explicit small Nowcoder budget')
+        cfg.platforms['nowcoder'].enabled = True
+        self.clock[0] = datetime(2026, 11, 29, 10, tzinfo=ZoneInfo('Asia/Shanghai')).timestamp()
+        rates = AutomationRepository(self.store)
+        limiter = RateLimiter(rates, clock=lambda:self.clock[0], seed=1)
+        def advance(seconds):
+            self.clock[0] += seconds
+        source = TwoStepSource()
+        result = Collector(self.browser, [source], self.repo, cfg, clock=lambda:self.clock[0],
+                           sleep=advance, limiter=limiter, seed=1).run()
+        self.assertEqual([action for action, _ in source.calls], ['navigate', 'submit'])
+        self.assertEqual(source.details, ['0'])
+        self.assertEqual(result['platforms']['nowcoder']['details'], 1)
+        self.assertEqual(self.store.get_job(1)['jd'], 'JD正文')
+        times = rates.operations('nowcoder', 'collect')
+        self.assertEqual(len(times), 3)
+        self.assertTrue(all(120 <= b-a <= 240.25 for a,b in zip(times,times[1:])))
+        # Neither rerunning nor the new per-page cap bypasses the persisted budget.
+        deferred = Collector(self.browser, [source], self.repo, cfg, clock=lambda:self.clock[0],
+                             sleep=advance, limiter=limiter, seed=1).run()
+        self.assertEqual(deferred['platforms']['nowcoder']['error'], 'daily_limit')
+        self.assertEqual(len(rates.operations('nowcoder', 'collect')), 3)
+        self.assertEqual(source.details, ['0'])
+
+    def test_detail_cap_does_not_override_explicit_daily_or_hourly_quota(self):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        from job_agent.engine.rate import RateLimiter
+        from job_agent.store.automation import AutomationRepository
+        from job_agent.config.rate import RatePolicy
+        rates = AutomationRepository(self.store)
+        for reason in ('daily_limit', 'hourly_limit'):
+            with self.subTest(reason=reason):
+                self.store.connection.execute('DELETE FROM collection_cursors')
+                self.store.connection.execute('DELETE FROM operation_rate')
+                self.store.connection.execute('DELETE FROM operation_rate_state')
+                self.clock[0] = datetime(2026, 11, 29, 10, tzinfo=ZoneInfo('Asia/Shanghai')).timestamp()
+                policy = {'daily_limit': 10, 'hourly_limit': 10, reason: 1}
+                self.settings.platforms['boss'].rate = RatePolicy(**policy)
+                self.settings.details_per_page = 2
+                limiter = RateLimiter(rates, clock=lambda:self.clock[0], seed=1)
+                source = Source()
+                result = Collector(self.browser, [source], self.repo, self.settings,
+                                   clock=lambda:self.clock[0], limiter=limiter, seed=1).run()
+                self.assertEqual(result['platforms']['boss']['error'], reason)
+                self.assertEqual(source.details, [])
+                self.assertEqual(len(source.calls), 1)
+                self.assertEqual(len(rates.operations('boss', 'collect')), 1)
