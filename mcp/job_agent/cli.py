@@ -79,6 +79,10 @@ def main(argv=None):
     reconcile.add_argument('--database', help='Existing schema-v7 database; always opened mode=ro')
     reconcile.add_argument('--output', required=True, help='New private JSON artifact outside production home')
     reconcile.add_argument('--retry-run', help='Recheck only latest still_unknown outcomes from this reconciliation run')
+    protected = sub.add_parser('review-zhilian-greetings', help='Read exact uncertain greetings under operations suspension; never sends')
+    protected.add_argument('--job-id', type=int, action='append', required=True)
+    protected.add_argument('--output', required=True)
+    protected.add_argument('--database')
     reconcile51 = sub.add_parser('reconcile-51job', help='Read official 51job applications and reconcile local evidence; never submits or writes history')
     reconcile51.add_argument('--database', help='Owned database to open read-only')
     receipt_status = sub.add_parser('resume-status', help='Read local resume evidence and the old-job review list; never sends')
@@ -259,6 +263,11 @@ def main(argv=None):
     if args.command == 'collect':
         from job_agent.collect.runtime import run
         return run(args.platform, dry_run=args.dry_run)
+    if args.command == 'review-zhilian-greetings':
+        from job_agent.service.zhilian_review import review
+        from job_agent.store.database import default_path
+        print(json.dumps(review(args.database or default_path(), args.output, args.job_id), ensure_ascii=False))
+        return 0
     if args.command == 'reconcile':
         from job_agent.service.reconcile import reconcile
         from job_agent.store.database import default_path
