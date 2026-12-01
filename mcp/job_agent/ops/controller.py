@@ -448,10 +448,24 @@ class Controller:
         uncertain=sum(bool(i.get('uncertain_workers')) for i in self.data['items'].values())
         active=(sum(v.get('phase')=='repairing' for v in self.data.get('local_prs',{}).values()) if deep else self.local_active()+uncertain)+sum(i['phase'] in (('starting','fixing','held_running','merging','deploying','verifying') if deep else ('starting','fixing','awaiting_pr','held_running','merging','deploying','verifying'))
                    for i in self.data['items'].values())
+        paused=self.store.paused_platforms()
+        paused_verifications=[
+            item['finding']['platform'] for item in self.data['items'].values()
+            if item['phase']=='verifying' and at>=item['verify_at']
+            and item['finding'].get('stage','diagnostic')=='diagnostic'
+            and item['finding']['platform'] in paused
+            and not item.get('uncertain_workers') and not item.get('breaker_recovery')
+            and not item.get('restore_pending')
+        ]
         for fp,item in list(self.data['items'].items()):
             if item.get('owner','auto-ops')!=('codex-deep' if deep else 'auto-ops'): continue
-            if used>=options.max_daily or active>=options.max_concurrent: break
+            if used>=options.max_daily or active-len(paused_verifications)>=options.max_concurrent: break
             if item['phase']!='queued' or not self.issue_verified(fp,item): continue
+            platform=item['finding'].get('platform')
+            if platform in paused_verifications: continue
+            # A passive verification can yield only to an independent, unpaused platform.
+            independent=platform in self.config.engine.platforms and platform not in paused
+            if not independent and active>=options.max_concurrent: continue
             # A budget consumed by repeated process/PR failures also stops at two failed repairs.
             if item.get('deep_failures' if deep else 'failed_repairs',0)>=options.max_failed_repairs: continue
             item['attempts']+=1
