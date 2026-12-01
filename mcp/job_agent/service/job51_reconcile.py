@@ -3,6 +3,8 @@
 Site-only means no corresponding local application evidence. It does not
 identify the sender: manual, another system and smart delivery remain unknown.
 """
+from job_agent.store.connections import read_connection
+
 from collections import Counter
 from contextlib import closing
 from datetime import datetime, timezone
@@ -14,7 +16,7 @@ from job_agent.config import job_agent_home, load_config
 
 def reconcile(rows, *, database=None):
     path = Path(database) if database is not None else job_agent_home()/'jobs.sqlite3'
-    with closing(sqlite3.connect(path.expanduser().resolve().as_uri()+'?mode=ro', uri=True, timeout=5)) as db:
+    with closing(read_connection(path)) as db:
         db.row_factory = sqlite3.Row
         db.execute('PRAGMA query_only=ON')
         db.execute('BEGIN')

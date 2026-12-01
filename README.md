@@ -52,7 +52,7 @@ The Agent decides what to do; Python workers execute the workflow. Model APIs sc
 
 ## FAQ and boundaries
 
-**Can Linux or Windows run it?** Local MCP, saved-job queries, scoring and the [offline demo](docs/en/offline.md) work on Linux and Windows through WSL. Real browser operations and launchd are macOS-only.
+**Can Linux or Windows run it?** Local MCP, saved-job queries, scoring and the [offline demo](docs/en/offline.md) have offline CI coverage on Linux. WSL is unverified; native Windows is unsupported (POSIX locks are required). Real browser operations and launchd are macOS-only.
 
 **Does every platform deliver a resume?** BOSS success means a communication receipt. Zhilian and 51job have distinct application and message/attachment evidence. Liepin formal resume delivery remains blocked; Nowcoder and Maimai are experimental.
 

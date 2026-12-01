@@ -37,12 +37,13 @@ def telegram_alert(config,platform,reason,space_name=None):
         return telegram_ok
 
     from job_agent.textfmt import kv
-    from job_agent.service.delivery_report import reason_label
+    from job_agent.runtime_policy import describe
+    info = describe(reason, stage='session_preflight', platform=platform)
+    action = info.owner_action
+    if reason in {'login_required', 'login_paused', 'not_logged_in', 'login_expired', 'auth_required'}:
+        action = f'在 Ego 空间「{space}」登录'
+    text=kv([('平台',LABELS[platform]),('原因码',info.code),('问题',info.description),('处理',action)])
     from job_agent.monitor.receipts import digest
-    if reason in {'login_required','account_type','session_unknown'}:
-        text=kv([('平台',LABELS[platform]),('问题',reason_label(reason)),('处理',f'在 Ego 空间「{space}」登录')])
-    else:
-        text=kv([('平台',LABELS[platform]),('状态','已停止'),('原因',reason_label(reason))])+'\n处理：检查登录后手动解除风控暂停。'
     key='platform-error:'+digest(platform,reason,space)
     legacy_ok = notify_once(config,key,'job-agent 平台检查',text,
                             platform=platform,channel_type='webhook' if canonical else None)

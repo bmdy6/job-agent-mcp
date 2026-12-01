@@ -1,17 +1,15 @@
 """Platform-owned newline declarations; pure text preparation shared by all consumers."""
 from hashlib import sha256
-from importlib import import_module
+from job_agent.platforms.spec import spec_for
 import re
 import unicodedata
 
 
 def prepare_greeting(platform: str, text: str, separator: str = '；', *, paragraph_separator=None) -> str:
-    if platform not in {'boss', 'liepin', 'zhilian', '51job', 'nowcoder', 'maimai'}:
-        raise ValueError('Unknown greeting platform')
+    spec = spec_for(platform)
     if separator not in {'；', ' '}:
         raise ValueError('Greeting newline separator must be semicolon or space')
-    name = 'job51' if platform == '51job' else platform
-    mode = import_module(f'job_agent.platforms.{name}.pages').GREETING_NEWLINE
+    mode = spec.greeting_newline
     text = text.replace('\r\n', '\n').replace('\r', '\n').replace('\u2028', '\n').replace('\u2029', '\n')
     if paragraph_separator is not None:
         if paragraph_separator not in {'\n\n', ''}:
@@ -22,7 +20,7 @@ def prepare_greeting(platform: str, text: str, separator: str = '；', *, paragr
         if paragraph_separator == '':
             # Sentence punctuation joins paragraphs; never introduce semicolons.
             return ''.join(p if p.endswith(('。', '？', '！', '?', '!')) else p+'。' for p in paragraphs)
-        if platform in {'boss', 'zhilian'}:
+        if spec.greeting_paragraphs:
             return '\n\n'.join(paragraphs)
         # Other unverified message editors retain their existing safe flattening.
     return text if mode != 'reject' else text.replace('\n', separator)

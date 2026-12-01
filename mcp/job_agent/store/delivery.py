@@ -112,7 +112,7 @@ class SQLiteDeliveryStore(DailyQueue, Store):
                 # Collection may refresh jobs.url after preview; execution uses the approved URL.
                 job = next(j for j in self.batch_jobs(r['batch_id'])
                            if (j.platform,j.job_id)==(job.platform,job.job_id))
-            reason = Reason(r['reason_code']) if r['reason_code'] in Reason._value2member_map_ else Reason.PRECHECK_ERROR
+            reason = Reason(r['reason_code'])
             result.append(Record(job, Status(r['status']), reason, r['attempted_at'], r['error_detail']))
         return result
 
@@ -259,6 +259,9 @@ class SQLiteDeliveryStore(DailyQueue, Store):
             for job in batch_jobs:
                 job_id = job_ids[job.platform,job.job_id]
                 row = self.connection.execute('SELECT status,batch_id,attempted_at,reason_code FROM delivery_queue WHERE job_id=?', (job_id,)).fetchone()
+                from job_agent.runtime_policy import describe
+                if row and not describe(row['reason_code']).known:
+                    raise ValueError('Unknown delivery reason requires diagnosis')
                 # failed 表示副作用前明确失败（没发出任何东西）；用户重新预览并确认后允许再投。
                 # 手动确认保留历史约束；每日授权路径只放行冷静期满或旧预筛记录。
                 history = self.history_blocked(job_id)

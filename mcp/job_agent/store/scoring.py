@@ -1,6 +1,6 @@
 """Native score SQL, durable job claims and schema migration (no providers)."""
 import json
-from job_agent.store.database import now
+from job_agent.store.clock import now
 
 # Registered by database.py in the core schema_migrations sequence.
 MIGRATION = (4, [

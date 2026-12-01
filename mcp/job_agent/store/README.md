@@ -73,7 +73,7 @@ with SQLiteDeliveryStore('/private/live-jobs.sqlite3', dry_run=False) as db:
   任一冲突整批回滚。重复确认报错，不重复入队。可传当前配置提早检测预览过期。
 - `prepare_run(config)` 在整个 run 的 flock 内核对队列批次状态和配置哈希；
   `records()` 使用已确认快照的 URL，`update()` 从批次快照取全文和附件写审计。
-  未知的导入原因码在数据库原样保留，转换为引擎 Record 时用 PRECHECK_ERROR 表示。
+  未知的导入原因码在数据库原样保留，转换为引擎 Record 时保留原码，并阻止该批次自动产生副作用。
   软删除或没有 URL 的岗位不进入可执行 records（仍保留队列表和流水）。
 - live 的 `add()` 拒绝无确认入队；dry-run 可直接 add 供 Fake 测试。
   `complete_batch(token)` 要求已确认且无 pending，才标记已执行；有 unverified 也只是本批执行结束，

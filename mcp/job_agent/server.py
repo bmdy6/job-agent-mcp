@@ -1,5 +1,6 @@
 """Expose the owned job pool and services through MCP over stdio."""
 
+from job_agent import __version__, version_banner
 from datetime import datetime, timezone
 from typing import Annotated, Any, Literal, get_args
 
@@ -26,7 +27,11 @@ mcp = AuditedMCP(
     ),
 )
 
-Platform = Literal["boss", "liepin", "51job", "zhilian", "nowcoder", "maimai"]
+# FastMCP 1.x has no public version argument; bind the low-level server version.
+mcp._mcp_server.version = __version__
+mcp._mcp_server.instructions += "\nRuntime: " + version_banner()
+
+from job_agent.platforms.spec import ToolPlatform as Platform
 Platforms = Annotated[list[Platform], Field(min_length=1, max_length=len(get_args(Platform)))]
 JobID = Annotated[str, Field(pattern=r"^[A-Za-z0-9:_-]{1,160}$")]
 JobIDs = Annotated[list[JobID], Field(min_length=1, max_length=100)]
@@ -268,5 +273,9 @@ register_tools(mcp)
 register_notify_tools(mcp)
 
 
-if __name__ == "__main__":
+def main():
     mcp.run(transport="stdio")
+
+
+if __name__ == "__main__":
+    main()

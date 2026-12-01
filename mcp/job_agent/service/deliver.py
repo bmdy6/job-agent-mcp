@@ -82,12 +82,20 @@ def preview(store, config, *, job_ids=None, daily=False):
             if j.platform in paused or reason:
                 holds[j.platform] = {'paused': paused.get(j.platform),
                                      'resume_block': reason.value if reason else None}
+    notices = {}
+    if any(j.platform == '51job' for j in jobs):
+        attachment = cfg.platforms['51job'].attachment_name or '未配置'
+        notices['51job'] = (
+            f'51job：首个申请点击可能已提交在线简历申请，之后才尝试发送指定附件「{attachment}」；'
+            '指定附件送达尚不保证。仅取得指定附件成功回执才计完整成功；'
+            '在线申请与附件分别报告，结果未知不重投。请确认接受这一执行顺序后再发送。')
     return json.dumps({'token': token, 'dry_run': cfg.dry_run, 'jobs': batch['jobs'],
                        'greetings': batch['greetings'], 'attachment_name': batch['attachment_name'],
                        'greeting_versions': {p: greeting_version(t) for p,t in batch['greetings'].items() if isinstance(t, str)},
                        'attachments': {j.platform: cfg.platforms[j.platform].attachment_name for j in jobs},
                        'generation_summary': generation_summary(greetings),
-                       'delivery_holds': holds, 'config_hash': batch['config_hash']}, ensure_ascii=False, indent=2)
+                       'delivery_holds': holds, 'delivery_notices': notices,
+                       'config_hash': batch['config_hash']}, ensure_ascii=False, indent=2)
 
 
 from job_agent.service.delivery_report import (STATUS_LABELS, STATUS_MARKS, REASON_LABELS,

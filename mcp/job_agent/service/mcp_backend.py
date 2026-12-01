@@ -49,6 +49,7 @@ def preview(job_ids=None, limit=None):
               'attachment_name': config.engine.platforms[r['platform']].attachment_name,
               'action_id': spec_for(r['platform']).action_id,
               'delivery_hold': batch['delivery_holds'].get(r['platform']),
+              'delivery_notice': batch['delivery_notices'].get(r['platform']),
               'delivery_enabled': config.engine.live_send_enabled and not config.engine.dry_run
                                   and r['platform'] not in batch['delivery_holds']}
              for r in selected]
@@ -58,7 +59,7 @@ def preview(job_ids=None, limit=None):
     with Store() as store:
         store.create_approval(hashlib.sha256(token.encode()).hexdigest(), payload, expires)
     return {'confirm_token': token, 'expires_at': expires, 'items': items,
-            'batch': batch, 'instruction': '展示完整预览，等待用户明确确认/发送；token 不是授权。配置变化须重新预览。'}
+            'batch': batch, 'instruction': '展示完整预览，包括每项 delivery_notice 的副作用顺序与附件不确定性，等待用户明确确认/发送；token 不是授权。配置变化须重新预览。'}
 
 
 def send(token, exclude_ids=None):

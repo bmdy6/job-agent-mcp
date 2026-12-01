@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 
 from mcp.server.fastmcp import FastMCP
 
-from job_agent.store import Store
+from job_agent.store.connections import BootstrapAudit, open_audit
 
 
 def parameter_summary(arguments: dict) -> dict:
@@ -50,7 +50,7 @@ def result_summary(result) -> dict:
 class AuditedMCP(FastMCP):
     async def call_tool(self, name: str, arguments: dict):
         # Open before dispatch: unavailable audit storage blocks side effects.
-        store = Store()
+        store = open_audit()
         record = {
             'time': datetime.now(timezone.utc).isoformat(),
             'tool': name if name in {tool.name for tool in await self.list_tools()} else 'unknown',
@@ -58,6 +58,8 @@ class AuditedMCP(FastMCP):
             'caller': os.environ.get('JOB_AGENT_CALLER') or 'unknown',
         }
         try:
+            if isinstance(store, BootstrapAudit):
+                store.begin_event(record)
             result = await super().call_tool(name, arguments)
             record['result'] = result_summary(result)
             return result

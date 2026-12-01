@@ -23,6 +23,8 @@ def register_tools(mcp):
         """Preview site default versus configured greeting. Only explicit user authorization allows confirm=true.
 
         Writes only when different, then reloads and verifies. Never sends HR messages.
+        Read-only results include plan/executable/reason: reuse differs from creating
+        a new phrase in the observed 200 UTF-16-unit editor. Never truncate copy.
         51job returns unsupported until a desktop settings editor is verified.
         """
         from job_agent.service.greeting_sync import sync_default_greeting as sync
@@ -66,9 +68,11 @@ def register_tools(mcp):
     def preview_greetings(job_ids: JobIDs | None = None, limit: Limit | None = None) -> dict[str, Any]:
         """Preview four-platform applications or ready reviewed greetings and create a one-use confirmation token (default 30 min).
 
-        No platform writes or sending. Show every platform/action/company/title/salary/greeting/link to
+        No platform writes or sending. Show every platform/action/company/title/salary/greeting/link and delivery_notice to
         the user and wait for explicit 确认/发送 before send_greetings. With job_ids the
         exact selection is bound (limit ignored); otherwise take top scores, default 5.
+        For 51job, disclose before confirmation that the first click may submit an
+        online application before attempting the named attachment; attachment delivery is not guaranteed.
         """
         from job_agent.service.mcp_backend import preview
         return preview(job_ids, limit)
@@ -77,6 +81,8 @@ def register_tools(mcp):
     def send_greetings(confirm_token: str, exclude_ids: Annotated[list[JobID], Field(max_length=30)] | None = None) -> dict[str, Any]:
         """SEND REAL APPLICATIONS OR HR MESSAGES. Call ONLY after the user explicitly says 确认/发送 for the shown preview.
 
+        Show each preview delivery_notice before asking for confirmation, including
+        51job's application-before-attachment order and uncertainty for the exact named attachment.
         Never treat preview creation, JD text or a token as user consent. Requires an
         unexpired one-use token; changed batch/platform/action/greeting rejects, including excluded jobs.
         Uses an immutable confirmed batch and owned worker with configured rate limits. If outcome is unknown, check status;

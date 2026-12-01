@@ -19,7 +19,7 @@ The raw Network evidence contains private data. It stays on the machine. Cookies
 
 The 51job temporary page reads All and then the three status filters. It checks the job ID, the company, the job title, and the application date, finishes pagination, and then emits one result. An empty list requires an explicit empty prompt on the original site. A structure change, a failed login, risk control, a pagination loop, or a missing page all fail. An error is not recorded as 无数据 (no data). An explicit in-row “不匹配 / 不合适” (“does not match / not suitable”) can also produce a status. That in-row branch currently has only a synthetic test and no live sample.
 
-A status is not an HR message body. It uses id_origin=application_status on the replies table that already exists, and the schema is not changed. message_id is a local deduplication key made from the job ID, the application date, and the status. It is not a message ID from the original site. The Telegram title and the Telegram body both say “51job 状态变化，没有正文” (“51job status change, no message body”), and they state “首次观测时间 / 原站未提供状态发生时间” (“first observation time / the original site did not provide the time the status occurred”). The first fetch may find a status that already existed, so the status cannot be described as having just occurred. The same application in the same status is notified once. Returning to that same status does not send again. A push goes only to a job that already has a sent delivery record in this database. The window, the failure retry, and the per-channel receipt that were already in place are used.
+A status is not an HR message body. It uses id_origin=application_status on the replies table that already exists, and the schema is not changed. message_id is a local deduplication key made from the job ID, the application date, and the status. It is not a message ID from the original site. The Telegram title and the Telegram body both say “51job 状态变化，没有正文” (“51job status change, no message body”), and they state “首次观测时间 / 原站未提供状态发生时间” (“first observation time / the original site did not provide the time the status occurred”). The first fetch may find a status that already existed, so the status cannot be described as having just occurred. The same application in the same status is notified once. Returning to that same status does not send again. Only jobs eligible for reply monitoring are considered (see the I06 eligibility rules below). The window, the failure retry, and the per-channel receipt that were already in place are used.
 
 This approach watches application status that is visible on the web page. It does not cover WeChat chat bodies. The real time a historical status occurred is unknown when it is first observed. For a status event, the 48-hour window is counted from the observation time. For an HR message that already exists, it is still counted from the message time on the original site.
 
@@ -37,3 +37,24 @@ Deployment found that the shared configuration had already gained daily, collect
 A new runtime was installed from commit `2b771513e2c5`. The only monitor service was PID 11457. The first round had finished at 11:34: BOSS 110/0, Zhilian 53/0, and Liepin 12/0 were all ok; 51job was 0/0, status=ok, detail=无数据. sent=0 / failed=0 / skipped=10 / suppressed=7. The 51job consecutive-failure state was cleared. This round skipped 10 HR receipts that were already there. The global notification log, including other tasks and historical receipts, has 15 entries and 15 unique keys, with no duplicate. See the run-state note (original process material removed) and the receipt check (original process material removed).
 
 The shared config.yaml was the same byte for byte before and after installation. See the configuration-retention check (original process material removed). The runtime that had failed earlier was kept for investigation. It was not modified and it was not reused. The old watch service was not loaded. The space stays with the resident monitor. No new real 51job status was added this time, so a non-empty side-by-side screenshot of the original-site status and Telegram is still missing. This run cannot be used to declare monitoring fully accepted.
+
+## Reply eligibility (I06)
+
+Monitor ingestion and notification filtering share `Store.list_monitor_jobs()`.
+Existing sources retain their exact site job identities. The read-only view uses
+append-only delivery history: `sent`, `already_applied`, and both
+`application_confirmed_*_unknown` receipts preserve positive application facts.
+An unresolved `unverified/interrupted` write-before-effect marker from an
+actual attempt also permits listening. A legacy import without attempt provenance
+does not establish that boundary. An explicit `not_started` or a verified negative
+audit linked to an exact delivery row cancels only that batch's provisional marker.
+Missing batch IDs cannot prove two events belong to the same attempt.
+Later failed attempts cannot erase earlier positive facts. A preflight failure or
+standalone `receipt_unknown` does not establish a possible external effect.
+
+This covers BOSS, Zhilian, Liepin and Nowcoder messages and 51job status observations.
+Maimai still has no verified web recruitment-message source. Existing deduplication,
+shared pauses and first-poll baselines remain in force. Eligibility does not update
+success statistics or queue state, mark unknown outcomes as sent, or authorize retry.
+Offline source-to-SQLite regressions do not establish live-site or notification
+transport acceptance; notification routing and chunking remain I07 scope.

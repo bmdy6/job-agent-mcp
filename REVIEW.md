@@ -8,10 +8,10 @@ evidence-first review described in [Anthropic's review article](https://claude.d
 `.github/workflows/ci.yml` runs on every PR, main push, merge-group request and
 manual dispatch. There are no path filters that can leave a required check pending.
 It runs fatal Python lint, the complete offline unittest suite on Linux/Python
-3.10 and macOS/Python 3.13, and builds sdist/wheel. The wheel is installed
-in a fresh environment and checked from outside the checkout for every module,
-runtime prompt, browser JS resource and CLI entry point. Logs and distributions
-are retained for seven days. New PR pushes cancel obsolete runs; main and
+3.10 and 3.14 and macOS/Python 3.13, and builds sdist/wheel. Each artifact is installed
+in a separate fresh environment and checked from outside the checkout for every module,
+runtime prompt, browser JS resource, CLI entry point and real stdio synthetic query.
+CI does not upload data directories, failure logs or distributions. New PR pushes cancel obsolete runs; main and
 merge-group checks run to completion. Workflow tokens have read-only contents
 permission and checkout credentials are not persisted.
 
@@ -33,7 +33,10 @@ build outputs can contain removed source files. Tests need Node for fake DOM
 projections and zsh for private export checks. The two historical deployment
 rehearsals are opt-in; they are not part of ordinary CI. Enable them locally as
 documented in [deployment](docs/en/deploy.md), with their private Git baselines
-available. A public/shallow snapshot may also skip private-baseline checks.
+available. A public/shallow snapshot may also skip private-baseline checks. Independent public
+synthetic v6 fixtures always test migration, uncertain delivery protection and guarded
+rollback through the real deployment transaction with FakeLaunchd. See
+[public CI evidence](docs/ci.md#public-ci-evidence) for support and remaining gaps.
 
 ## Review focus
 

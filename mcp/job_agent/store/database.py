@@ -9,8 +9,7 @@ STATUSES = frozenset({'pending', 'sent', 'failed', 'unverified', 'skipped'})
 SCHEMA_VERSION = 7
 
 
-def now():
-    return datetime.now(timezone.utc).isoformat()
+from job_agent.store.clock import now
 
 
 def default_path():
@@ -247,6 +246,39 @@ class Store(RuntimeState, Notifications):
             self.close()
             raise
 
+    @classmethod
+    def open_existing(cls, path=None):
+        """Audit-only writer: never initialize, migrate or alter journal mode.
+
+        Opening and rolling back a probe ensures unavailable audit storage blocks
+        dispatch before any tool side effect. Only events may be appended by the
+        MCP dispatcher; this is not a business initialization entry point.
+        """
+        store = cls.__new__(cls)
+        store.path = Path(path or default_path()).expanduser().resolve()
+        from job_agent.config import reject_test_production_path
+        reject_test_production_path(store.path)
+        if not store.path.exists():
+            raise ValueError('Own store requires initialization; follow the documented initialization procedure')
+        store.connection = sqlite3.connect(store.path.as_uri()+'?mode=rw', uri=True,
+                                          isolation_level=None, timeout=30)
+        store.connection.row_factory = sqlite3.Row
+        try:
+            if store.schema_version != SCHEMA_VERSION:
+                raise ValueError('Own store schema requires explicit initialization/migration by the engine')
+            # Test the actual audit write path, including triggers/permissions,
+            # without persisting an event before the tool result is known.
+            store.connection.execute('BEGIN IMMEDIATE')
+            try:
+                store.connection.execute('INSERT INTO events(occurred_at,summary) VALUES(?,?)',
+                                         (now(), '{}'))
+            finally:
+                store.connection.execute('ROLLBACK')
+            return store
+        except BaseException:
+            store.close()
+            raise
+
     def _check_mode(self, dry_run):
         version = self.schema_version
         if version > SCHEMA_VERSION:
@@ -384,6 +416,15 @@ class Store(RuntimeState, Notifications):
         return [dict(r) for r in self.connection.execute('SELECT * FROM deliveries'+
                 (' WHERE job_id=?' if job_id is not None else '')+' ORDER BY id',
                 (job_id,) if job_id is not None else ())]
+
+    def list_monitor_jobs(self):
+        """Jobs with a positive application or an unresolved possible effect.
+
+        This view never updates queue, delivery receipts, counters or pauses.
+        """
+        from job_agent.store.monitoring import eligible_job_ids
+        eligible = eligible_job_ids(self.list_deliveries())
+        return [j for j in self.list_jobs(include_deleted=True) if j['id'] in eligible]
 
     def add_reply(self, job_id, *, message_id, direction, body, occurred_at=None,
                   is_excerpt=False, id_origin='platform', source_key=None, chat_url=''):

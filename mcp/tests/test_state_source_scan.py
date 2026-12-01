@@ -20,6 +20,8 @@ def violations():
             # JS response.json(), JSON MIME types and embedded scripts are not filenames.
             if '\n' in value or value in ALLOWED:continue
             if path.relative_to(ROOT).as_posix()=='service/settings_history.py' and value=='changes.jsonl':continue  # config-history audit stays on disk
+            # Installer provenance is immutable package metadata, not business state.
+            if path.relative_to(ROOT).as_posix()=='__init__.py' and value=='direct_url.json':continue
             if path.name=='user_data.py' and value=='.json':continue  # company research documents
             if re.fullmatch(r'[\w.*~/-]*\.jsonl?',value):
                 result.append((str(path.relative_to(ROOT)),node.lineno,value))

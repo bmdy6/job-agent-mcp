@@ -52,7 +52,7 @@ Agent 决定做什么，Python worker 执行流程；模型 API 负责评分和�
 
 ## 常见问题与边界
 
-**Linux 和 Windows 能用吗？** 本地 MCP、岗位查询、评分及[离线演示](docs/offline.md)可在 Linux 和 Windows WSL 使用。真实网页操作及 launchd 仅支持 macOS。
+**Linux 和 Windows 能用吗？** 本地 MCP、岗位查询、评分及[离线演示](docs/offline.md)在 Linux 有离线 CI 验证；WSL 尚无真实环境验证，原生 Windows 不支持（依赖 POSIX 锁）。真实网页操作及 launchd 仅支持 macOS。
 
 **每个平台都能发简历吗？** BOSS 成功表示沟通回执；智联和 51job 的申请、消息、附件分别核验。猎聘正式简历流程仍被限制；牛客、脉脉属于实验能力。
 
