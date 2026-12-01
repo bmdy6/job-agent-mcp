@@ -132,12 +132,13 @@ BUSY_COLLECTION_ERRORS = frozenset({'platform_busy'})
 
 def receipt_context(store, config, report):
     from zoneinfo import ZoneInfo
-    from job_agent.store.reporting import receipt_counts
+    from job_agent.store.reporting import receipt_counts, receipt_projection
     when = datetime.now(ZoneInfo(config.engine.timezone))
     batches = {token for values in report.get('batches', {}).values() for token in values}
+    projection = receipt_projection(store.connection, when, batches)
     return dict(receipt_date=when.date().isoformat(), receipt_timezone=config.engine.timezone,
-                today_receipts=receipt_counts(store.connection, when),
-                round_receipts=receipt_counts(store.connection, when, batch_ids=batches))
+                today_receipts=receipt_counts(store.connection, when, _projection=projection),
+                round_receipts=receipt_counts(store.connection, when, batch_ids=batches, _projection=projection))
 
 
 def delivery_message(report):

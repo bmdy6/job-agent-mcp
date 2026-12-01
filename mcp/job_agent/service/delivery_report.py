@@ -110,7 +110,7 @@ def status_title(state, errors, pending, next_resume_at, dry_run, today_success,
     else:
         head='🟢 完成'
     if kind == '每日投递':
-        total = '、'.join(receipt_labels(today_receipts)) if today_receipts is not None else '未记录'
+        total = '、'.join(f'{PLATFORM_LABELS.get(p, p)} '+(f"招呼 {v['greeting_confirmed']}" if v['action_id']=='greeting' else f"申请 {v['application_confirmed']}") for p,v in today_receipts.items()) if today_receipts is not None else '未记录'
         return f'📮 {kind} {head}｜今日累计 '+(total or '无已记录动作')
     total='、'.join(f'{PLATFORM_LABELS.get(p,"其他平台")} {n}' for p,n in (today_success or {}).items())
     return f'📮 {kind} {head}｜今日成功 '+(total or ('0' if today_success is not None else '未记录'))
@@ -173,6 +173,9 @@ def render(stats, *, state='completed', today_success=None, next_resume_at=None,
         lines.append('今日累计'+(f'（{date}）' if date else '')+'：'+('；'.join(receipt_labels(today_receipts)) if today_receipts is not None else '未记录'))
         lines.append('本轮：'+('；'.join(receipt_labels(round_receipts)) if round_receipts is not None else '未记录'))
         lines.append('本轮状态（成功列为完整回执，不等于正式申请数）：')
+    if kind == '每日投递' and today_receipts is None and today_success:
+        lines.append('旧版今日成功（平台原有回执口径，申请拆分未知）：' +
+                     '、'.join(f'{PLATFORM_LABELS.get(p,p)} {n}' for p,n in today_success.items()))
     if rows:
         lines.extend(table(['平台','成功','不明','跳过','待续','说明'],rows,numeric={1,2,3,4}))
     if empty:lines.append('本轮无动作：'+'、'.join(empty))

@@ -98,7 +98,30 @@ def daily_trends(connection, config, *, cutoff=None):
         semantics='Final recorded outcome per job per local day, excluding legacy snapshots and pending markers; quota_used merges delivery reservations with earlier attempt history, including uncertain effects. Limits use current configuration; collection pages use collection_usage.day.')
 
 
-def receipt_counts(connection, now, *, batch_ids=None):
+def receipt_projection(connection, now, batch_ids=None):
+    start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    end = start + timedelta(days=1)
+    # SQL identifies relevant jobs; only their projected audit history enters Python.
+    predicate = "julianday(created_at)>=julianday(?) AND julianday(created_at)<julianday(?)"
+    params = [start.isoformat(), end.isoformat()]
+    if batch_ids:
+        predicate += " OR batch_id IN (" + ",".join("?" for _ in batch_ids) + ")"
+        params.extend(sorted(batch_ids))
+    rows = connection.execute(f"""SELECT d.id,d.job_id,d.batch_id,d.kind,d.status,
+        d.reason_code,d.created_at,d.error_detail,j.platform FROM deliveries d
+        JOIN jobs j ON j.id=d.job_id WHERE d.kind IN ('attempt','reconcile')
+        AND d.job_id IN (SELECT job_id FROM deliveries WHERE kind='attempt'
+            AND ({predicate})) ORDER BY d.id""", params).fetchall()
+    attempts = {}
+    jobs = {r['job_id'] for r in rows}
+    for job in jobs:
+        for at, in connection.execute(
+                'SELECT attempted_at FROM delivery_attempts WHERE job_id=?', (job,)):
+            attempts.setdefault(job, []).append(at)
+    return rows, attempts
+
+
+def receipt_counts(connection, now, *, batch_ids=None, _projection=None):
     """Unique owned jobs by original attempt day, independent of quota and sent.
 
     Only native attempts establish a cohort. Reconciliation must link to that
@@ -113,12 +136,8 @@ def receipt_counts(connection, now, *, batch_ids=None):
         parsed = datetime.fromisoformat(stamp.replace('Z', '+00:00'))
         return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
-    rows = connection.execute("""SELECT d.*,j.platform FROM deliveries d
-        JOIN jobs j ON j.id=d.job_id WHERE d.kind IN ('attempt','reconcile') ORDER BY d.id""").fetchall()
+    rows, attempts = _projection if _projection is not None else receipt_projection(connection, now, batch_ids)
     groups, targets = {}, {}
-    attempts = {}
-    for job, at in connection.execute('SELECT job_id,attempted_at FROM delivery_attempts'):
-        attempts.setdefault(job, []).append(at)
     for raw in rows:
         row = dict(raw)
         if row['kind'] == 'attempt':
@@ -154,8 +173,11 @@ def receipt_counts(connection, now, *, batch_ids=None):
             effects = []
         if not effects:
             continue
-        start = instant(effects[0]['created_at'])
-        end = instant(native[-1]['created_at'])
+        try:
+            start = instant(effects[0]['created_at'])
+            end = instant(native[-1]['created_at'])
+        except (ValueError, TypeError, AttributeError):
+            continue
         reserved = [at for at in attempts.get(job, []) if start.timestamp()-1 <= at <= end.timestamp()+1]
         original = datetime.fromtimestamp(min(reserved), timezone.utc) if reserved else start
         fact = dict(application_confirmed=False, complete_receipts=False,
@@ -200,7 +222,7 @@ def receipt_counts(connection, now, *, batch_ids=None):
         if batch_ids is not None and batch not in batch_ids:
             continue
         first = confirmed_dates.get((platform, job), original)
-        if original.astimezone(now.tzinfo).date() != now.date() or (
+        if (batch_ids is None and original.astimezone(now.tzinfo).date() != now.date()) or (
                 original > first and first.astimezone(now.tzinfo).date() != now.date()):
             continue
         combined = jobs.setdefault((platform, job), dict.fromkeys(fact, False))

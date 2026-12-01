@@ -93,7 +93,7 @@ class DailyReceiptTests(unittest.TestCase):
         title,body=render({'boss':{'sent':1}},kind='每日投递',today_receipts=counts,
             round_receipts={},receipt_date='2026-12-01',receipt_timezone='Asia/Shanghai')
         self.assertNotIn('今日成功',title)
-        self.assertIn('BOSS 招呼已确认 1',title)
+        self.assertIn('BOSS 招呼 1',title)
         self.assertIn('正式申请已确认 1，完整回执 0',body)
         self.assertIn('申请结果不明 1',body)
         self.assertIn('指定附件已确认 1',body)
@@ -102,6 +102,7 @@ class DailyReceiptTests(unittest.TestCase):
         old_title,old_body=render({},kind='每日投递',today_success={'boss':99})
         self.assertIn('今日累计 未记录',old_title)
         self.assertIn('本轮：未记录',old_body)
+        self.assertIn('BOSS 99',old_body)
 
     def test_pre_effect_skip_and_negative_audit_do_not_remain_unknown(self):
         job=self.job('zhilian','not-started')
@@ -146,3 +147,19 @@ class DailyReceiptTests(unittest.TestCase):
         self.assertEqual(context['today_receipts']['boss']['greeting_confirmed'],1)
         self.assertEqual(context['round_receipts'],{})
         self.assertEqual(context['receipt_timezone'],'Asia/Shanghai')
+
+    def test_projection_excludes_unrelated_history_and_private_columns(self):
+        from job_agent.store.reporting import receipt_projection
+        for i in range(150):
+            self.event(self.job('boss',f'old-{i}'),'sent',stamp='2020-01-01T12:00:00Z')
+        self.event(self.job('boss','current'),'sent')
+        rows, attempts = receipt_projection(self.store.connection,self.now)
+        self.assertEqual(len(rows),1)
+        self.assertNotIn('greeting',rows[0].keys())
+        self.assertEqual(self.counts()['boss']['greeting_confirmed'],1)
+
+    def test_round_survives_midnight(self):
+        self.store.connection.execute("INSERT INTO batches(token,jobs_json,greetings_json,attachment_name,config_hash,created_at) VALUES('round','[]','{}','','x','2026-12-01')")
+        self.event(self.job('boss','midnight-round'),'sent',stamp='2026-11-30T15:59:59Z',batch_id='round')
+        self.assertEqual(self.counts(),{})
+        self.assertEqual(self.counts(batch_ids={'round'})['boss']['greeting_confirmed'],1)
