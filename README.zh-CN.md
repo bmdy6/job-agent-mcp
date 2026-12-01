@@ -2,7 +2,7 @@
 
 让 AI Agent 在本机筛选岗位、审核投递并核对原站回执。
 
-[English](README.md) · [Mac 完整教程](docs/mac-quickstart.md) · [Agent 工具参考](docs/usage.md)
+[English](README.md) · [快速上手](docs/quickstart.md) · [Agent 工具参考](docs/usage.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/hero-dark.zh-CN.png">
@@ -32,7 +32,7 @@ uv sync --project mcp --frozen
 
 ## Agent 使用流程
 
-1. **安装与检查。** 按 [Mac 完整教程](docs/mac-quickstart.md)安装，再[注册 stdio MCP](docs/usage.md#注册到-codex--claude-code)。调用 `setup_check`、`search_jobs` 和 `funnel_stats`，逐项解释诊断。
+1. **安装与检查。** 按[快速上手](docs/quickstart.md)初始化并注册一个客户端。调用 `setup_check`、`search_jobs` 和 `funnel_stats`，逐项解释诊断。
 2. **准备一个岗位。** 阅读完整 JD 和本人的简历。采集必须指定平台；付费评分先预览并取得授权；完整展示 `preview_greetings` 批次。
 3. **确认与核验。** 等本人确认当前展示的批次，再调用一次 `send_greetings`。用 `delivery_status` 检查结果；不明结果先核验。监听、付费生成和通知分别取得授权。
 
@@ -44,7 +44,7 @@ Agent 决定做什么，Python worker 执行流程；模型 API 负责评分和�
 
 | 需要做什么 | 从这里开始 |
 | --- | --- |
-| 首次安装、简历、凭据、登录和 Telegram | [Mac 完整教程](docs/mac-quickstart.md)、[最小配置](examples/mac-starter.yaml) |
+| 首次安装与本地 MCP | [快速上手](docs/quickstart.md)、[最小配置](examples/mac-starter.yaml) |
 | 工具、配置和 Agent 技能 | [工具参考](docs/usage.md)、[完整配置](config.example.yaml)、[技能](skills/README.md) |
 | 架构、状态和平台边界 | [架构说明](docs/ARCHITECTURE.md)、[架构图](docs/images/architecture.zh-CN.svg) |
 | 每日任务、监听和诊断 | [每日行为](docs/daily/README.md)、[监听](docs/monitor-live/README.md)、[指令](docs/job-commands.md) |
@@ -54,9 +54,9 @@ Agent 决定做什么，Python worker 执行流程；模型 API 负责评分和�
 
 **Linux 和 Windows 能用吗？** 本地 MCP、岗位查询、评分及[离线演示](docs/offline.md)在 Linux 有离线 CI 验证；WSL 尚无真实环境验证，原生 Windows 不支持（依赖 POSIX 锁）。真实网页操作及 launchd 仅支持 macOS。
 
-**每个平台都能发简历吗？** BOSS 成功表示沟通回执；智联和 51job 的申请、消息、附件分别核验。猎聘正式简历流程仍被限制；牛客、脉脉属于实验能力。
+**每个平台都能发简历吗？** BOSS 成功表示沟通回执；智联和 51job 的申请、消息、附件分别核验。猎聘、脉脉投递仍被限制；牛客属于实验能力。
 
-**setup_check 必须全绿吗？** 不需要。额外经历是可选项，当前 `ego_spaces` 固定显示未验证。运行状态要另外核对已部署版本、进程与最新轮询时间。
+**setup_check 必须全绿吗？** 不需要。默认只查本地，按能力看就绪状态和下一步。额外经历可选，原站登录检查需显式开启。
 
 **可以推送微信吗？** 内置渠道是 Telegram 和 Webhook，包括企业微信。个人微信需外部网关并单独验收；已有 Hermes 连接不等于 job-agent 原生支持。
 
