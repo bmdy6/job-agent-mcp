@@ -163,6 +163,6 @@ def notifier(config):
         ok = False
         for channel in config.notify.channels.values():
             if channel.enabled and channel.type == 'telegram':
-                ok |= bool(notify.send_one(channel, title, text).get('success'))
+                ok |= bool(notify.send_one(channel, title, text,topic='alert',notify_settings=config.notify).get('success'))
         return ok
     return send

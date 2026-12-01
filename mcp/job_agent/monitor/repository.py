@@ -69,15 +69,16 @@ def ingest(store, platform, events, *, cursor=None):
     with store.transaction():
         all_jobs = jobs_by_id(store)
         eligible = {(j['platform'], str(j['platform_job_id'])): j for j in monitor_jobs(store).values()}
-        seen = {(all_jobs[r['job_id']]['platform'], r['message_id']) for r in store.list_replies()}
+        seen = {(all_jobs[r['job_id']]['platform'], r['message_id'], r['direction']) for r in store.list_replies()}
         added = 0
         for event in events:
-            key = (event.platform, event.message_id)
+            direction = {'incoming':'inbound','outgoing':'outbound'}.get(event.direction)
+            key = (event.platform, event.message_id, direction)
             job = eligible.get((event.platform, event.platform_job_id))
-            if (event.platform != platform or event.direction != 'incoming' or not event.message_id
+            if (event.platform != platform or direction is None or not event.message_id
                     or not job or key in seen):
                 continue
-            store.add_reply(job['id'], message_id=event.message_id, direction='inbound', body=event.body,
+            store.add_reply(job['id'], message_id=event.message_id, direction=direction, body=event.body,
                             occurred_at=datetime.fromtimestamp(event.occurred_at, timezone.utc).isoformat(), chat_url=event.chat_url,
                             id_origin='application_status' if event.platform == '51job' and event.extra.get('id_origin') == 'application_status' else 'platform')
             seen.add(key)

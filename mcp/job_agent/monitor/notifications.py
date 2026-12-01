@@ -5,6 +5,7 @@ import time
 from functools import cache
 from datetime import datetime, timezone
 import job_agent.notify as notify
+from job_agent.notification_topics import allowed, suppress
 from job_agent.monitor.repository import monitor_jobs
 from job_agent.monitor.receipts import digest
 from job_agent.monitor.notification_groups import prepare_group, GroupError
@@ -108,6 +109,22 @@ def poll_replies(store, config, *, wait_for_classification=False):
                 channel = settings.model_copy()
                 resolve_secret = cache(notify.secret)
                 prefix, suffix = 'reply:' + key + ':', ':' + name
+                prior = existing[name]
+                if not allowed(config.notify, channel, 'reply'):
+                    # A filtered reply is terminal locally and needs no destination credentials.
+                    with store.transaction():
+                        if not prior:
+                            ident = store.enqueue_notification(prefix + '0' + suffix, name, title,
+                                text_prefix + body, link or None, kind='reply', topic='reply')
+                            prior = [{'id': ident}]
+                        for entry in prior:
+                            suppress(store, entry, config.notify, channel, topic='reply')
+                    result['suppressed'] += 1
+                    continue
+                if (prior and all(entry['status'] == 'sent' for entry in prior)
+                        and any(entry['error'] == 'telegram_topic_suppressed' for entry in prior)):
+                    result['skipped'] += len(prior)
+                    continue
                 try:
                     entries = prepare_group(store, existing[name], prefix=prefix, suffix=suffix,
                         name=name, channel=channel, resolve_secret=resolve_secret, title=title, text_prefix=text_prefix,
@@ -127,7 +144,8 @@ def poll_replies(store, config, *, wait_for_classification=False):
                         result['skipped'] += 1
                         continue
                     outcome = notify.send_one(channel, entry['title'], entry['body'], entry['url'],
-                                              durable=False, resolve_secret=resolve_secret)
+                                              durable=False, resolve_secret=resolve_secret,
+                                              topic='reply', notify_settings=config.notify)
                     store.notification_result(entry['id'], outcome['success'], outcome.get('error_code',''))
                     if not outcome['success']:
                         result['failed'] += 1

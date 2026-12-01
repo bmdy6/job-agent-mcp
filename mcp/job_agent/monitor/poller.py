@@ -1,4 +1,6 @@
 """Read-only polling coordinator. Sources own temporary pages; Browser owns space."""
+from job_agent.notification_topics import classify
+from job_agent.user_action import account_action, account_reason, rearm_account_actions, SESSION_REASONS
 from job_agent.observability import observed, report_error
 from job_agent.browser.platform_lock import platform_lock, PlatformBusy
 from job_agent.engine.rate import RateDeferred
@@ -6,6 +8,7 @@ import fcntl
 import os
 import time
 import logging
+import sqlite3
 from job_agent.browser.base import Browser, SpaceUnavailable
 from job_agent.platforms.base import ReplySource
 from job_agent.config import job_agent_home
@@ -39,21 +42,52 @@ class Monitor:
         key = stage + ':' + state['reason_code']
         receipts = state.setdefault('reason_notified', {})
         # Migrate old coarse receipts without repeating the same generic alert.
-        if not receipts and state.get('notified') and 'stage' not in state.get('last_failure', {}):
+        migrated = not receipts and state.get('notified') and 'stage' not in state.get('last_failure', {})
+        if migrated:
             receipts[key] = list(state['notified'])
         state['notified'] = receipts.setdefault(key, [])
         state['last_failure'] = dict(stage=stage, reason_code=state['reason_code'], at=state['last_failure_at'])
         self._save()
-        if kind == 'fetch' and state['count'] < self.settings.for_platform(platform).failure_threshold:
-            return
         if not self.config.notify.enabled:
             return
-        for name, channel in self.config.notify.channels.items():
-            if not channel.enabled or name in state['notified']:
+
+        action = None
+        requires_account_action = account_reason(platform, state['reason_code'])
+        channels = self.config.notify.channels
+        has_telegram = any(channel.enabled and channel.type == 'telegram' for channel in channels.values())
+        if requires_account_action and has_telegram:
+            try:
+                action = account_action(self.config, self.store, platform, state['reason_code'],
+                                        impact='机器人暂时无法读取该平台的新 HR 消息。',
+                                        space=self.settings.task_space_name, at=state['last_failure_at'])
+            except (OSError, sqlite3.Error):
+                logging.getLogger(__name__).warning('account alert registration unavailable platform=%s', platform)
+            if migrated and action:
+                receipts[action[0]] = [name for name in state['notified']
+                                       if name in channels and channels[name].type == 'telegram']
+                self._save()
+        below_threshold = kind == 'fetch' and state['count'] < self.settings.for_platform(platform).failure_threshold
+        for name, channel in channels.items():
+            if not channel.enabled:
                 continue
-            outcome = notify.send_one(channel, 'job-agent 监听告警', alert_body(platform, state))
-            if outcome['success']:
-                state['notified'].append(name)
+            if requires_account_action and channel.type == 'telegram':
+                if not action:
+                    continue
+                incident, title, body = action
+                notified = receipts.setdefault(incident, [])
+                if name in notified:
+                    continue
+                outcome = notify.send_one(channel, title, body, topic='user_action',
+                                          notify_settings=self.config.notify, dedupe_key=incident, keep_failed=True)
+            else:
+                notified = state['notified']
+                if below_threshold or name in notified:
+                    continue
+                outcome = notify.send_one(channel, 'job-agent 监听告警', alert_body(platform, state),
+                                          topic=classify('user','',state['reason_code'],user_required=self.config.ops.rules.user_required),
+                                          notify_settings=self.config.notify)
+            if outcome['success'] and not outcome.get('suppressed'):
+                notified.append(name)
                 self._save()
 
     def _success(self, platform):
@@ -62,6 +96,7 @@ class Monitor:
         state.setdefault('kind', 'fetch')
         state.setdefault('reason_code', state['kind'] if state.get('count') else 'ok')
         pending = state.setdefault('recovery_pending', [])
+        rearm_account_actions(self.store, platform, SESSION_REASONS, space=self.settings.task_space_name)
         if state.get('count', 0):
             for name in state.get('notified', []) + [n for names in state.get('reason_notified', {}).values() for n in names]:
                 if name not in pending:
@@ -73,7 +108,7 @@ class Monitor:
             for name in list(pending):
                 channel = self.config.notify.channels.get(name)
                 if channel and channel.enabled:
-                    outcome = notify.send_one(channel, 'job-agent 监听已恢复', alert_body(platform, state, recovered=True))
+                    outcome = notify.send_one(channel, 'job-agent 监听已恢复', alert_body(platform, state, recovered=True),topic='alert',notify_settings=self.config.notify)
                     if outcome['success']:
                         pending.remove(name)
                         self._save()

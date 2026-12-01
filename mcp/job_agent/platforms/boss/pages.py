@@ -1,4 +1,5 @@
 """页面投影与纯解析。所有选择器集中于此；不调用浏览器或数据库。"""
+import re
 from job_agent.platforms.signals import fields as signal_fields
 
 from job_agent.browser.base import BrowserError
@@ -110,17 +111,24 @@ STATE_JS = '''() => { /* boss.state */
  risk:/验证码|安全验证|操作频繁|访问异常|访问受限|异常行为|请完成验证|今日沟通.*上限/.test(alerts)};
 }'''
 LIST_JS = '''() => { /* boss.list */
- return {rows:[...document.querySelectorAll('[role=listitem]')].map(e=>{
- const s=e.__vue__?.$props?.source;if(!s)return null;
+ const nodes=[...document.querySelectorAll('[role=listitem]')];
+ const owner=nodes[0]?.__vue__?.$parent?.$parent;
+ const sources=Array.isArray(owner?.fullList)?owner.fullList:nodes.map(e=>e.__vue__?.$props?.source);
+ return {complete:Array.isArray(owner?.fullList),rows:sources.map(s=>{if(!s)return null;
  return {encryptJobId:s.encryptJobId,encryptBossId:s.encryptBossId,jobId:s.jobId,uniqueId:s.uniqueId,brandName:s.brandName,jobName:s.title||s.jobName,
  lastMsgId:String(s.lastMsgId??''),unreadCount:s.unreadCount,lastIsSelf:s.lastIsSelf,lastTS:s.lastTS};}).filter(Boolean)};
 }'''
 MESSAGES_JS = '''() => { /* boss.messages */
- const s=document.querySelector('[role=listitem] .selected')?.closest('[role=listitem]')?.__vue__?.$props?.source;
+ const selected=document.querySelector('.friend-content.selected');
+ const node=selected?.closest('li');
+ const owner=document.querySelector('[role=listitem]')?.__vue__?.$parent?.$parent;
+ const pins=[...document.querySelectorAll('.friend-top')];
+ const s=node?.__vue__?.$props?.source || owner?.topList?.[pins.indexOf(selected)];
  return {current_job_id:s?.encryptJobId,current_conversation_id:s?.uniqueId,rows:[...document.querySelectorAll('.message-item[data-mid]')].map(e=>({
  id:e.getAttribute('data-mid'),job_id:s?.encryptJobId,boss_id:s?.encryptBossId,company:s?.brandName,job_title:s?.title||s?.jobName,
  direction:e.classList.contains('item-myself')?'outgoing':e.classList.contains('item-friend')?'incoming':'system',
- body:e.querySelector('.text-content')?.textContent||'',card:!!e.querySelector('.message-card-wrap'),
+ body:e.querySelector('.text-content')?.textContent||'',message_type:e.__vue__?.$props?.message?.messageType,
+ system_text:e.classList.contains('item-system')?(e.querySelector('.hyper-link')?.textContent||e.__vue__?.$props?.message?.text||''):'',card:!!e.querySelector('.message-card-wrap'),
  receipt:e.querySelector('.message-status')?.textContent?.trim(),
  time:e.__vue__?.$props?.message?.time ?? (String(s?.lastMsgId)===e.getAttribute('data-mid')?s?.lastTS:null),
  conversation_id:s?.uniqueId}))};
@@ -248,10 +256,25 @@ def events(data, since=None):
         if key in seen:
             continue
         seen.add(key)
-        direction = 'system' if r.get('card') or not r.get('body') else r.get('direction', 'system')
+        direction = r.get('direction', 'system')
+        body = r.get('body') or ''
+        # Positive platform receipt, not a request or an attachment preview.
+        system_text = r.get('system_text') or ''
+        if direction == 'system' and (
+                re.fullmatch(r'您的附件简历[\s\S]*已发送给Boss[\s\S]*', system_text.strip())
+                or system_text.strip() == '对方已同意，您的附件简历已发送给对方'):
+            direction, body = 'outgoing', '[已发送简历]'
+        elif direction == 'outgoing' and (r.get('card') or not body
+                or r.get('message_type') in {'resume','resumeShare','sticker','image','file','dialog'}):
+            body = {'resume':'[已发送简历]', 'resumeShare':'[已发送简历]',
+                    'sticker':'[已发送表情]', 'image':'[已发送图片]',
+                    'file':'[已发送文件]', 'dialog':'[已发送交换请求]'}.get(
+                        r.get('message_type'), '[已发送非文字消息]')
+        elif r.get('card') or not body:
+            direction = 'system'
         result.append(ReplyEvent('boss', f"{r.get('conversation_id') or jid}:{mid}", jid,
                      r.get('company') or '', r.get('job_title') or '', direction,
-                     r.get('body') or '', stamp, chat_link(r.get('boss_id'))))
+                     body, stamp, chat_link(r.get('boss_id'))))
     return result
 
 
@@ -410,7 +433,11 @@ JOB_IDENTITY_JS = """() => { /* boss.identity */
  company:[...document.querySelectorAll('.company-info a')].map(e=>e.innerText.trim()).find(Boolean)};
 }"""
 CHAT_IDENTITY_JS = """() => { /* boss.chat_identity */
- const s=document.querySelector('[role=listitem] .selected')?.closest('[role=listitem]')?.__vue__?.$props?.source;
+ const selected=document.querySelector('.friend-content.selected');
+ const node=selected?.closest('li');
+ const owner=document.querySelector('[role=listitem]')?.__vue__?.$parent?.$parent;
+ const pins=[...document.querySelectorAll('.friend-top')];
+ const s=node?.__vue__?.$props?.source || owner?.topList?.[pins.indexOf(selected)];
  return {job_id:s?.encryptJobId,conversation_id:s?.uniqueId,company:s?.brandName,title:s?.jobName,
  header_title:document.querySelector('.position-name')?.innerText.trim()};
 }"""
@@ -454,3 +481,11 @@ def select_session(row):
       if(!hit||!(target===hit||target.contains(hit)))return null;
       return {x:r.x,y:r.y,width:r.width,height:r.height,viewport:{width:innerWidth,height:innerHeight}};
     }""" % (json.dumps(row['uniqueId']), json.dumps(row['encryptJobId']))
+
+# Recruiter identity is read only at delivery time, never part of job projections.
+SALUTATION_JS = """() => { /* boss.salutation */
+ const root=document.querySelector('.job-boss-info');
+ const name=root?.querySelector('h2')?.childNodes?.[0]?.textContent?.trim() || '';
+ const title=root?.querySelector('.boss-info-attr')?.innerText?.split('·').pop()?.trim() || '';
+ return name ? name + (title?' · '+title:'') : '';
+}"""

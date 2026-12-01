@@ -15,6 +15,7 @@ import test_boss_monitor
 
 class DeltaTests(unittest.TestCase):
     def setUp(self):
+        self.timestamp = time.time()*1000
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.env = patch.dict(os.environ, JOB_AGENT_HOME=self.temp.name)
@@ -30,7 +31,7 @@ class DeltaTests(unittest.TestCase):
 
     def row(self, mid='123', unread=0, sid='session', jid='job'):
         return dict(encryptJobId=jid, uniqueId=sid, lastMsgId=mid,
-                    unreadCount=unread, lastTS=time.time()*1000)
+                    unreadCount=unread, lastTS=self.timestamp)
 
     def poll(self, rows, *, timeout=False, fail_ingest=False):
         page = test_boss_monitor.MonitorSourceTests().page(rows)

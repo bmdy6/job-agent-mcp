@@ -74,7 +74,8 @@ class MonitorPipelineTests(unittest.TestCase):
         from job_agent.store import Store
         import time
         with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, JOB_AGENT_HOME=home, JOB_AGENT_TG_BOT_TOKEN='offline-fixture'), \
-                patch('job_agent.notify.send_one', return_value={'success':True}) as send:
+                patch('job_agent.notify.send_one', return_value={'success':True}) as send, \
+                patch('job_agent.config.monitor.in_hours', return_value=True):
             with Store() as store:
                 job=store.upsert_job(platform='boss', platform_job_id='job', company='Synthetic', title='Role')
                 store.record_delivery(job,status='sent')

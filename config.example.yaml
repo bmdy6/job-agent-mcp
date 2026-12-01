@@ -16,6 +16,10 @@ stretch_salary_min: null # monthly K CNY; null = no stretch line configured
 
 # Highest-scoring unique companies only; 0 disables customization.
 greetings:
+  salutation:
+    enabled: true
+    title_priority: [经理, 总监, 主管, 女士, 先生]
+    default: 您好，
   top_n: 20
   generate:
     enabled: false # 开启须本人确认费用；只在 send_message 岗位预览阶段生成
@@ -38,6 +42,14 @@ greetings:
 delivery:
   confirm_ttl_minutes: 30 # 1–30; shorter is allowed, never extend existing tokens
   preview_limit: 5       # 1–30; explicit job_ids binds exactly those IDs (max 30)
+# Optional private HTML publication on each ops poll. Configure SSH first.
+dashboard:
+  publish:
+    enabled: false
+    host: "" # SSH alias or user@hostname
+    path: "" # absolute remote .html path
+    timeout_seconds: 30
+
 analytics:
   activity_days: 7       # 1–365; affects history only, funnel remains all-time
   score_bands: [60, 80]  # increasing integer lower bounds: 0–59, 60–79, 80–100
@@ -68,6 +80,8 @@ scoring:
 notify:
   enabled: false
   interval_minutes: 5
+  # Omit for legacy all-topic behavior; [] keeps all Telegram notices local.
+  telegram_topics: [reply, reply_reminder, delivery_summary, user_action, alert, ops, daily_other]
   delivery_summary: true # completed/failed deliver summaries to enabled Telegram channels
   channels:
     telegram:
@@ -111,6 +125,8 @@ engine:
   live_send_enabled: false # true AND dry_run:false AND immutable confirmed batch required
   company_exclude: []        # 投递时跳过公司名含这些词的岗位（如大厂），对已入库岗位也生效
   title_exclude: []          # 岗位名含这些词就跳过（如 实习、Intern）
+  # AI 应用 / Agent 求职建议（按个人方向确认后设置，包含匹配）：
+  # title_exclude: [Android, 机床, 医疗器械算法, 讲师, 培训, 测试]
   salary_floor_max_k: null   # 起薪（月薪下限，K）高于此值的岗位跳过；null 不限
   weekend_daily_limit: null  # 兼容旧配置：周六日上限，与 day_limits 及平台 daily_limit 取小
   day_limits: {}             # 例如 {sat: 2, sun: 2}；mon..sun，0 表示当天不投
@@ -320,3 +336,48 @@ daily:
 # engine.monitor.classification_model_limit: 5  # 每轮监听全平台合计，0..30，无自动重试
 # engine.monitor.classification_batch_limit: 20  # 每轮每个平台批量；积压持久保留到下一轮
 # analytics.greeting_min_samples: 20  # 版本样本数不足时只显示“样本不足”
+
+# Named reviewers: model changes only require job-agent settings set ops.reviewers '<JSON list>'.
+# This replaces the entire list; preview first, then repeat with --confirm.
+# Keep other entries from settings show ops.reviewers when replacing Gemini's model.
+# Example Gemini change: model: gemini-3.8-flash-high -> model: other-model
+# (other-model must be available to the authenticated account).
+# ops:
+#   review_login: ''  # empty resolves the authenticated gh user
+#   reviewers:
+#     - name: general
+#       lane: general
+#       command: [codex, exec, --skip-git-repo-check, --sandbox, read-only]
+#       model: ''  # use the tool default
+#       model_arg: [-m, '{model}']
+#       prompt_mode: arg
+#       timeout_minutes: 15
+#       required: true
+#       enabled: true
+#     - name: security
+#       lane: security
+#       command: [codex, exec, --skip-git-repo-check, --sandbox, read-only]
+#       model: ''
+#       model_arg: [-m, '{model}']
+#       prompt_mode: arg
+#       timeout_minutes: 15
+#       required: true
+#       enabled: true
+#     - name: gemini
+#       lane: cross
+#       command: [~/.local/bin/agy-ask]
+#       model: gemini-3.8-flash-high
+#       model_arg: env:AGY_ASK_MODEL
+#       prompt_mode: dir_arg
+#       timeout_minutes: 15
+#       required: true
+#       enabled: false  # cross reviewers are off by default
+#   fixer:
+#     command: [codex, exec, --full-auto]
+#     model: ''
+#     model_arg: [-m, '{model}']
+#   deep_fixer:  # existing deep-recovery budgets and escalation remain unchanged
+#     command: [codex, exec, --full-auto, -c, 'model_reasoning_effort="xhigh"']
+#     model: ''
+#     model_arg: [-m, '{model}']
+# Legacy reviewer/cross_reviewer are converted on read; settings show uses the new list.

@@ -21,9 +21,11 @@
 
 1. 登录前五个平台时，按本机 `ego-browser skill` 在既有配置空间中让本人完成登录。脉脉公开目录不要求 App 登录；这个例外只适用于公开采集，不适用于 App 私信或招聘投递。
 2. 调 `check_collection(platforms=[所选平台])`。`requested_platforms` 是请求名单，`platforms` 是启用名单，`disabled_platforms` 会列出被省略的平台。`paused_platforms` 才是当前有效暂停；`errors` 标明 `errors_scope: last_collection_attempt`，是历史最近采集错误，不能直接当当前风控。
-3. 经本人授权后调 `start_collection(platforms=[所选平台], confirm=true)`，只做一页、小批量测试。`daily_page_limit` 限制列表请求，列表和详情还共享速率预算；牛客一次搜索包含导航和关键词提交两次操作。操作预算太小会在详情之前耗尽，需按原因码合理配置自己的任务预算，同时保留访问间隔。
-4. 等任务退出后用 `search_jobs(platforms=[所选平台])`，核对城市、标题、链接与 JD。某些平台会推荐异地、其他毕业届数或不相关职位；不得只看标题包含 AI 就申请。
+3. 经本人授权后调 `start_collection(platforms=[所选平台], confirm=true)`，只做一页、小批量测试。`daily_page_limit` 限制列表操作数（牛客一页计两次），列表和详情还共享 `rate` 的每日及每小时操作预算；未单独设置 `rate.daily_limit` 时，它使用 `daily_page_limit`。`details_per_page` 是每页通过筛选、去重后最多访问的详情数，`0` 禁止详情访问；而且同一平台本轮新任务与历史积压共用 `daily_page_limit × details_per_page` 的详情总上限。详情上限不会增加每日/每小时操作额度或跳过访问间隔。
+4. 等任务退出后用 `search_jobs(platforms=[所选平台])` 获取精简列表，核对城市、标题与链接；用所选本地 ID 调 `get_job(job_id=实际ID)` 读取完整 JD。若返回的 `jd` 为空，说明本地尚无详情，应先查看采集状态和 `collect.log`，缺 JD 的岗位暂不评分或投递。某些平台会推荐异地、其他毕业届数或不相关职位；不得只看标题包含 AI 就申请。
 5. `risk_control` / `unexpected_redirect` 时停止访问，先检查原站。当前暂停仍存在、原站问题已解决且本人授权恢复时，使用项目的 `job-agent resume-platform <平台>` 复核并解除；不删除数据库暂停记录。历史错误但没有有效暂停时，不需要解除。
+
+牛客首次采集用一个关键词、一个城市，保留 `fetch_jd: true`、`details_per_page: 1`。新版 [mac-starter.yaml](../../examples/mac-starter.yaml) 已提供默认关闭的牛客配置：`daily_page_limit: 3`、`rate.hourly_limit: 3`、`rate.interval_seconds: [120, 240]`，可在无既往用量且处于允许时段时完成两次搜索操作和最多一次详情访问。通用源码仍保留每日/每小时各 2 次的保守默认，这是项目配置，不是牛客平台硬限；只写 `nowcoder: {enabled: true}` 会在详情前耗尽额度。已有配置需本人明确选择上述小批量预算，并核对显式 `rate.daily_limit` 等限制，不覆盖原额度，也不靠重复启动补齐详情。
 
 猎聘已验证的城市映射包含上海、苏州、杭州、南京、合肥。其他城市先补充可靠映射，不把未知城市偷偷改成全国。牛客目前仅覆盖已核验的校招第一页。脉脉按城市目录分页并在本地过滤关键词，当前页没有命中但仍有下一页时会明确报未完成，不代表全站没有岗位。
 

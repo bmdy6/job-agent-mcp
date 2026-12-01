@@ -22,6 +22,10 @@ class DeployHealthTest(unittest.TestCase):
         self.assertFalse(deploy.poll_healthy(state(boss="ok", liepin="receipt_unknown"), None))
         self.assertTrue(deploy.poll_healthy(state(boss="ok"), None))
 
+    def test_platform_busy_during_daily_is_not_a_regression(self):
+        self.assertTrue(deploy.poll_healthy(state(boss="ok", zhilian="platform_busy"), ["boss", "zhilian"]))
+        self.assertFalse(deploy.poll_healthy(state(boss="platform_busy", zhilian="platform_busy"), ["boss", "zhilian"]))
+
     def test_busy_poll_is_never_healthy(self):
         busy = state(boss="ok"); busy["result"]["busy"] = True
         self.assertFalse(deploy.poll_healthy(busy, ["boss"]))

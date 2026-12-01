@@ -75,6 +75,21 @@ This command is read-only. It does not call launchctl, create a directory, or de
 
 The one-off inventory write-up for old snapshots has been removed. Run inventory again for the current picture.
 
+## Local ops PR reservation recovery
+
+`job-agent ops status` shows held local PR receipts. The controller can recover
+the repository from a matching legacy repair task. It starts fresh checks for
+an inactive, unbound receipt with no repair attempts, and archives receipts
+from other repositories after their workers have finished. Each archived
+receipt remains in the local ops ledger.
+
+For an unresolved reservation, first identify the original PR and task and
+verify that the earlier worker and its subprocesses have stopped. Also check
+the original branch for a push whose result was lost. Then use
+`job-agent ops release-local-pr NUMBER --head STORED_HEAD_SHA --confirm-worker-stopped`.
+The command matches the full stored head, archives the receipt, and frees the
+slot. The next scheduled poll can evaluate the PR afresh.
+
 ## Isolated rehearsal and the full test suite
 
 ```sh
@@ -108,3 +123,14 @@ uv run --project mcp python scripts/deploy.py --revision origin/main --wait-idle
 ```
 
 `--wait-idle` is a bounded read-only wait on daily.lock. It does not create the lock and it does not send a signal. It is an extra wait before deployment. The original transaction still takes every lock it needs after that wait. If a new task appears between the end of the wait and the real lock acquisition, deployment refuses and restores service state, which is the behavior it already has. Configuration management and directory inventory are in [settings.md](settings.md). The standalone heartbeat installer manages only the extra heartbeat service. It does not build a runtime snapshot and it does not switch one.
+
+
+## Ops poll logs
+
+The scheduled controller records redacted failures in `$JOB_AGENT_HOME/logs/ops.log`.
+It keeps these logs within the configured observability size and backup limits.
+For failures before the controller runs, check `logs/ops-launcher.log` in the
+same directory. This file rotates at 5 MB and keeps five backups. New ops
+LaunchAgent installations discard stdout and stderr. Existing installations
+retain their legacy root-level `ops.log` as history. Manual
+`job-agent ops poll` still prints its result and errors in the terminal.

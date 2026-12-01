@@ -7,7 +7,7 @@ from job_agent.config.engine import EngineSettings
 from job_agent.engine.models import Job, Status, Reason
 from job_agent.engine.queue import DeliveryEngine
 from job_agent.store import SQLiteDeliveryStore
-from job_agent.engine.adapters import FakeAdapter, BossAdapter
+from job_agent.engine.adapters import FakeAdapter, PendingP0Adapter
 from job_agent.engine.preflight import FakePreflight
 from job_agent.engine.spaces import FakeTaskSpaces
 
@@ -105,7 +105,7 @@ class EngineTest(unittest.TestCase):
             EngineSettings(platforms={'boss': dict(greeting='您好', greeting_max_length=1)})
 
     def test_dry_run_never_accepts_real_adapter(self):
-        self.engine.adapters['boss'] = BossAdapter()
+        self.engine.adapters['boss'] = PendingP0Adapter()
         self.engine.enqueue(self.jobs(1))
         with self.assertRaises(ValueError):
             self.engine.run()
@@ -318,16 +318,6 @@ with patch.object(adapter, 'send_greeting', side_effect=lambda _: os._exit(23)):
         self.assertEqual(self.store.records()[0].status, Status.SENT)
         with self.assertRaises(ValueError):
             EngineSettings(platforms={'boss': dict(greeting='您' * 501, greeting_max_length=500)})
-
-    def test_all_platform_stubs_are_unimplemented(self):
-        from job_agent.engine.adapters import BossAdapter, ZhilianAdapter, LiepinAdapter, Job51Adapter
-        for cls in (BossAdapter, ZhilianAdapter, LiepinAdapter, Job51Adapter):
-            for method, args in [('open_job', (self.jobs(1)[0], 'space')), ('check_applied', ()),
-                                 ('send_greeting', ('您好',)), ('choose_attachment', ('resume',)),
-                                 ('confirm_receipt', ()), ('close', ())]:
-                with self.subTest(adapter=cls.__name__, method=method):
-                    with self.assertRaisesRegex(NotImplementedError, 'P0'):
-                        getattr(cls(), method)(*args)
 
 class QueueDeadlineTests(unittest.TestCase):
     setUp = EngineTest.setUp

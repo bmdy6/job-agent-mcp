@@ -3,11 +3,12 @@ from job_agent.store.state import encode
 
 
 class Notifications:
-    def enqueue_notification(self, key, channel, title, text, url=None, *, kind='user', delivery_id=None, status='pending'):
+    def enqueue_notification(self, key, channel, title, text, url=None, *, kind='user', delivery_id=None, status='pending', topic=None):
         from job_agent.store.database import now
-        self.connection.execute('''INSERT INTO notifications(kind,dedupe_key,channel,title,body,url,status,delivery_id,created_at)
-            VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(dedupe_key) DO NOTHING''',
-            (kind,key,channel,title,text,url,status,delivery_id,now()))
+        from job_agent.notification_topics import classify
+        self.connection.execute('''INSERT INTO notifications(kind,dedupe_key,channel,title,body,url,status,delivery_id,created_at,receipt)
+            VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(dedupe_key) DO NOTHING''',
+            (kind,key,channel,title,text,url,status,delivery_id,now(),encode({'topic':topic or classify(kind,title,text)})))
         return self.connection.execute('SELECT id FROM notifications WHERE dedupe_key=?', (key,)).fetchone()[0]
 
     def notification_receipt(self, ident, metadata):
@@ -39,8 +40,8 @@ class Notifications:
     def save_alert_receipt(self, event, channel, metadata):
         # The channel is part of the key. A shared event key collapsed every
         # enabled channel onto the first row, so later runs notified only one.
-        ident = self.enqueue_notification('alert:'+event+'\x1f'+channel, channel, '', '', kind='alert', status='sent')
-        encoded = encode(metadata)
+        ident = self.enqueue_notification('alert:'+event+'\x1f'+channel, channel, '', '', kind='alert', status='sent', topic='alert')
+        encoded = encode({**metadata, 'topic':'alert'})
         self.connection.execute("UPDATE notifications SET status='sent',channel=?,receipt=? WHERE id=?", (channel, encoded, ident))
         legacy = self.connection.execute(
             "SELECT id, channel FROM notifications WHERE kind='alert' AND dedupe_key=?", ('alert:'+event,)).fetchone()
@@ -49,6 +50,8 @@ class Notifications:
 
     def reset_alert_receipts(self, platform):
         for (event, channel), metadata in self.alert_receipts().items():
+            if event.startswith('daily_error:'):
+                continue  # Once per local day, even after platform recovery.
             if metadata.get('platform') == platform:
                 # Retain the row, but invalidate only this platform's cooldown.
                 self.save_alert_receipt(event, channel, {**metadata, 'alert_at': None})

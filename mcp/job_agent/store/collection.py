@@ -119,6 +119,19 @@ class CollectionRepository:
                             (job_id,json.dumps(reasons)))
         return self.store.get_job(job_id)
 
+    def pending_details(self, platform, *, include_filtered=False, limit=600):
+        """Rebuild unfinished JD reads from durable listings after budget/exit."""
+        from job_agent.platforms.base import JobListing
+        rows = self.db.execute("""SELECT j.* FROM jobs j
+            JOIN collection_filters f ON f.job_id=j.id
+            WHERE j.platform=? AND j.deleted_at IS NULL AND j.jd=''
+                AND (? OR f.reasons='[]') ORDER BY j.id DESC LIMIT ?""",
+            (platform, include_filtered, limit))
+        return [JobListing(**{key:row[key] for key in
+            ('platform','platform_job_id','url','company','title','city','salary',
+             'hr_name','hr_title','hr_id','hr_activity','hr_activity_raw','experience','education')})
+            for row in rows]
+
     def set_jd(self, listing, jd):
         self.store.upsert_job(platform=listing.platform, platform_job_id=listing.platform_job_id, jd=str(jd),
             **{k:v for k,v in getattr(jd,'hr',{}).items() if v})

@@ -40,7 +40,7 @@ def load_answers(config):
         return {}
 
 
-def suggest(store, reply, config, *, job=None, category=None):
+def suggest(store, reply, config, *, job=None, category=None, use_model=True):
     if not config.notify.draft_reply:
         return None
     key = 'reply-draft:'+str(reply['id'])
@@ -60,6 +60,8 @@ def suggest(store, reply, config, *, job=None, category=None):
     out = {'categories':list(matches),'text':standard,'source':'standard' if matches else 'none'}
     model = resolve_model(config,'draft_reply')
     try:
+        if not use_model:
+            raise ValueError('deterministic_draft')
         provider = provider_settings(config,'draft_reply')
         profile = {k:v for k,v in config.profile.model_dump().items() if k in ('name','role','availability') and v}
         content = json.dumps({'message':reply['body'],'standard_answers':matches,
