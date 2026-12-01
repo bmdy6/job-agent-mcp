@@ -100,6 +100,59 @@ class NowcoderReasons(unittest.TestCase):
         self.assertEqual(result['skipped_rows'], 0)
 
 
+class GenericSourceReasons(unittest.TestCase):
+    def test_optional_projection_accepts_only_complete_nonnegative_integer_counts(self):
+        from types import SimpleNamespace
+        from job_agent.platforms.base import SEARCH_SKIP_REASONS, search_skip_counts
+        valid = dict.fromkeys(SEARCH_SKIP_REASONS, 0)
+        valid['city_mismatch'] = 2
+        source = SimpleNamespace(skipped_rows=2, skip_reasons=valid)
+        self.assertEqual(search_skip_counts(source), valid)
+        self.assertIsNot(search_skip_counts(source), valid)
+        for counts, total in [(None, 0), ({}, 0), ({**valid, 'private text': 1}, 3),
+                              ({**valid, 'city_mismatch': True}, 1),
+                              ({**valid, 'city_mismatch': -1}, -1),
+                              ({**valid, 'city_mismatch': 2.0}, 2),
+                              (valid, 3), (valid, True), (valid, None)]:
+            with self.subTest(total=total, counts=counts):
+                self.assertIsNone(search_skip_counts(SimpleNamespace(skip_reasons=counts, skipped_rows=total)))
+        self.assertIsNone(search_skip_counts(SimpleNamespace()))
+
+    def test_generic_runner_and_legacy_or_invalid_diagnostics(self):
+        from tests.test_collect import CollectTest, Source
+        from job_agent.config.collect import CollectSettings
+        from job_agent.platforms.base import SEARCH_SKIP_REASONS
+        for mode in ('valid', 'legacy', 'invalid'):
+            with self.subTest(mode=mode):
+                fixture = CollectTest(); fixture.setUp(); self.addCleanup(fixture.doCleanups)
+                settings = CollectSettings(keywords=['AI'], cities=['苏州'], fetch_jd=False,
+                        platforms={'boss': {'enabled': True, 'daily_page_limit': 20}})
+                source = Source('boss')
+                search = source.search
+                def projected(space, query):
+                    rows = search(space, query)
+                    source.skipped_rows = int(bool(rows))
+                    if mode != 'legacy':
+                        source.skip_reasons = dict.fromkeys(SEARCH_SKIP_REASONS, 0)
+                        source.skip_reasons['city_mismatch'] = source.skipped_rows
+                        if mode == 'invalid': source.skip_reasons['private text'] = 1
+                    return rows
+                source.search = projected
+                if mode == 'valid':
+                    with self.assertLogs('job_agent.collect.runner', level='INFO') as logs:
+                        result = fixture.run_collect([source], settings)['platforms']['boss']
+                    records = [r for r in logs.records if r.msg.startswith('collection_page')]
+                    self.assertEqual(len(records), 3)
+                    self.assertIn('platform=boss', records[0].getMessage())
+                    self.assertIn('skipped_rows=0', records[-1].getMessage())
+                    self.assertEqual(result['skip_reasons']['city_mismatch'], 2)
+                else:
+                    with self.assertNoLogs('job_agent.collect.runner', level='INFO'):
+                        result = fixture.run_collect([source], settings)['platforms']['boss']
+                    self.assertNotIn('skip_reasons', result)
+                self.assertEqual(result['skipped_rows'], 2)
+
+
 class ZhilianReasons(unittest.TestCase):
     job = dict(platform_job_id='J1', greeting='synthetic exact text', attempted_at=1795744800)
 
@@ -200,3 +253,44 @@ class ZhilianReasons(unittest.TestCase):
                 self.assertLogs(receipt_reader.log, level='INFO') as logs:
             self.assertIs(adapter.confirm_receipt(),False)
         self.assertEqual(logs.records[0].receipt_stage, 'application_receipt_timeout')
+
+
+class OperationalReceiptLogging(unittest.TestCase):
+    def test_receipt_stage_reaches_daily_file_with_existing_run_id(self):
+        import logging
+        import tempfile
+        from pathlib import Path
+        from job_agent.logsetup import setup_logging
+        from job_agent.observability import run_scope
+        from tests.test_adapters_boss_zhilian import Adapters
+        root = logging.getLogger()
+        handlers, level, factory = root.handlers[:], root.level, logging.getLogRecordFactory()
+        # Preserve the harness handlers: setup_logging normally closes them.
+        root.handlers = []
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                path = setup_logging('daily', home=Path(tmp), stderr_enabled=False)
+                helper = Adapters()
+                adapter, _ = helper.make(helper.cases[1])
+                self.addCleanup(adapter.close)
+                adapter.send_greeting('synthetic exact text')
+                with run_scope('delivery', run_id='synthetic-run', platform='zhilian'):
+                    with patch.object(receipt_reader, 'read_application', return_value=None):
+                        self.assertFalse(adapter.confirm_receipt())
+                    with patch.object(receipt_reader, 'read_application', return_value=1795744801), \
+                         patch.object(receipt_reader, 'read_greeting', side_effect=PageTimeout('private text')):
+                        self.assertFalse(adapter.confirm_receipt())
+                    receipt_reader.diagnostic('greeting_list_timeout')
+                for handler in root.handlers: handler.flush()
+                text = path.read_text()
+                self.assertIn('receipt_stage=application_receipt_unconfirmed', text)
+                self.assertIn('receipt_stage=greeting_list_timeout', text)
+                self.assertTrue(all('run_id=synthetic-run' in line for line in text.splitlines()))
+                self.assertNotIn('private text', text)
+                self.assertNotIn(ZhilianReasons.job['greeting'], text)
+                self.assertEqual(adapter.application_receipt_at, 1795744801)
+        finally:
+            for handler in root.handlers: handler.close()
+            root.handlers = handlers
+            root.setLevel(level)
+            logging.setLogRecordFactory(factory)

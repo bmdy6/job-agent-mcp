@@ -7,7 +7,7 @@ import random
 import logging
 import time
 from job_agent.browser.base import Browser, BrowserError, SpaceUnavailable
-from job_agent.platforms.base import JobSource, SearchQuery
+from job_agent.platforms.base import JobSource, SearchQuery, search_skip_counts
 from job_agent.platforms.spec import spec_for
 from job_agent.collect.filters import filter_reasons
 from job_agent.collect.deadline import platform_deadline
@@ -125,17 +125,13 @@ class Collector:
                         # Internal pagination may have visited again after _visit.
                         self.repo.visited(name)
                     result['skipped_rows'] = result.get('skipped_rows', 0) + getattr(source, 'skipped_rows', 0)
-                    if name == 'nowcoder':
-                        from job_agent.platforms.nowcoder.pages import SEARCH_SKIP_REASONS
-                        counts = getattr(source, 'skip_reasons', None)
-                        if (isinstance(counts, dict) and set(counts) == set(SEARCH_SKIP_REASONS)
-                                and all(type(v) is int and v >= 0 for v in counts.values())
-                                and sum(counts.values()) == getattr(source, 'skipped_rows', 0)):
-                            totals = result.setdefault('skip_reasons', dict.fromkeys(SEARCH_SKIP_REASONS, 0))
-                            for reason in SEARCH_SKIP_REASONS:
-                                totals[reason] += counts[reason]
-                            log.info('collection_page platform=nowcoder stage=parse_search skipped_rows=%s skip_reasons=%s',
-                                     source.skipped_rows, {key: counts[key] for key in SEARCH_SKIP_REASONS})
+                    counts = search_skip_counts(source)
+                    if counts is not None:
+                        totals = result.setdefault('skip_reasons', dict.fromkeys(counts, 0))
+                        for reason, count in counts.items():
+                            totals[reason] += count
+                        log.info('collection_page platform=%s stage=parse_search skipped_rows=%s skip_reasons=%s',
+                                 spec_for(name).name, sum(counts.values()), counts)
                     self.repo.error(name, '')
                     details.begin_page()
                     for listing in listings:

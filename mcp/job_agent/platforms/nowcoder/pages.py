@@ -2,7 +2,7 @@
 import re
 from urllib.parse import urlsplit, urlencode
 from job_agent.browser.base import BrowserError, RiskControl
-from job_agent.platforms.base import JobListing
+from job_agent.platforms.base import JobListing, SEARCH_SKIP_REASONS
 
 class Unverified(BrowserError):
     code = 'receipt_unknown'
@@ -52,7 +52,6 @@ def search_url(query):
     return 'https://www.nowcoder.com/jobs/school/jobs?'+urlencode({'city':query.city,'search':query.keyword})
 
 
-SEARCH_SKIP_REASONS = ('invalid_job_link', 'missing_required_fields', 'keyword_mismatch', 'city_mismatch')
 
 
 def parse_search(data,query, *, skip_reasons=None):
