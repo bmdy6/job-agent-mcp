@@ -49,7 +49,7 @@ def clean_job_url(url):
 def search_url(query):
     if query.page != 1:
         raise Unverified('牛客翻页尚未取证；不重复采集第一页')
-    return 'https://www.nowcoder.com/jobs/school/jobs?'+urlencode({'city':query.city})
+    return 'https://www.nowcoder.com/jobs/school/jobs?'+urlencode({'city':query.city,'search':query.keyword})
 
 
 def parse_search(data,query):
