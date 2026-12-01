@@ -7,7 +7,7 @@ import random
 import logging
 import time
 from job_agent.browser.base import Browser, BrowserError, SpaceUnavailable
-from job_agent.platforms.base import JobSource, SearchQuery
+from job_agent.platforms.base import JobSource, SearchQuery, search_skip_counts
 from job_agent.platforms.spec import spec_for
 from job_agent.collect.filters import filter_reasons
 from job_agent.collect.deadline import platform_deadline
@@ -125,6 +125,13 @@ class Collector:
                         # Internal pagination may have visited again after _visit.
                         self.repo.visited(name)
                     result['skipped_rows'] = result.get('skipped_rows', 0) + getattr(source, 'skipped_rows', 0)
+                    counts = search_skip_counts(source)
+                    if counts is not None:
+                        totals = result.setdefault('skip_reasons', dict.fromkeys(counts, 0))
+                        for reason, count in counts.items():
+                            totals[reason] += count
+                        log.info('collection_page platform=%s stage=parse_search skipped_rows=%s skip_reasons=%s',
+                                 spec_for(name).name, sum(counts.values()), counts)
                     self.repo.error(name, '')
                     details.begin_page()
                     for listing in listings:

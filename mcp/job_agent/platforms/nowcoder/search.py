@@ -22,6 +22,8 @@ class NowcoderJobSource:
                 time.sleep(120)
 
     def search_steps(self,space,query):
+        self.skipped_rows = 0
+        self.skip_reasons = dict.fromkeys(pages.SEARCH_SKIP_REASONS, 0)
         url=pages.search_url(query)
         page=space.new_page()
         try:
@@ -43,7 +45,9 @@ class NowcoderJobSource:
             pages.guard(page.evaluate(pages.GUARD_JS))
             if ready is not True:raise pages.Unverified('牛客搜索未就绪')
             data=page.evaluate(pages.SEARCH_JS)
-            rows=pages.parse_search(data,query)
+            counts = {}
+            rows=pages.parse_search(data,query,skip_reasons=counts)
+            self.skip_reasons = counts
             self.skipped_rows=len(data['items'])-len(rows)
             return rows
         finally:page.close()
