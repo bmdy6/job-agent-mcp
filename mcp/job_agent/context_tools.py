@@ -124,10 +124,14 @@ def register_tools(mcp):
         else:
             checks.update(own.setup_checks())
         try:
-            checks['experience'] = {'ok': bool(data.experience_list())}
+            checks['experience'] = {'ok': bool(data.experience_list()), 'required': False}
         except (ValueError, OSError) as exc:
-            checks['experience'] = {'ok': False, 'reason': type(exc).__name__}
-        missing = [key for key, check in checks.items() if not check['ok']]
+            checks['experience'] = {'ok': False, 'required': False, 'reason': type(exc).__name__}
+        for check in checks.values():
+            check.setdefault('required', True)
+            check.setdefault('status', 'not_checked' if check.get('verified') is False else
+                             'passed' if check['ok'] else 'failed')
+        missing = [key for key, check in checks.items() if check['required'] and not check['ok']]
         from job_agent.service.deployment import status as deployment_status
         return {'ok': not missing, 'missing': missing, 'checks': checks, 'deployment': deployment_status()}
 

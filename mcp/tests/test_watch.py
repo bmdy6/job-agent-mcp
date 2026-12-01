@@ -26,7 +26,7 @@ class WatchTest(unittest.TestCase):
                 db.add_reply(jid,message_id='fake-message',direction='inbound',body='PRIVATE HR reply',occurred_at='2099-01-01T00:00:00Z')
             runner = "from job_agent import notify,cli; notify.send_one=lambda *a,**k:{'success':True}; raise SystemExit(cli.main(['watch','--once']))"
             for expected in [1,0]:
-                result=subprocess.run([sys.executable,'-c',runner],env={**os.environ,'JOB_AGENT_HOME':home,'PYTHONPATH':str(ROOT)},capture_output=True,text=True,timeout=15)
+                result=subprocess.run([sys.executable,'-c',runner],env={**os.environ,'JOB_AGENT_HOME':home,'JOB_AGENT_TG_BOT_TOKEN':'offline-fixture','PYTHONPATH':str(ROOT)},capture_output=True,text=True,timeout=15)
                 self.assertEqual(result.returncode,0,result.stderr)
                 self.assertEqual(json.loads(result.stdout)['sent'],expected)
             self.assertNotIn('PRIVATE',read_state_file(Path(home)/'notified.jsonl'))

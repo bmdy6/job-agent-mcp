@@ -10,7 +10,7 @@ from job_agent.store import Store
 class QAReplyTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
-        env = patch.dict('os.environ',JOB_AGENT_HOME=self.tmp.name); env.start(); self.addCleanup(env.stop)
+        env = patch.dict('os.environ',JOB_AGENT_HOME=self.tmp.name, JOB_AGENT_TG_BOT_TOKEN='offline-fixture'); env.start(); self.addCleanup(env.stop)
         Path(self.tmp.name,'qa.yaml').write_text('期望薪资: 希望月薪20K，可以结合岗位职责沟通。\n离职原因: 想找更符合发展方向的岗位。\n')
         self.store = Store(Path(self.tmp.name)/'jobs.sqlite3'); self.addCleanup(self.store.close)
         self.cfg = Settings(notify={'draft_reply':True})
@@ -85,7 +85,7 @@ class QAReplyTests(unittest.TestCase):
 class DraftFromExperienceTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
-        env = patch.dict('os.environ',JOB_AGENT_HOME=self.tmp.name); env.start(); self.addCleanup(env.stop)
+        env = patch.dict('os.environ',JOB_AGENT_HOME=self.tmp.name, JOB_AGENT_TG_BOT_TOKEN='offline-fixture'); env.start(); self.addCleanup(env.stop)
         Path(self.tmp.name,'qa.yaml').write_text('到岗时间: 随时可以到岗。\n')
         self.store = Store(Path(self.tmp.name)/'jobs.sqlite3'); self.addCleanup(self.store.close)
         self.cfg = Settings(notify={'draft_reply':True,'draft_reply_categories':['question']},

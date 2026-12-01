@@ -37,6 +37,11 @@ class Reason(str, Enum):
     OUTSIDE_HOURS = 'outside_hours'
     ACCOUNT_TYPE = 'account_type'
     SESSION_UNKNOWN = 'session_unknown'
+    EGO_CLI_UNAVAILABLE = 'ego_cli_unavailable'
+    EGO_CONNECTION_ERROR = 'ego_connection_error'
+    EGO_STARTUP_FAILED = 'ego_startup_failed'
+    BROWSER_ERROR = 'browser_error'
+    PAGE_TIMEOUT = 'page_timeout'
     ALREADY_APPLIED = 'already_applied'  # Site positively identified an earlier application.
     LOGIN_REQUIRED = 'login_required'  # Preflight could not confirm login.
     RISK_CONTROL = 'risk_control'

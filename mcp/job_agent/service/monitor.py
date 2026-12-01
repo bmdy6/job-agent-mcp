@@ -45,7 +45,14 @@ def status():
     state = read_run('monitor') or {}
     from job_agent.service.deployment import status as deployment_status
     result = {**state, 'service': service_label(), 'installed': installed(), 'running': False, 'pid': None}
-    result['deployment'] = deployment_status()
+    current = deployment_status()
+    # The persisted poll record belongs to the background process. A newly
+    # installed target or querying MCP must never rewrite that evidence.
+    result['deployment'] = state.get('deployment') or {
+        'commit': None, 'schema_version': None, 'runtime': None,
+        'executing_commit': None, 'verified': False}
+    result['installation_deployment'] = {key: current[key] for key in ('commit', 'schema_version', 'runtime')}
+    result['client_deployment'] = {'executing_commit': current['executing_commit']}
     if result['installed']:
         proc = command('print', target())
         result['loaded'] = proc.returncode == 0
