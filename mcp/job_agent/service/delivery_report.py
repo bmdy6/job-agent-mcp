@@ -22,6 +22,8 @@ REASON_LABELS = {
     'receipt_unknown':'已执行，未拿到原站回执', 'application_confirmed_greeting_unknown':'原站已确认申请，招呼语未确认',
     'application_confirmed_attachment_unknown':'原站申请已确认，附件未确认',
     'effect_error':'执行中出错，结果未知', 'not_started':'发送前拦下，未发送',
+    'ops_deep_suspended':'运维深度处理暂停，待复核恢复',
+    'platform_paused':'平台已暂停，待核实原因',
     'risk_control_paused':'原站风控暂停，需本人处理', 'login_paused':'登录暂停，需本人处理',
     'collection_error_or_previous_batch_stop':'采集或此前批次异常，本轮暂停',
     'unverified_cooldown':'结果不明冷却中', 'unverified_daily_stop':'今日不明结果达上限，明天继续',

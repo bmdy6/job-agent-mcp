@@ -3,6 +3,7 @@
 Only this explicit daily opt-in can confirm a batch without an interactive preview.
 The run lock covers selection and effects. Reports survive interrupted processes.
 """
+from job_agent.platforms.pause import PAUSED_STATUSES, pause_status
 from job_agent.notification_topics import classify
 from job_agent.lifecycle import Terminated
 from job_agent.observability import run_scope, current_run_id, report_error
@@ -232,7 +233,11 @@ def _daily_once(*, result, previous, config=None, max_per_platform=None, collect
                         return result
                     result['collection_complete']=not (result['collection'].get('busy') or result['collection'].get('stopped') or any(
                         s.get('budget_exhausted') or s.get('lists_deferred') or (s.get('error') and s['error'] not in NON_BLOCKING_COLLECTION_ERRORS) for s in result['collection'].get('platforms',{}).values()))
-                    if not result['collection'].get('failed') and not result['collection'].get('busy'):
+                    collected_work = any(
+                        type(stats.get(key)) in (int, float) and stats[key] > 0
+                        for stats in result['collection'].get('platforms', {}).values()
+                        for key in ('pages', 'details', 'new', 'refreshed'))
+                    if collected_work or (not result['collection'].get('failed') and not result['collection'].get('busy')):
                         result['last_progress_at']=datetime.now().astimezone().isoformat()
                     from job_agent.service.delivery_report import collection_lines
                     lines=collection_lines(result['collection'].get('platforms',{}))
@@ -277,7 +282,7 @@ def _daily_once(*, result, previous, config=None, max_per_platform=None, collect
                     result['delivery']={p:{**dict.fromkeys(('sent','failed','unverified','skipped','pending'),0),'reasons':{}} for p in PLATFORMS}
                     for p in blocked:
                         stats=result['delivery'][p]
-                        stats['stop_reason']=('risk_control_paused' if p in paused else cooling[p] if p in cooling
+                        stats['stop_reason']=(pause_status(paused[p]) if p in paused else cooling[p] if p in cooling
                                               else resume_blocks.get(p) or ('platform_busy' if result['collection'].get('platforms',{}).get(p,{}).get('error') in BUSY_COLLECTION_ERRORS
                                                                             else 'collection_error_or_previous_batch_stop'))
                         if p in resume_blocks:
@@ -388,7 +393,7 @@ def _daily_once(*, result, previous, config=None, max_per_platform=None, collect
                 summarize(result,config)
                 retry_errors=[s.get('error') for s in result['collection'].get('platforms',{}).values()
                               if s.get('error') and s.get('error') not in NON_BLOCKING_COLLECTION_ERRORS | BUSY_COLLECTION_ERRORS
-                              and s.get('error') not in {'risk_control','risk_control_paused','login_required','login_paused'}]
+                              and s.get('error') not in PAUSED_STATUSES | {'risk_control','login_required'}]
                 if result['collection'].get('busy') or result['collection'].get('stopped'):
                     retry_errors.append('collection_busy_or_stopped')
                 retry_pending=any((r.status==Status.FAILED and r.reason==Reason.PRECHECK_ERROR) or (r.status==Status.SKIPPED and r.reason==Reason.NOT_STARTED) or r.status==Status.PENDING and r.reason.value not in
