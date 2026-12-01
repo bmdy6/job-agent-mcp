@@ -23,7 +23,7 @@ class BossReplySource:
             stage, selector = 'list_projection', pages.LIST
             listing = page.evaluate(pages.LIST_JS)
             pages.guard(listing)
-            if not isinstance(listing.get('rows'), list) or not listing['rows']:
+            if listing.get('complete') is False or not isinstance(listing.get('rows'), list) or not listing['rows']:
                 raise pages.PlatformStateError('聊天列表结构为空或未加载')
             result, seen = [], set()
             for index, row in enumerate(listing['rows']):
@@ -41,7 +41,11 @@ class BossReplySource:
                 projection = pages.select_session(row)
                 ready = pages.session_ready(row)
                 stage = 'session_select'
-                page.click_projected(projection)
+                if row.get('encryptBossId'):
+                    # Ordinary read-only chat link resolves off-screen and pinned sessions.
+                    page.goto(pages.chat_link(row['encryptBossId']), wait_ms=10000)
+                else:
+                    page.click_projected(projection)
                 stage, selector = 'message_ready', '.message-item[data-mid]'
                 try:
                     page.wait_for(ready, timeout_ms=3000)
@@ -59,7 +63,7 @@ class BossReplySource:
                 if (data.get('current_job_id') != row['encryptJobId']
                         or data.get('current_conversation_id') != row['uniqueId']):
                     raise pages.PlatformStateError('会话切换未完成或岗位不匹配')
-                for event in pages.events(data, since):
+                for event in pages.events(data, None if cursor is not None else since):
                     if (event.platform_job_id != row['encryptJobId']
                             or not event.message_id.startswith(str(row['uniqueId']) + ':')):
                         raise pages.PlatformStateError('会话切换未完成或岗位不匹配')

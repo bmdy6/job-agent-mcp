@@ -37,22 +37,6 @@ class PendingP0Adapter:
         raise NotImplementedError('等待 P0 取证：仅关闭临时标签页')
 
 
-class BossAdapter(PendingP0Adapter):
-    """BOSS：等待 P0 取证。"""
-
-
-class ZhilianAdapter(PendingP0Adapter):
-    """智联：等待 P0 取证。"""
-
-
-class LiepinAdapter(PendingP0Adapter):
-    """猎聘：等待 P0 取证。"""
-
-
-class Job51Adapter(PendingP0Adapter):
-    """51job：等待 P0 取证。"""
-
-
 class FakeAdapter:
     """Pure in-memory simulation; deliberately no arbitrary callbacks or browser handles."""
     def __init__(self, *, applied=False, receipt=True, attachment=True, vacancy='active'):

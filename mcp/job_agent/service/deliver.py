@@ -173,7 +173,7 @@ def confirm(store, config, token, *, notify=False, exclude_ids=None, should_stop
         deps = (adapters, FakePreflight(attachments=sorted({s.attachment_name for s in cfg.platforms.values() if s.attachment_name})), FakeTaskSpaces())
     else:
         from job_agent.service.runtime import dependencies
-        deps = dependencies(cfg, browser_settings=config.browser, notify_settings=config.notify)
+        deps = dependencies(cfg, browser_settings=config.browser, notify_settings=config.notify, salutation_settings=config.greetings.salutation)
     adapters, preflight, spaces = deps
     safety=None
     if not cfg.dry_run:
@@ -215,7 +215,7 @@ def send_summary(config, text):
         return
     from job_agent.notify import send_channels
     title, separator, body = text.partition('\n\n')
-    send_channels(config.notify, title if separator else 'job-agent 投递汇总', body if separator else text)
+    send_channels(config.notify, title if separator else 'job-agent 投递汇总', body if separator else text, topic='delivery_summary')
 
 
 def notification_channels(config):
@@ -267,6 +267,8 @@ def drain_notifications(store, config):
         for entry in store.notifications(pending=True):
             if entry['kind'] != 'delivery' or entry['channel'] not in channels:
                 continue
+            from job_agent.notification_topics import suppress
+            if suppress(store, entry, config.notify, channels[entry['channel']]): continue
             if not store.delivery_notification_ready(entry['delivery_id']):
                 continue
             result = send_one(channels[entry['channel']], entry['title'], entry['body'], durable=False)
@@ -290,6 +292,8 @@ def drain_daily_notifications(store, config, *, title=None, run_id=None):
                 continue
             if run_id is not None and not entry['dedupe_key'].startswith('daily:'+run_id+':'):
                 continue
+            from job_agent.notification_topics import suppress
+            if suppress(store, entry, config.notify, channels[entry['channel']]): continue
             result = send_one(channels[entry['channel']],entry['title'],entry['body'],durable=False)
             store.notification_result(entry['id'], result['success'],result.get('error_code',''))
             if result['success']:

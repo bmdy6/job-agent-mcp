@@ -21,6 +21,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
+      actions: write
     steps:
       # SECURITY: this is the trusted BASE, never PR head or merge ref. No head
       # dependencies, actions, scripts, artifacts or caches are executed/loaded.
@@ -33,4 +34,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          AUTOFIX_WORKFLOW: autofix.yml
         run: python3 .github/scripts/model_review.py

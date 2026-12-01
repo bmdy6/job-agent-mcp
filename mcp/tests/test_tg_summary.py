@@ -100,7 +100,7 @@ class TelegramSummaryTests(unittest.TestCase):
         self.assertEqual(omitted+body.count('✅'),500)
         with patch('job_agent.notify.send_channels') as send:
             send_summary(cfg,title+'\n\n'+body)
-        send.assert_called_once_with(cfg.notify,title,body)
+        send.assert_called_once_with(cfg.notify,title,body,topic='delivery_summary')
 
     def test_legacy_snapshot_enrichment_is_read_only_and_does_not_mutate_report(self):
         import tempfile,os,json,sqlite3

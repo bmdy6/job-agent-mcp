@@ -42,10 +42,21 @@ class Collector:
         name = source.platform
         self.repo.begin_cycle(name, self.settings.keywords, self.settings.cities, refresh_daily=self.settings.refresh_daily)
         checked_details = set()
+        pending_details = {}
+        limited = False
         limit = self.settings.platforms[name].daily_page_limit
+        policy = self.settings.rate_policy(name)
+        list_operation_limit = max(1, min(policy.hourly_limit, policy.daily_limit if policy.daily_limit is not None else policy.hourly_limit) // 2)
         for keyword in self.settings.keywords:
             for city in self.settings.cities:
                 while True:
+                    # Reserve part of a bounded cycle for JD reads after saving lists.
+                    if self.settings.fetch_jd and result['pages'] and (
+                            result.get('remaining_budget', float('inf')) <= result['timeout_seconds'] / 2 + policy.interval_seconds[1]
+                            or (self.limiter is not None and result['pages'] >= list_operation_limit)):
+                        result['lists_deferred'] = True
+                        limited = True
+                        break
                     page = self.repo.next_page(name, keyword, city)
                     if page is None:
                         break
@@ -53,7 +64,8 @@ class Collector:
                     cost = source.search_page_cost(query) if hasattr(source, 'search_page_cost') else 1
                     if not self.repo.reserve_page(name, limit, cost):
                         result['limited'] = True
-                        return
+                        limited = True
+                        break
                     yield
                     result['pages'] += cost
                     result['last_page'] = page
@@ -75,7 +87,7 @@ class Collector:
                         self.repo.visited(name)
                     result['skipped_rows'] = result.get('skipped_rows', 0) + getattr(source, 'skipped_rows', 0)
                     self.repo.error(name, '')
-                    pending_details = {}
+                    page_details = 0
                     for listing in listings:
                         if listing.platform != name or not listing.platform_job_id:
                             raise ValueError('JobSource returned invalid identity')
@@ -85,18 +97,28 @@ class Collector:
                         result['new' if not existed else 'refreshed'] += 1
                         result['jobs'] += 1
                         result['filtered'] += bool(reasons)
-                        if self.settings.fetch_jd and (not reasons or self.settings.refresh_daily) and listing.platform_job_id not in checked_details and (not job['jd'] or not job['hr_name']):
+                        if self.settings.fetch_jd and page_details < self.settings.details_per_page and (not reasons or self.settings.refresh_daily) and listing.platform_job_id not in checked_details and (not job['jd'] or not job['hr_name']):
                             pending_details[listing.platform_job_id] = listing
-                    for listing in pending_details.values():
-                        checked_details.add(listing.platform_job_id)
-                        yield
-                        jd = source.detail(space, listing)
-                        if jd:
-                            self.repo.set_jd(listing, jd)
-                            result['details'] += 1
+                            page_details += 1
                     self.repo.complete(name, query, done=not listings or self.settings.refresh_daily)
                     if not listings or self.settings.refresh_daily:
                         break
+                if limited: break
+            if limited: break
+        # Commit list cursors before optional details; slow detail reads must not
+        # keep every query stuck on page one. Missing JDs remain eligible later.
+        if self.settings.fetch_jd and self.settings.details_per_page:
+            backlog = self.repo.pending_details(name, include_filtered=self.settings.refresh_daily,
+                limit=max(1, limit) * self.settings.details_per_page)
+            # This cycle first, then the newest backlog: delivery only takes fresh jobs.
+            pending_details = {**pending_details, **{item.platform_job_id:item for item in backlog if item.platform_job_id not in pending_details}}
+        for listing in pending_details.values():
+            checked_details.add(listing.platform_job_id)
+            yield
+            jd = source.detail(space, listing)
+            if jd:
+                self.repo.set_jd(listing, jd)
+                result['details'] += 1
 
     @observed('collection')
     def run(self):
@@ -131,7 +153,7 @@ class Collector:
                     name=source.platform
                     options=self.settings.platforms.get(name)
                     if not options or not options.enabled: continue
-                    stats=result['platforms'][name]=dict(pages=0,jobs=0,new=0,refreshed=0,filtered=0,details=0)
+                    stats=result['platforms'][name]=dict(pages=0,jobs=0,new=0,refreshed=0,filtered=0,details=0,operations=0)
                     if name in self.repo.store.paused_platforms():
                         stats['error']='risk_control_paused'
                         result['failed']+=1
@@ -167,12 +189,19 @@ class Collector:
                             return {**result, **deferred, 'stopped': True}
                         gen,stats,budget=active[name]
                         started=time.monotonic()
+                        stats['remaining_budget'] = budget
                         try:
-                            if budget<=0:
-                                from job_agent.collect.deadline import CollectionTimeout
-                                raise CollectionTimeout('Platform collection timed out')
+                            # Leave the configured margin for an in-flight read/cleanup.
+                            # Waiting at the normal rate is healthy, not a timeout.
+                            if stats['operations'] and budget <= self.settings.timeout_margin_seconds:
+                                stats['budget_exhausted'] = True
+                                gen.close()
+                                active.pop(name)
+                                progressed = True
+                                continue
                             with platform_deadline(budget):
                                 self._visit(name)
+                                stats['operations'] += 1
                                 next(gen)
                             active[name]=(gen,stats,budget-(time.monotonic()-started))
                             progressed=True

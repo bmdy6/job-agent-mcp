@@ -10,6 +10,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from job_agent.config.llm import LLMSettings, ProfileSettings, PromptSettings, DeploySettings
 from job_agent.config.followup import FollowupSettings
+from job_agent.config.ops import OpsSettings
+from job_agent.config.dashboard import DashboardSettings
 from job_agent.config.qa import QASettings
 from job_agent.config.input import InputSettings
 from job_agent.config.engine import EngineSettings
@@ -80,7 +82,14 @@ class GreetingGenerateSettings(ConfigModel):
         return values
 
 
+class SalutationSettings(ConfigModel):
+    enabled: bool = True
+    title_priority: list[str] = Field(default_factory=lambda: ['经理', '总监', '主管', '女士', '先生'])
+    default: str = Field(default='您好，', min_length=1, max_length=30)
+
+
 class GreetingSettings(ConfigModel):
+    salutation: SalutationSettings = Field(default_factory=SalutationSettings)
     generate: GreetingGenerateSettings = Field(default_factory=GreetingGenerateSettings)
     top_n: int = Field(default=20, ge=0, le=100, strict=True)
 
@@ -138,6 +147,8 @@ class NotifySettings(ConfigModel):
     # Reply categories that get a draft even without a QA match (drafted from
     # profile + greeting facts + confirmed anecdotes). Empty = QA matches only.
     draft_reply_categories: list[Literal['interview','resume_request','question','rejection','other']] = Field(default_factory=list)
+    telegram_topics: list[Literal['reply','reply_reminder','delivery_summary','user_action','alert','ops','daily_other']] = Field(
+        default_factory=lambda: ['reply','reply_reminder','delivery_summary','user_action','alert','ops','daily_other'])
     delivery_summary: bool = True
     ai: DraftSettings = Field(default_factory=DraftSettings)
     channels: dict[str, Annotated[TelegramSettings | WebhookSettings, Field(discriminator='type')]] = Field(default_factory=dict)
@@ -161,6 +172,8 @@ class ObservabilitySettings(ConfigModel):
 
 
 class Settings(ConfigModel):
+    ops: OpsSettings = Field(default_factory=OpsSettings)
+    dashboard: DashboardSettings = Field(default_factory=DashboardSettings)
     qa: QASettings = Field(default_factory=QASettings)
     followup: FollowupSettings = Field(default_factory=FollowupSettings)
     llm: LLMSettings = Field(default_factory=LLMSettings)

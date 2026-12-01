@@ -3,7 +3,6 @@ from job_agent.observability import observed, report_error
 import fcntl
 import os
 import signal
-import importlib
 import json
 import logging
 import time
@@ -34,18 +33,12 @@ class UnavailableSource:
 
 
 def create_sources(browser, settings):
-    """Integration convention: replies.ReplySource(browser), exposing fetch(space).
-
-    A missing adapter is a platform failure, not an excuse to skip it silently.
-    Concrete factory names can be connected here when G/H land.
-    """
-    from job_agent.platforms.spec import SPECS
+    """Construct selected registered sources; isolate unavailable adapters."""
+    from job_agent.platforms.registry import REPLY_SOURCES
     sources = []
     for platform in settings.platforms:
-        directory = SPECS[platform].module_dir if platform in SPECS else platform
         try:
-            module = importlib.import_module(f'job_agent.platforms.{directory}.replies')
-            source = module.ReplySource()
+            source = REPLY_SOURCES[platform]()
             if source.platform != platform:
                 raise ValueError('Adapter platform mismatch')
         except Exception:
