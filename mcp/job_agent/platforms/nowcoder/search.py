@@ -1,4 +1,6 @@
 """Read-only Nowcoder JobSource; all scheduling is owned by collect/."""
+import json
+
 from job_agent.platforms.nowcoder import pages
 
 class NowcoderJobSource:
@@ -6,7 +8,7 @@ class NowcoderJobSource:
 
     @staticmethod
     def search_page_cost(query):
-        return 2  # navigation plus keyword search
+        return 2  # Keep navigation and result reading in separate rate-limited steps.
 
     def search(self,space,query):
         steps=self.search_steps(space,query)
@@ -25,17 +27,19 @@ class NowcoderJobSource:
         try:
             page.goto(url,wait_ms=15000)
             pages.guard(page.evaluate(pages.GUARD_JS))
-            page.wait_for('input[placeholder="请输入公司名或职位名搜索"]')
             yield
-            page.fill('input[placeholder="请输入公司名或职位名搜索"]',query.keyword)
-            page.press('Enter')
-            # Wait for the searched value and settled list, not the old recommendation DOM.
-            import json
+            # The public search link initializes the same component as the search form.
+            expected=json.dumps([query.keyword,query.city])
             ready=page.evaluate(r'''async () => { /* nowcoder.search_ready */
-              for(let i=0;i<80;i++){const v=document.querySelector('.school-job-box')?.__vue__;
-                if(v?.searchValue===KEYWORD&&v.isLoading===false)return true;
-                await new Promise(r=>setTimeout(r,100));}return false;
-            }'''.replace('KEYWORD',json.dumps(query.keyword)))
+              const [keyword,city]=EXPECTED;
+              for(let i=0;i<80;i++){
+                const v=document.querySelector('.school-job-box')?.__vue__;
+                if(v?.searchValue===keyword && Array.isArray(v.city)
+                    && v.city.length===1 && v.city[0]===city && v.isLoading===false)return true;
+                await new Promise(r=>setTimeout(r,100));
+              }
+              return false;
+            }'''.replace('EXPECTED',expected))
             pages.guard(page.evaluate(pages.GUARD_JS))
             if ready is not True:raise pages.Unverified('牛客搜索未就绪')
             data=page.evaluate(pages.SEARCH_JS)

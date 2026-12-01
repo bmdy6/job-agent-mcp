@@ -62,6 +62,32 @@ class NowcoderWiring(unittest.TestCase):
         self.assertEqual(cursor.mock_calls,[])
         self.assertTrue(page.closed)
 
+    def test_search_uses_public_link_and_keeps_collection_pacing(self):
+        from urllib.parse import parse_qs, urlsplit
+        from job_agent.platforms.nowcoder.search import JobSource
+        from job_agent.platforms.nowcoder.pages import Unverified
+
+        query=SearchQuery('C++ & AI','苏州')
+        for ready in (True, False):
+            with self.subTest(ready=ready):
+                page=FakePage('p1',{'nowcoder.guard':{},'nowcoder.search_ready':ready,
+                                    'nowcoder.search */':{'ready':True,'items':[]}})
+                source=JobSource()
+                steps=source.search_steps(FakeSpace('test',pages=[page]),query)
+                next(steps)
+                route=urlsplit(page.url())
+                self.assertEqual((route.hostname,route.path),('www.nowcoder.com','/jobs/school/jobs'))
+                self.assertEqual(parse_qs(route.query),{'city':[query.city],'search':[query.keyword]})
+                self.assertEqual([a[0] for a in page.actions],['goto','evaluate'])
+                if ready:
+                    with self.assertRaises(StopIteration) as done:next(steps)
+                    self.assertEqual(done.exception.value,[])
+                else:
+                    with self.assertRaises(Unverified):next(steps)
+                self.assertTrue(page.closed)
+                self.assertFalse(any(a[0] in {'fill','press','click'} for a in page.actions))
+                self.assertEqual(source.search_page_cost(query),2)
+
     def test_source_cleanup_on_risk_and_query_failure(self):
         from job_agent.platforms.nowcoder.search import JobSource
         page=FakePage('p1',{'nowcoder.guard':{'risk':True}})
