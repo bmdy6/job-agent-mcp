@@ -14,3 +14,10 @@ This is a source/build version, not a claim of a PyPI upload or production relea
 
 Initial core packaging; historical builds shared this version and MCP reported
 its SDK version. Use a full commit ID to distinguish those source snapshots.
+
+## Unreleased
+
+- Add public contribution/security reporting guidance and privacy-safe issue templates.
+- Add an explicit tag/version/hash verification and manually gated registry workflow.
+- Release readiness still requires private reporting, protected environments,
+  Trusted Publishers and a retained independent offline rehearsal; no upload yet.

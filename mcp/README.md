@@ -95,3 +95,14 @@ old identity until restarted, even if files on disk have changed. For rollback,
 reinstall the saved wheel or previous reviewed commit and reconnect again; this
 core packaging change performs no schema migration or production deployment.
 升级后必须重连；CLI 是新进程，不能据此认定旧 MCP 进程已经更新。
+
+## Release evidence (2026-12-01)
+
+This date records a source/offline evidence review, not a new live-site test.
+BOSS receipts establish communication; Zhilian/51job application, message and
+attachment receipts remain separate. Liepin/Maimai delivery is blocked; Nowcoder
+delivery is experimental and held in live batches. Site/account behavior can drift.
+See the [platform evidence](https://github.com/bmdy6/job-agent-mcp/blob/main/docs/platforms/first-use.md).
+[Contributing](https://github.com/bmdy6/job-agent-mcp/blob/main/CONTRIBUTING.md),
+[security](https://github.com/bmdy6/job-agent-mcp/blob/main/SECURITY.md) and
+[release/upgrade procedure](https://github.com/bmdy6/job-agent-mcp/blob/main/docs/releasing.md).
