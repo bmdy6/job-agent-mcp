@@ -3,9 +3,7 @@ from job_agent.observability import observed, report_error
 import hashlib
 from http.client import HTTPSConnection
 import json
-import os
 from pathlib import Path
-from urllib.parse import urlsplit
 import uuid
 
 from job_agent.config import load_config
@@ -13,39 +11,15 @@ from job_agent.store import Store
 from job_agent.store import scoring as sql
 import job_agent.user_data as user_data
 
-from job_agent.config.llm import provider_settings, resolve_model
+from job_agent.config.llm import provider_settings
+from job_agent.service.model_requests import ModelRequest, ProviderRejected, resolve_key
+from job_agent.service import model_requests
 from job_agent.service.prompt_files import render_prompt
 
 
 
 def digest(value):
     return hashlib.sha256(json.dumps(value,ensure_ascii=False,sort_keys=True).encode()).hexdigest()
-
-
-def resolve_key(settings):
-    if settings.key_source=='env':
-        value=os.environ.get(settings.api_key_env)
-        if not isinstance(value,str) or not value.strip():
-            raise ValueError('Scoring credential unavailable: environment variable '
-                             f'{settings.api_key_env} is unset or empty')
-        return value.strip()
-    path=Path(settings.vault_path).expanduser()
-    if not path.is_file():
-        raise ValueError(f'Scoring credential unavailable: vault file {path} does not exist')
-    try:
-        vault=json.loads(path.read_text(encoding='utf-8'))
-    except (OSError,UnicodeError,json.JSONDecodeError):
-        # Parser text can quote the file. Keep the secret out of the error.
-        raise ValueError(f'Scoring credential unavailable: vault file {path} is not valid JSON') from None
-    locator=f'{settings.vault_group}/{settings.vault_service}/{settings.vault_key}'
-    try:
-        value=vault[settings.vault_group][settings.vault_service][settings.vault_key]
-    except (KeyError,TypeError):
-        raise ValueError(f'Scoring credential unavailable: vault entry {locator} was not found in {path}') from None
-    if isinstance(value,dict): value=value.get('value')
-    if not isinstance(value,str) or not value.strip():
-        raise ValueError(f'Scoring credential unavailable: vault entry {locator} is empty')
-    return value.strip()
 
 
 def resume_file(settings):
@@ -105,29 +79,9 @@ def parse_result(payload):
         raise ValueError('Invalid or incomplete model scoring result') from None
 
 
-class ProviderRejected(Exception):
-    """Known HTTP rejection, with no provider body or credential in the error."""
-
-
-def request_completion(payload,settings,key):
-    payload = {k: v for k, v in payload.items() if k != 'service_tier' or v is not None}
-    parsed=urlsplit(settings.base_url)
-    connection=HTTPSConnection(parsed.hostname,parsed.port or 443,timeout=settings.connect_timeout_seconds)
-    try:
-        connection.connect()
-        connection.sock.settimeout(settings.timeout_seconds)
-        connection.request('POST',parsed.path.rstrip('/')+'/chat/completions',
-            body=json.dumps(payload,ensure_ascii=False).encode(),
-            headers={'Authorization':'Bearer '+key,'Content-Type':'application/json'})
-        response=connection.getresponse()
-        headers={k.lower():v for k,v in response.getheaders() if k.lower().startswith('x-ratelimit-')}
-        if response.status!=200:
-            raise ProviderRejected('HTTP_'+str(response.status))
-        raw=response.read(1024*1024+1)
-        if len(raw)>1024*1024: raise ValueError('Provider response too large')
-        return json.loads(raw),headers
-    finally:
-        connection.close()
+def request_completion(payload, settings, key):
+    """Compatibility export, including the historical connection-factory seam."""
+    return model_requests.request_completion(payload, settings, key, connection_factory=HTTPSConnection)
 
 
 def validate_ids(ids,settings):
@@ -205,7 +159,6 @@ def request_budget(payload):
 def execute_run(run_id,should_stop=lambda:False):
     config=load_config()
     settings=provider_settings(config,'scoring')
-    from job_agent.service import llm_usage
     with Store() as store:
         run=sql.run(store,run_id)
         if not sql.begin_run(store,run_id): return sql.public_run(store,run_id)
@@ -229,23 +182,25 @@ def execute_run(run_id,should_stop=lambda:False):
                     sql.update_item(store,run_id,ident,'blocked',error=error); continue
                 # Atomic claim transition prevents a duplicate worker from paying twice.
                 if not sql.begin_item(store,run_id,ident): continue
-                call_id,budget_reason=llm_usage.reserve(config,'scoring',run_id)
+                request = ModelRequest(config, 'scoring', run_id, transport=request_completion,
+                                       key=key, unknown_status='provider_unknown')
+                call_id,budget_reason=request.reserve()
                 if not call_id:
                     sql.update_item(store,run_id,ident,'blocked',error=budget_reason); continue
                 attempted=True
                 try:
-                    response,headers=request_completion(payload,settings,key)
+                    response,headers=request.complete(payload)
                 except ProviderRejected as exc:
-                    value=llm_usage.finish(call_id,None,resolve_model(config,'scoring'),'provider_error')
+                    value=request.usage
                     report_error(exc,platform=job['platform'],stage='scoring')
                     sql.update_item(store,run_id,ident,'failed',error=str(exc),usage=value)
                     remaining=0; continue  # includes 429; no retry
                 except Exception as exc:
-                    value=llm_usage.finish(call_id,None,resolve_model(config,'scoring'),'provider_unknown')
+                    value=request.usage
                     report_error(exc,platform=job['platform'],stage='scoring')
                     sql.update_item(store,run_id,ident,'unverified',error='provider_outcome_unknown',usage=value)
                     remaining=0; continue
-                usage=llm_usage.finish(call_id,response.get('usage') if isinstance(response,dict) else None,resolve_model(config,'scoring'))
+                usage=request.usage
                 usage['run_id']=run_id
                 usage['call_id']=call_id
                 remaining=remaining_tokens(headers)
