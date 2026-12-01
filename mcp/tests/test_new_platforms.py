@@ -105,6 +105,52 @@ class NowcoderWiring(unittest.TestCase):
                 self.assertFalse(any(a[0] in {'fill','press','click'} for a in page.actions))
                 self.assertEqual(source.search_page_cost(query),2)
 
+    def test_obscured_search_reads_only_after_the_link_filters_settle(self):
+        import json
+        import subprocess
+        from job_agent.browser.base import BrowserError
+        from job_agent.platforms.nowcoder.search import JobSource
+
+        class ResultsPage(FakePage):
+            settled = False
+            read_after_settling = False
+
+            def fill(self, selector, text, **kwargs):
+                error = BrowserError('browser_fill_target_recheck')
+                error.code = 'browser_fill_target_recheck'
+                raise error
+
+            def evaluate(self, js):
+                if 'nowcoder.search */' in js:
+                    self.read_after_settling = self.settled
+                if 'nowcoder.search_ready' not in js:
+                    return super().evaluate(js)
+                # The result link opens before the component applies both filters.
+                script = '''
+const params = new URL(process.argv[1]).searchParams;
+const requested = {searchValue: params.get('search'), city: [params.get('city')], isLoading: false};
+const states = [{...requested, searchValue: ''}, {...requested, city: ['上海']},
+                {...requested, city: [...requested.city, '上海']}, {...requested, isLoading: true}, requested];
+let polls = 0;
+globalThis.document = {querySelector: selector => selector === '.school-job-box'
+    ? {__vue__: states[Math.min(polls, states.length - 1)]} : null};
+globalThis.setTimeout = resume => { polls++; resume(); };
+const ready = await (READINESS)();
+console.log(JSON.stringify([ready, polls >= states.length - 1]));
+'''.replace('READINESS', js)
+                ready, self.settled = json.loads(subprocess.check_output(
+                    ['node', '--input-type=module', '-e', script, self.url()], text=True, timeout=5))
+                return ready
+
+        page = ResultsPage('p1', {'nowcoder.guard': {}, 'nowcoder.search */': {'ready': True, 'items': []}})
+        steps = JobSource().search_steps(FakeSpace('test', pages=[page]), SearchQuery('C++ & AI', '苏州'))
+        next(steps)
+        with self.assertRaises(StopIteration) as result:
+            next(steps)
+        self.assertEqual(result.exception.value, [])
+        self.assertTrue(page.read_after_settling)
+        self.assertTrue(page.closed)
+
     def test_source_cleanup_on_risk_and_query_failure(self):
         from job_agent.platforms.nowcoder.search import JobSource
         page=FakePage('p1',{'nowcoder.guard':{'risk':True}})
