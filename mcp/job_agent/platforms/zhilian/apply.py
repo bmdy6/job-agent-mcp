@@ -143,11 +143,15 @@ class ZhilianAdapter:
         try:
             self.application_receipt_at=receipt_reader.read_application(self.space,evidence)
         except PageTimeout:
+            receipt_reader.diagnostic('application_receipt_timeout')
             return False
         if not self.application_receipt_at:
+            receipt_reader.diagnostic('application_receipt_unconfirmed')
             return False
         try:
-            return receipt_reader.read_greeting(self.space,evidence)
+            from job_agent.observability import run_scope
+            with run_scope('application_confirmed_greeting_receipt', platform=self.platform):
+                return receipt_reader.read_greeting(self.space,evidence)
         except PageTimeout:
             # Preserve the positive application evidence; full greeting remains unknown.
             return False

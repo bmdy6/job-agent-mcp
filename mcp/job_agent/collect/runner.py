@@ -125,6 +125,17 @@ class Collector:
                         # Internal pagination may have visited again after _visit.
                         self.repo.visited(name)
                     result['skipped_rows'] = result.get('skipped_rows', 0) + getattr(source, 'skipped_rows', 0)
+                    if name == 'nowcoder':
+                        from job_agent.platforms.nowcoder.pages import SEARCH_SKIP_REASONS
+                        counts = getattr(source, 'skip_reasons', None)
+                        if (isinstance(counts, dict) and set(counts) == set(SEARCH_SKIP_REASONS)
+                                and all(type(v) is int and v >= 0 for v in counts.values())
+                                and sum(counts.values()) == getattr(source, 'skipped_rows', 0)):
+                            totals = result.setdefault('skip_reasons', dict.fromkeys(SEARCH_SKIP_REASONS, 0))
+                            for reason in SEARCH_SKIP_REASONS:
+                                totals[reason] += counts[reason]
+                            log.info('collection_page platform=nowcoder stage=parse_search skipped_rows=%s skip_reasons=%s',
+                                     source.skipped_rows, {key: counts[key] for key in SEARCH_SKIP_REASONS})
                     self.repo.error(name, '')
                     details.begin_page()
                     for listing in listings:

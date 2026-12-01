@@ -52,7 +52,16 @@ def search_url(query):
     return 'https://www.nowcoder.com/jobs/school/jobs?'+urlencode({'city':query.city,'search':query.keyword})
 
 
-def parse_search(data,query):
+SEARCH_SKIP_REASONS = ('invalid_job_link', 'missing_required_fields', 'keyword_mismatch', 'city_mismatch')
+
+
+def parse_search(data,query, *, skip_reasons=None):
+    if skip_reasons is not None:
+        skip_reasons.clear()
+        skip_reasons.update(dict.fromkeys(SEARCH_SKIP_REASONS, 0))
+    def skipped(reason):
+        if skip_reasons is not None:
+            skip_reasons[reason] += 1
     guard(data)
     if data.get('ready') is not True or not isinstance(data.get('items'),list):
         raise Unverified('牛客列表未就绪或结构已变')
@@ -60,11 +69,19 @@ def parse_search(data,query):
     for row in data['items']:
         if not isinstance(row,dict):raise Unverified('牛客列表行结构已变')
         try:url=clean_job_url(row.get('url',''))
-        except ValueError:continue
-        if not all(isinstance(row.get(k),str) and row[k].strip() for k in ('title','company','city')):continue
-        if query.keyword.casefold() not in row['title'].casefold():continue
+        except ValueError:
+            skipped('invalid_job_link')
+            continue
+        if not all(isinstance(row.get(k),str) and row[k].strip() for k in ('title','company','city')):
+            skipped('missing_required_fields')
+            continue
+        if query.keyword.casefold() not in row['title'].casefold():
+            skipped('keyword_mismatch')
+            continue
         # 全国 is the site's unrestricted search scope, not a listing city name.
-        if query.city != '全国' and query.city not in row['city'].split('/'):continue
+        if query.city != '全国' and query.city not in row['city'].split('/'):
+            skipped('city_mismatch')
+            continue
         graduation=row.get('experience','')
         result.append(JobListing('nowcoder',url.rsplit('/',1)[-1],url,row['company'],row['title'],
                                  city=row['city'],salary=row.get('salary',''),experience=graduation,
