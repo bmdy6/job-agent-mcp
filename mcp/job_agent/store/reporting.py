@@ -96,3 +96,126 @@ def daily_trends(connection, config, *, cutoff=None):
         rows.append(item)
     return dict(timezone=config.engine.timezone,rows=rows,
         semantics='Final recorded outcome per job per local day, excluding legacy snapshots and pending markers; quota_used merges delivery reservations with earlier attempt history, including uncertain effects. Limits use current configuration; collection pages use collection_usage.day.')
+
+
+def receipt_counts(connection, now, *, batch_ids=None):
+    """Unique owned jobs by original attempt day, independent of quota and sent.
+
+    Only native attempts establish a cohort. Reconciliation must link to that
+    cohort; imported/manual/followup events cannot create or complete one.
+    batch_ids optionally narrows the same read model to the current daily round.
+    """
+    import json
+    from datetime import timezone
+    from job_agent.platforms.spec import SPECS
+
+    def instant(stamp):
+        parsed = datetime.fromisoformat(stamp.replace('Z', '+00:00'))
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+    rows = connection.execute("""SELECT d.*,j.platform FROM deliveries d
+        JOIN jobs j ON j.id=d.job_id WHERE d.kind IN ('attempt','reconcile') ORDER BY d.id""").fetchall()
+    groups, targets = {}, {}
+    attempts = {}
+    for job, at in connection.execute('SELECT job_id,attempted_at FROM delivery_attempts'):
+        attempts.setdefault(job, []).append(at)
+    for raw in rows:
+        row = dict(raw)
+        if row['kind'] == 'attempt':
+            key = (row['job_id'], row['batch_id'])
+            group = groups.setdefault(key, dict(platform=row['platform'], rows=[], native=[]))
+            group['native'].append(row)
+        else:
+            try:
+                audit = json.loads(row['error_detail'])['reconciliation']
+                key = targets.get(audit['latest_delivery_id'])
+                if (key is None or audit['job_id'] != row['job_id'] or key[0] != row['job_id']
+                        or audit['status'] != row['reason_code']):
+                    continue
+            except (ValueError, TypeError, KeyError):
+                continue
+            group = groups[key]
+        group['rows'].append(row)
+        targets[row['id']] = key
+
+    cohorts = []
+    partial_reasons = {'application_confirmed_greeting_unknown', 'application_confirmed_attachment_unknown'}
+    for (job, batch), group in groups.items():
+        platform = group['platform']
+        spec = SPECS.get(platform)
+        if spec is None:
+            continue
+        native = group['native']
+        # The interrupted marker is persisted before dispatch. Earlier pending or
+        # prefilter records are not an application attempt and must not set its day.
+        effects = [r for r in native if r['status'] == 'sent' or (r['status'] == 'unverified' and
+            r['reason_code'] in partial_reasons | {'interrupted', 'effect_error'})]
+        if native[-1]['status'] == 'skipped' and native[-1]['reason_code'] in {'not_started','agency_identity_unverified'}:
+            effects = []
+        if not effects:
+            continue
+        start = instant(effects[0]['created_at'])
+        end = instant(native[-1]['created_at'])
+        reserved = [at for at in attempts.get(job, []) if start.timestamp()-1 <= at <= end.timestamp()+1]
+        original = datetime.fromtimestamp(min(reserved), timezone.utc) if reserved else start
+        fact = dict(application_confirmed=False, complete_receipts=False,
+                    greeting_confirmed=False, attachment_confirmed=False)
+        negative = False
+        for row in group['rows']:
+            native_sent = row['kind'] == 'attempt' and row['status'] == 'sent'
+            code = None
+            if row['kind'] == 'reconcile' and row['status'] == 'sent':
+                try:
+                    code = json.loads(row['error_detail'])['reconciliation']['evidence']['code']
+                except (ValueError, TypeError, KeyError):
+                    pass
+            if row['kind'] == 'reconcile' and row['status'] == 'failed' and row['reason_code'] == 'not_sent':
+                negative = True
+            application = spec.action_id == 'apply_resume' and (
+                (native_sent and spec.resume_flow_verified) or row['reason_code'] in partial_reasons or
+                code in {'application_record','application_record_day'})
+            fact['application_confirmed'] |= application
+            greeting = (native_sent and (spec.action_id == 'greeting' or spec.supports_application_receipt)) or (
+                code == 'outgoing_message' and spec.action_id == 'greeting') or (
+                code == 'zhilian_outgoing_message' and spec.supports_application_receipt)
+            fact['greeting_confirmed'] |= greeting
+            fact['attachment_confirmed'] |= native_sent and spec.requires_attachment_for_resume
+            fact['complete_receipts'] |= (native_sent and (spec.action_id == 'greeting' or spec.resume_flow_verified)) or (
+                code == 'outgoing_message' and spec.action_id == 'greeting')
+        # A greeting audit can complete a known application, never establish one.
+        if spec.supports_application_receipt:
+            fact['complete_receipts'] |= fact['application_confirmed'] and fact['greeting_confirmed']
+        fact['_unknown'] = not negative and not fact['complete_receipts'] and not fact['application_confirmed']
+        cohorts.append((platform, job, batch, original, fact))
+
+    # A repeated native success cannot turn yesterday's confirmed job into a
+    # new application today. Failed/negative attempts do not pin a future retry.
+    confirmed_dates = {}
+    for platform, job, _, original, fact in cohorts:
+        if fact['application_confirmed'] or fact['greeting_confirmed']:
+            key = (platform, job)
+            confirmed_dates[key] = min(original, confirmed_dates.get(key, original))
+    jobs = {}
+    for platform, job, batch, original, fact in cohorts:
+        if batch_ids is not None and batch not in batch_ids:
+            continue
+        first = confirmed_dates.get((platform, job), original)
+        if original.astimezone(now.tzinfo).date() != now.date() or (
+                original > first and first.astimezone(now.tzinfo).date() != now.date()):
+            continue
+        combined = jobs.setdefault((platform, job), dict.fromkeys(fact, False))
+        for key, value in fact.items():
+            combined[key] |= value
+
+    result = {}
+    for (platform, _), fact in jobs.items():
+        item = result.setdefault(platform, dict(action_id=SPECS[platform].action_id,
+            attempted=0, application_confirmed=0, complete_receipts=0,
+            greeting_confirmed=0, attachment_confirmed=0, partial=0, uncertain=0))
+        item['attempted'] += 1
+        for key, value in fact.items():
+            if not key.startswith('_'):
+                item[key] += int(value)
+        item['partial'] += int(fact['application_confirmed'] and not fact['complete_receipts'])
+        item['uncertain'] += int(not fact['complete_receipts'] and not fact['application_confirmed'] and fact['_unknown'])
+    return result
