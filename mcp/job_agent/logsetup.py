@@ -8,13 +8,14 @@ import sys
 from logging.handlers import RotatingFileHandler
 
 
-def setup_logging(command, *, home=None, max_bytes=5_000_000, backups=5):
+def setup_logging(command, *, home=None, max_bytes=5_000_000, backups=5, stderr_enabled=True):
     from job_agent.observability import install_log_context
     install_log_context()
     root = logging.getLogger()
     root.setLevel(logging.INFO)
     for handler in list(root.handlers):
         root.removeHandler(handler)
+        handler.close()
     fmt = logging.Formatter('%(asctime)s %(levelname)s %(name)s run_id=%(run_id)s platform=%(platform)s stage=%(stage)s: %(message)s')
     stderr = logging.StreamHandler(sys.stderr)
     stderr.setFormatter(fmt)
@@ -29,5 +30,6 @@ def setup_logging(command, *, home=None, max_bytes=5_000_000, backups=5):
     handler.setFormatter(fmt)
     root.addHandler(handler)
     stderr.setLevel(logging.WARNING)
-    root.addHandler(stderr)
+    if stderr_enabled:
+        root.addHandler(stderr)
     return path
