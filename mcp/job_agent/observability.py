@@ -1,5 +1,6 @@
 """Run correlation and bounded diagnostics. No schema or provider payload tracing."""
 from job_agent.notification_topics import classify
+from job_agent.runtime_policy import NON_ALERT_CODES, describe
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import wraps
@@ -93,12 +94,14 @@ def safe_token(value, fallback):
 
 def error_details(error, *, platform=None, stage=None):
     frames = traceback.extract_tb(error.__traceback__)[-3:]
-    return dict(error_type=type(error).__name__, error_message=safe_message(error),
+    details = dict(error_type=type(error).__name__, error_message=safe_message(error),
                 platform=safe_token(getattr(error,'platform',None) or platform or _PLATFORM.get(), 'all'),
                 stage=safe_token(getattr(error,'stage',None) or stage or _STAGE.get(), 'startup'),
                 reason_code=safe_token(getattr(error,'reason_code',getattr(error,'code',None)), type(error).__name__),
                 frames=[f'{Path(f.filename).name}:{f.lineno}' for f in frames],
                 run_id=current_run_id())
+    details['reason_info'] = describe(details['reason_code'], stage=details['stage'], platform=details['platform']).as_dict()
+    return details
 
 
 NOTIFIED_LOCK_TIMEOUT_SECONDS = 5
@@ -211,7 +214,7 @@ def _alert(details, config):
 
 # Incomplete-but-healthy outcomes: the round stops early and resumes later.
 # They are logged as warnings and never alert (collection keeps saved jobs).
-NON_ALERT_CODES = frozenset({'collection_timeout', 'daily_limit', 'not_started', 'terminated'})
+
 
 
 def report_error(error, *, platform=None, stage=None, config=None, alert=True):

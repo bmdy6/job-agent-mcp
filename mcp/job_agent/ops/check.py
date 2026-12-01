@@ -141,7 +141,7 @@ def collect(store, config, home, at, *, since=None, free_mb=None):
         if row.get('count',0)>=rules.monitor_failures:
             code=row.get('reason_code') or 'monitor_failures'
             if reason_class(rules,code)!='expected':
-                found.append(problem(p,code,'mcp/job_agent/monitor/poller.py',row['count'],user=reason_class(rules,code)!='actionable'))
+                found.append(problem(p,code,'mcp/job_agent/monitor/poller.py',row['count'],user=reason_class(rules,code)=='user_required'))
     heartbeat=store.connection.execute("SELECT updated_at FROM runs WHERE kind='heartbeat' ORDER BY updated_at DESC LIMIT 1").fetchone()
     last=epoch(heartbeat[0]) if heartbeat else None
     if last is None or at-last>rules.heartbeat_stale_minutes*60:

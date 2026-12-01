@@ -13,6 +13,16 @@ class Status(str, Enum):
 
 
 class Reason(str, Enum):
+    @classmethod
+    def _missing_(cls, value):
+        # Forward-compatible opaque code: preserve identity, never map to retryable precheck.
+        if isinstance(value, str):
+            member = str.__new__(cls, value)
+            member._name_ = None
+            member._value_ = value
+            return member
+        return None
+
     FOLLOWUP_INELIGIBLE = 'followup_ineligible'
     PLATFORM_BUSY = 'platform_busy'
     NONE = ''  # No failure/defer reason.

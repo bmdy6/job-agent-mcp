@@ -113,6 +113,10 @@ class DailyQueue:
                 if floor is not None and floor>settings.salary_floor_max_k:
                     exclude(p,'salary_floor_too_high')
                     continue
+            from job_agent.runtime_policy import describe
+            if status and not describe(j['reason_code']).known:
+                exclude(p, 'unknown_reason')
+                continue
             if j['id'] in sent_today:
                 continue
             if j['id'] in uncertain or status=='unverified' or (status=='skipped' and j['reason_code'] not in {'cooldown','legacy_filtered','duplicate_company','company_duplicate','not_started'}):
@@ -158,6 +162,9 @@ class DailyQueue:
         return chosen
 
     def daily_rebindable(self, row, job, config):
+        from job_agent.runtime_policy import describe
+        if row and not describe(row['reason_code']).known:
+            return False
         if self.connection.execute("SELECT 1 FROM deliveries WHERE job_id=? AND kind='reconcile' LIMIT 1", (self.identity(job)['id'],)).fetchone():
             return False
         if self.identity(job)['id'] in {r['job_id'] for r in self.uncertain_events()}:
