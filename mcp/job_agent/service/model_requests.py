@@ -82,7 +82,9 @@ class ModelRequest:
             raise ValueError('invalid_model_purpose')
         self.config = config.model_copy(deep=True)
         self.purpose = purpose
-        self.run_id = run_id
+        # The existing ledger requires TEXT NOT NULL. Keep absent identities
+        # consistent for reservation and reconstruction without changing schema.
+        self.run_id = '' if run_id is None else run_id
         self.model = resolve_model(self.config, purpose)
         self.settings = provider_settings(self.config, purpose)
         self.transport = transport or request_completion

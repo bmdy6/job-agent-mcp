@@ -27,11 +27,11 @@ class NullRunDispatchTests(unittest.TestCase):
             transport.assert_not_called()
 
             request.complete({})
-            self.assertIsNone(request.usage['run_id'])
+            self.assertEqual(request.usage['run_id'], '')
             with llm_usage.ledger() as db:
                 row = db.execute('SELECT status, run_id FROM calls WHERE id=?', (call_id,)).fetchone()
             self.assertEqual(row['status'], 'completed')
-            self.assertIsNone(row['run_id'])
+            self.assertEqual(row['run_id'], '')
 
             rebuilt = model_requests.ModelRequest(
                 config, 'scoring', None, call_id=call_id,
