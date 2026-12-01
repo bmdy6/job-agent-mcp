@@ -352,7 +352,7 @@ class OpsTests(unittest.TestCase):
         c.assign_issues(); gh.create_issue.assert_not_called()
         next(iter(c.data['items'].values())).pop('issue')
         gh.issues.return_value=[]; gh.create_issue.side_effect=TimeoutError
-        with self.assertRaises(TimeoutError): c.assign_issues()
+        c.assign_issues()  # The uncertain create is isolated, never replayed.
         c.assign_issues()
         self.assertEqual(next(iter(c.data['items'].values()))['phase'],'held')
         self.assertEqual(gh.create_issue.call_count,1)

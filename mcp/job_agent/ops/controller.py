@@ -16,7 +16,7 @@ import uuid
 from zoneinfo import ZoneInfo
 from job_agent.ops.invocation import fixer_command
 from job_agent.ops.check import collect, render, read_json, epoch, problem
-from job_agent.ops.github import GitHub, merge_gate, same_repository, stale_base
+from job_agent.ops.github import GitHub, merge_gate, same_repository, stale_base, trusted
 from job_agent.store import ops as journal
 from job_agent.ops import incidents
 from job_agent.platforms.spec import PLATFORM_LABELS
@@ -305,12 +305,24 @@ class Controller:
             self.notify('user:'+key, body, title=title)
         self.persist()
 
-    def assign_issues(self,*,create=True):
+    @contextmanager
+    def remote_step(self, stage, item=None):
+        """Persist uncertain intents; a remote failure must not starve other work."""
+        try:
+            yield
+        except (subprocess.SubprocessError, OSError, ValueError) as error:
+            target = item if item is not None else self.data.setdefault('remote_errors', {})
+            target['remote_error'] = {'stage': stage, 'type': type(error).__name__}
+            if item is not None:
+                self.verified_issues.pop(item.get('finding', {}).get('fingerprint'), None)
+            self.persist()
+
+    def assign_issues(self,*,create=True,reconcile_only=False):
         repository=self.config.ops.repository
         self.verified_issues.clear()
         items=[(fp,item) for fp,item in self.data['items'].items() if item.get('phase')!='ignored']
         by_fp={}
-        if create or any(item.get('issue') for _,item in items):
+        if create or reconcile_only or any(item.get('issue') for _,item in items):
             actor_id=self.github.api('/user').get('id')
             if type(actor_id) is not int or actor_id<1:
                 raise ValueError('GitHub actor identity unavailable')
@@ -318,50 +330,63 @@ class Controller:
                 fp=self.issue_fingerprint(issue,repository,actor_id)
                 if fp: by_fp.setdefault(fp,[]).append(issue)
         for fp,item in items:
-            existing=by_fp.get(fp,[])
-            number=item.get('issue')
-            bound_repository=item.get('issue_repository')
-            if bound_repository and not same_repository(bound_repository,repository):
-                item['issue_binding_error']='repository_mismatch'
-                continue
-            if number:
-                if len(existing)!=1 or existing[0]['number']!=number:
-                    item['issue_binding_error']='issue_identity_unverified'
+            with self.remote_step('assign_issue', item):
+                existing=by_fp.get(fp,[])
+                number=item.get('issue')
+                bound_repository=item.get('issue_repository')
+                if bound_repository and not same_repository(bound_repository,repository):
+                    item['issue_binding_error']='repository_mismatch'
                     continue
-                self.bind_issue(fp,item,number)
-                if item['phase']=='resolved' and not item.get('issue_closed'):
-                    self.github.close_issue(number)
-                    item['issue_closed']=True
-                if item.get('reopen_issue'):
-                    self.github.reopen_issue(number)
-                    item.pop('reopen_issue')
-                self.github.incident_labels(number,item.get('owner','auto-ops'),known_labels=existing[0].get('labels'))
-                continue
-            if not create or item['phase'] not in ('queued','issue_pending','halted'): continue
-            if len(existing)>1:
-                item['phase']='held'; self.notify('duplicate:'+fp,'发现重复运维 Issue，需要人工合并。'); continue
-            if existing:
-                issue=existing[0]
-                self.bind_issue(fp,item,issue['number'])
-                if item['phase']!='halted': item['phase']='queued'
-                if issue.get('state')=='closed': item['reopen_issue']=True
-                self.persist()
-                if item.get('reopen_issue'):
-                    self.github.reopen_issue(item['issue'])
-                    item.pop('reopen_issue')
-                self.github.incident_labels(item['issue'],item.get('owner','auto-ops'),known_labels=issue.get('labels'))
-            elif item['phase']=='issue_pending':
-                item['phase']='held'
-                self.notify('issue-unknown:'+fp,'创建 Issue 的结果不明，需要人工核对；不会重复开单。')
-            else:
-                item.update(phase='issue_pending',issue_repository=repository)
-                self.persist()
-                issue=self.github.create_issue({**item['finding'],'owner':item.get('owner','auto-ops')},item.get('run_id',''))
-                if self.issue_fingerprint(issue,repository,actor_id)!=fp:
-                    item['issue_binding_error']='create_identity_unverified'
+                if number:
+                    if len(existing)!=1 or existing[0]['number']!=number:
+                        item['issue_binding_error']='issue_identity_unverified'
+                        continue
+                    if ((reconcile_only or item['phase'] in ('held','merging','deploying'))
+                            and 'auto-ops' not in {v['name'] for v in existing[0].get('labels', [])}):
+                        item['issue_binding_error']='issue_labels_unverified'
+                        continue
+                    self.bind_issue(fp,item,number)
+                    if reconcile_only: continue
+                    if item['phase']=='resolved' and not item.get('issue_closed'):
+                        self.github.close_issue(number)
+                        item['issue_closed']=True
+                    if item.get('reopen_issue'):
+                        self.github.reopen_issue(number)
+                        item.pop('reopen_issue')
+                    self.github.incident_labels(number,item.get('owner','auto-ops'),known_labels=existing[0].get('labels'))
                     continue
-                self.bind_issue(fp,item,issue['number'])
-                item['phase']='queued'
+                if item['phase'] == 'held' and not existing: continue
+                if item['phase'] == 'held' and (not same_repository(bound_repository, repository)
+                        or any('auto-ops' not in {v['name'] for v in issue.get('labels', [])} for issue in existing)): continue
+                if item['phase'] not in ('queued','issue_pending','halted','held'): continue
+                if not create and not existing: continue
+                if len(existing)>1:
+                    item['phase']='held'; self.notify('duplicate:'+fp,'发现重复运维 Issue，需要人工合并。'); continue
+                if existing:
+                    issue=existing[0]
+                    self.bind_issue(fp,item,issue['number'])
+                    if item['phase']!='halted': item['phase']='queued'
+                    if reconcile_only:
+                        continue
+                    if issue.get('state')=='closed': item['reopen_issue']=True
+                    self.persist()
+                    if item.get('reopen_issue'):
+                        self.github.reopen_issue(item['issue'])
+                        item.pop('reopen_issue')
+                    self.github.incident_labels(item['issue'],item.get('owner','auto-ops'),known_labels=issue.get('labels'))
+                elif reconcile_only: continue
+                elif item['phase']=='issue_pending':
+                    item['phase']='held'
+                    self.notify('issue-unknown:'+fp,'创建 Issue 的结果不明，需要人工核对；不会重复开单。')
+                else:
+                    item.update(phase='issue_pending',issue_repository=repository)
+                    self.persist()
+                    issue=self.github.create_issue({**item['finding'],'owner':item.get('owner','auto-ops')},item.get('run_id',''))
+                    if self.issue_fingerprint(issue,repository,actor_id)!=fp:
+                        item['issue_binding_error']='create_identity_unverified'
+                        continue
+                    self.bind_issue(fp,item,issue['number'])
+                    item['phase']='queued'
         self.persist()
 
     @staticmethod
@@ -612,8 +637,9 @@ class Controller:
     def local_pr_owned_elsewhere(self, number):
         repository=self.config.ops.repository
         for item in self.data['items'].values():
-            if item.get('owner') not in ('codex-deep','user') or item.get('pr')!=number:
-                continue
+            if item.get('pr')!=number: continue
+            if (item.get('owner') not in ('codex-deep','user')
+                    and item.get('phase') not in ('held','merging','deploying')): continue
             scope=item.get('pr_repository') or item.get('issue_repository')
             # An unverifiable Issue or legacy repository must not revoke a PR reservation.
             if not scope or same_repository(scope,repository):
@@ -631,8 +657,18 @@ class Controller:
             if 'auto-ops' not in {v['name'] for v in listed.get('labels', [])}: continue
             key=str(listed['number'])
             if key in receipts and not self.local_receipt(key): continue
-            pr=self.github.pr(listed['number'])
-            evidence=self.evidence(pr)
+            pr=None
+            with self.remote_step('local_pr'):
+                candidate=self.github.pr(listed['number'])
+                evidence=self.evidence(candidate)
+                pr=candidate
+            if pr is None: continue
+            pending=receipts.get(key, {}).get('branch_update')
+            if pending:
+                if (not trusted(pr, options) or pr['head']['sha']==pending['head']
+                        or pr['base']['sha']!=pending['target']): continue
+                receipts[key].pop('branch_update')
+                self.persist()
             # Reuse all existing trust/path/size policy before executing PR tests.
             _, reason=merge_gate(pr, evidence, options)
             timer_prefix=options.repository.casefold()+':'+key+':'
@@ -647,6 +683,10 @@ class Controller:
             self.persist()
             if reason=='untrusted_or_stale_pr' and stale_base(pr, evidence[-1], options):
                 if self.local_pr_owned_elsewhere(pr['number']): continue
+                receipt=receipts.setdefault(key, {'repository':options.repository, 'rounds':0})
+                receipt['branch_update'] = dict(head=pr['head']['sha'], base=pr['base']['sha'],
+                    target=evidence[-1], gate=reason)
+                self.persist()
                 try: self.github.update_branch(pr)
                 except Exception as error:
                     self.notify('update-branch:'+str(pr['number'])+':'+evidence[-1],
@@ -825,81 +865,130 @@ class Controller:
                             ('starting','fixing','held_running','merging','awaiting_deploy','deploying')
                             for other in self.data['items'].values()))
 
+    def reconcile_mutation(self, fp, item):
+        # No remote mutation here. An open PR, 404 or network failure cannot
+        # prove a previous PUT/POST did not reach GitHub.
+        phase = item['phase']
+        if phase == 'merging': item['phase'] = 'held'
+        intent = item.get('mutation_intent', {})
+        if phase == 'deploying' or intent.get('action') == 'deploy' or item.get('merge_sha'):
+            item['mutation_intent'] = {**intent, 'action': 'deploy'}
+            item['phase'] = 'held'
+            return
+        number, head = item.get('pr'), item.get('head')
+        identity = item.get('pr_identity', {})
+        repository = self.config.ops.repository
+        if (not self.issue_verified(fp, item) or type(number) is not int
+                or not re.fullmatch('[a-f0-9]{40}', head or '')
+                or identity.get('number') != number
+                or not same_repository(identity.get('repository'), repository)
+                or not same_repository(item.get('pr_repository'), repository)):
+            return
+        if intent and (intent.get('action') != 'merge' or intent.get('pr') != number
+                or intent.get('head') != head or not same_repository(intent.get('repository'), repository)):
+            return
+        pr = self.github.pr(number)
+        if (pr.get('number') != number or pr.get('head', {}).get('sha') != head
+                or not same_repository((pr.get('head', {}).get('repo') or {}).get('full_name'), repository)
+                or not same_repository((pr.get('base', {}).get('repo') or {}).get('full_name'), repository)
+                or pr.get('base', {}).get('ref') != 'main'
+                or pr.get('author_association') not in ('OWNER','MEMBER','COLLABORATOR')
+                or 'auto-ops' not in {label['name'] for label in pr.get('labels', [])}
+                or not re.search(r'(?i)\b(?:closes|fixes|resolves)\s+#'+str(item['issue'])+r'\b', pr.get('body') or '')):
+            return
+        sha = pr.get('merge_commit_sha')
+        if pr.get('merged') is True and re.fullmatch('[a-f0-9]{40}', sha or ''):
+            item['phase'] = 'awaiting_deploy'
+            self.record_merge(item, sha, self.at)
+        elif phase == 'merging':
+            item['phase'] = 'held'
+
+    def reconcile_uncertain(self, at):
+        """Caller holds controller lock. Only GETs; never launch, merge or deploy."""
+        self.at = at
+        with self.remote_step('reconcile_issues'):
+            self.assign_issues(create=False, reconcile_only=True)
+        for fp, item in list(self.data['items'].items()):
+            if item['phase'] in ('held', 'merging', 'deploying'):
+                with self.remote_step('reconcile_pr', item):
+                    self.reconcile_mutation(fp, item)
+        self.persist()
+
     def poll_prs(self,at):
         self.at=at
-        prs=self.github.prs()
+        prs=None
+        with self.remote_step('list_prs'):
+            prs=self.github.prs()
         if self.config.ops.gate.mode == 'local':
-            self.poll_local(prs, at)
+            with self.remote_step('local_prs'):
+                if prs is not None: self.poll_local(prs, at)
         for fp,item in list(self.data['items'].items()):
-            phase=item['phase']
-            if item.get('owner')=='user' or not self.issue_verified(fp,item): continue
-            if phase == 'awaiting_deploy':
-                if self.deployment_writers_idle(item):
-                    self.perform_deploy(item, item['merge_sha'], at)
-                continue
-            if phase in ('merging','deploying'):
-                # Reconcile a lost merge response without issuing a second merge or deployment.
-                pr=self.github.pr(item['pr'])
-                if (phase=='merging' and pr.get('merged') and pr.get('merge_commit_sha')
-                        and pr.get('head',{}).get('sha')==item.get('head')):
-                    self.perform_deploy(item,pr['merge_commit_sha'],at)
+            with self.remote_step('track_pr', item):
+                phase=item['phase']
+                if item.get('owner')=='user' or not self.issue_verified(fp,item): continue
+                if phase == 'awaiting_deploy':
+                    if self.deployment_writers_idle(item):
+                        self.perform_deploy(item, item['merge_sha'], at)
+                    continue
+                if phase in ('merging','deploying','held'):
+                    self.reconcile_mutation(fp, item)
+                    continue
+                if phase not in ('fixing','awaiting_pr') or prs is None: continue
+                number=item.get('issue')
+                matches=[p for p in prs if 'auto-ops' in {l['name'] for l in p.get('labels',[])}
+                    and re.search(r'(?i)\b(?:closes|fixes|resolves)\s+#'+str(number)+r'\b',p.get('body') or '')]
+                if len(matches)!=1:
+                    if phase=='awaiting_pr' and at-item['updated_at']>3600: self.fail(item,at,'no_unique_pr')
+                    continue
+                if phase=='fixing': continue  # Do not merge while Codex may still be changing the branch.
+                pr=self.github.pr(matches[0]['number'])
+                item.update(pr=pr['number'],pr_repository=self.config.ops.repository)
+                repository=((pr.get('base') or {}).get('repo') or {}).get('full_name')
+                if repository == self.config.ops.repository and pr['number'] == matches[0]['number']:
+                    item['pr_identity']={'repository':repository,'number':pr['number']}
                 else:
-                    item['phase']='held'
-                    self.notify('mutation-unknown:'+str(item['pr']),'合并/部署结果不明，需要人工核对：'+self.issue_link(item))
-                continue
-            if phase not in ('fixing','awaiting_pr'): continue
-            number=item.get('issue')
-            matches=[p for p in prs if 'auto-ops' in {l['name'] for l in p.get('labels',[])}
-                and re.search(r'(?i)\b(?:closes|fixes|resolves)\s+#'+str(number)+r'\b',p.get('body') or '')]
-            if len(matches)!=1:
-                if phase=='awaiting_pr' and at-item['updated_at']>3600: self.fail(item,at,'no_unique_pr')
-                continue
-            if phase=='fixing': continue  # Do not merge while Codex may still be changing the branch.
-            pr=self.github.pr(matches[0]['number'])
-            item.update(pr=pr['number'],pr_repository=self.config.ops.repository)
-            repository=((pr.get('base') or {}).get('repo') or {}).get('full_name')
-            if repository == self.config.ops.repository and pr['number'] == matches[0]['number']:
-                item['pr_identity']={'repository':repository,'number':pr['number']}
-            else:
-                item.pop('pr_identity',None)
-            from job_agent.ops.github import protected
-            files=self.evidence(pr)[0]
-            high_risk=any(protected(p,self.config.ops.protected_paths) for f in files
-                          for p in (f['filename'],f.get('previous_filename',f['filename'])))
-            if high_risk and item.get('owner')!='codex-deep':
-                item['phase']='queued'; self.escalate(item,at,'protected_path')
-                continue
-            ok,reason=self.current_gate(pr)
-            item['gate']=reason
-            if reason in ('protected_path','change_size'):
-                item.update(pr=pr['number'])
-                if item.get('owner')!='codex-deep':
-                    item['phase']='queued'
-                    self.escalate(item,at,reason)
-            if not ok:
-                timers=item.setdefault('gate_since',{})
-                started=timers.setdefault(reason,at)
-                if reason in ('ci_not_green','untrusted_or_stale_pr') and at-started>3600:
-                    self.ops_failure('gate',reason,at,event_key='gate:'+str(pr['number'])+':'+reason+':'+pr['head']['sha'],pr=pr['number'])
-                continue
-            item.pop('gate_since',None)
-            if not self.config.ops.auto_merge and not self.recovery_allowed(item): continue
-            if not self.deployment_writers_idle(item): continue
-            # Refresh the complete evidence immediately before mutation; SHA is pinned by GitHub PUT.
-            fresh=self.github.pr(pr['number'])
-            if fresh['head']['sha']!=pr['head']['sha']: continue
-            ok,reason=self.current_gate(fresh)
-            if not ok: continue
-            if self.recovery_allowed(item):
-                self.data['breaker']['recovery_attempted']=True
-                item['breaker_recovery']=True
-                item['recovery_for']=self.data['breaker']['sha']
-            item.update(phase='merging',pr=pr['number'],head=pr['head']['sha']); self.persist()
-            result=self.github.merge(pr)
-            if not result.get('merged') or not re.fullmatch(r'[a-f0-9]{40}',result.get('sha','')):
-                item['phase']='held'; self.notify('merge-failed:'+str(pr['number']),'合并未确认，需要人工核对。')
-            else: self.perform_deploy(item,result['sha'],at)
-            self.persist()
+                    item.pop('pr_identity',None)
+                from job_agent.ops.github import protected
+                files=self.evidence(pr)[0]
+                high_risk=any(protected(p,self.config.ops.protected_paths) for f in files
+                              for p in (f['filename'],f.get('previous_filename',f['filename'])))
+                if high_risk and item.get('owner')!='codex-deep':
+                    item['phase']='queued'; self.escalate(item,at,'protected_path')
+                    continue
+                ok,reason=self.current_gate(pr)
+                item['gate']=reason
+                if reason in ('protected_path','change_size'):
+                    item.update(pr=pr['number'])
+                    if item.get('owner')!='codex-deep':
+                        item['phase']='queued'
+                        self.escalate(item,at,reason)
+                if not ok:
+                    timers=item.setdefault('gate_since',{})
+                    started=timers.setdefault(reason,at)
+                    if reason in ('ci_not_green','untrusted_or_stale_pr') and at-started>3600:
+                        self.ops_failure('gate',reason,at,event_key='gate:'+str(pr['number'])+':'+reason+':'+pr['head']['sha'],pr=pr['number'])
+                    continue
+                item.pop('gate_since',None)
+                if not self.config.ops.auto_merge and not self.recovery_allowed(item): continue
+                if not self.deployment_writers_idle(item): continue
+                # Refresh the complete evidence immediately before mutation; SHA is pinned by GitHub PUT.
+                fresh=self.github.pr(pr['number'])
+                if (fresh['head']['sha']!=pr['head']['sha']
+                        or fresh['base']['sha']!=pr['base']['sha']): continue
+                ok,reason=self.current_gate(fresh)
+                if not ok: continue
+                if self.recovery_allowed(item):
+                    self.data['breaker']['recovery_attempted']=True
+                    item['breaker_recovery']=True
+                    item['recovery_for']=self.data['breaker']['sha']
+                item['mutation_intent'] = dict(action='merge', repository=self.config.ops.repository,
+                    pr=fresh['number'], head=fresh['head']['sha'], base=fresh['base']['sha'], gate=reason)
+                item.update(phase='merging',pr=fresh['number'],head=fresh['head']['sha']); self.persist()
+                result=self.github.merge(fresh)
+                if not result.get('merged') or not re.fullmatch(r'[a-f0-9]{40}',result.get('sha','')):
+                    item['phase']='held'; self.notify('merge-failed:'+str(pr['number']),'合并未确认，需要人工核对。')
+                else: self.perform_deploy(item,result['sha'],at)
+                self.persist()
         self.persist()
 
     def recovery_allowed(self,item):
@@ -975,6 +1064,8 @@ class Controller:
             self.notify('deploy-disabled:'+sha, 'PR 已合并；ops.deploy 关闭，等待负责人部署。')
             self.persist()
             return
+        item['mutation_intent'] = {**item.get('mutation_intent', {}), 'action': 'deploy',
+            'repository': self.config.ops.repository, 'pr': item.get('pr'), 'sha': sha}
         item.update(phase='deploying',merge_sha=sha); self.persist()
         # deploy.py can atomically restore the database after failure. Never keep
         # a connection to the old inode across deployment/rollback.
@@ -1095,12 +1186,14 @@ class Controller:
         self.verify(at)
         try:
             if self.config.ops.repository:
-                self.assign_issues(create=self.config.ops.auto_fix)
+                with self.remote_step('assign_issues'):
+                    self.assign_issues(create=self.config.ops.auto_fix)
             if (self.config.ops.auto_fix or self.config.ops.auto_merge or
                     any(i['phase']=='awaiting_deploy' for i in self.data['items'].values()) or
                     (self.config.ops.enabled and self.config.ops.gate.mode=='local'
                      and self.config.ops.repository and self.config.ops.repo_path)):
-                self.poll_prs(at)
+                with self.remote_step('track_prs'):
+                    self.poll_prs(at)
             if self.config.ops.auto_fix:
                 self.start_queue(at,deep=True)
                 self.start_queue(at)

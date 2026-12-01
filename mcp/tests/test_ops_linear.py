@@ -101,10 +101,12 @@ class LinearTests(unittest.TestCase):
                 with patch('job_agent.ops.linear.Linear') as client:
                     client.return_value.find.return_value = None
                     client.return_value.create.return_value = COMMENT
-                    with self.assertRaisesRegex(TimeoutError, 'github failed'):
-                        controller.tick(AT)
+                    controller.tick(AT)  # Remote failure is isolated; projection still runs.
                 self.assertEqual(item['linear_sync']['status'], 'synced')
-                controller.fixer.assert_not_called()
+                if failure == 'issues':
+                    controller.fixer.assert_not_called()
+                else:
+                    controller.fixer.assert_called_once()  # Verified independent queued work progresses.
 
     def test_unknown_creation_result_is_reconciled_on_restart(self):
         self.enable()

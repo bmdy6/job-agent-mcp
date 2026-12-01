@@ -17,6 +17,7 @@ def add_parser(sub):
     action.add_parser('poll')
     action.add_parser('replies')
     action.add_parser('status')
+    action.add_parser('reconcile-uncertain', help='Reconcile trusted existing effects using GET only; never retry mutations')
     release=action.add_parser('release-local-pr',help='Archive a held receipt after verifying the old worker stopped')
     release.add_argument('number',type=int)
     release.add_argument('--head',required=True)
@@ -37,6 +38,10 @@ def run(args):
                     raise ValueError('Expected positive PR number and full stored head SHA')
                 Controller(store,config,home).release_local_receipt(args.number,args.head)
                 print(json.dumps({'status':'released','number':args.number}))
+                return 0
+            if args.ops_action=='reconcile-uncertain':
+                Controller(store,config,home).reconcile_uncertain(at)
+                print(json.dumps({'status':'reconciled'}))
                 return 0
             if args.ops_action=='incidents':
                 from job_agent.ops import incidents
