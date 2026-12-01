@@ -136,7 +136,21 @@ def main(argv=None):
                       args.ops_action,error.method,error.resource,error.returncode,error.http_status)
             return 1
         except Exception as error:
-            log.error('ops failed action=%s error_type=%s',args.ops_action,type(error).__name__)
+            # Never log exception text, source lines, locals or private absolute paths.
+            from traceback import walk_tb
+            from pathlib import Path
+            root = Path(__file__).resolve().parent
+            frames = []
+            for frame, line in walk_tb(error.__traceback__):
+                try:
+                    relative = Path(frame.f_code.co_filename).resolve().relative_to(root)
+                except ValueError:
+                    continue
+                if all(part.isidentifier() or part.endswith('.py') and part[:-3].isidentifier()
+                       for part in relative.parts):
+                    frames.append(f'job_agent/{relative.as_posix()}:{line}')
+            log.error('ops failed action=%s error_type=%s frames=%s',
+                      args.ops_action,type(error).__name__,','.join(frames[-4:]) or 'external')
             return 1
     if args.command == 'command':
         from job_agent.service.commands import command

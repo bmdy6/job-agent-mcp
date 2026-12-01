@@ -1321,7 +1321,9 @@ def _poll(store,config,home,at,*,controller=None):
             if kind=='reply' and not config.ops.replies: continue
             if local.strftime('%H:%M')<slot or key in data['slots']: continue
             # One durable transaction makes slots and their reports/notification intents atomic.
-            with store.transaction():
+            from job_agent.notify import SEND_BUDGET_SECONDS
+            from job_agent.store.notifications import notification_sender
+            with notification_sender(time.monotonic()+SEND_BUDGET_SECONDS+5,store), store.transaction():
                 if kind=='check': report=run_check(store,config,home,at)
                 else: reminder(store,config,at)
                 data['items']=state(store).get('items',{})
