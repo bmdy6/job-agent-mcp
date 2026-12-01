@@ -15,7 +15,7 @@ from job_agent.config import Settings
 from job_agent.store import Store, SQLiteDeliveryStore
 from job_agent.ops.check import collect, diagnostics, problem, render, deployment_health
 from job_agent.ops.controller import Controller, run_check, poll, drain, state, deploy_main, launch_fixer, lock
-from job_agent.ops.github import GitHub, merge_gate, protected
+from job_agent.ops.github import GitHub, GitHubRemoteError, merge_gate, protected
 from job_agent.ops.replies import pending, funnel, render as reply_table
 
 ROOT=Path(__file__).resolve().parents[2]
@@ -351,8 +351,8 @@ class OpsTests(unittest.TestCase):
         self.assertEqual(next(iter(c.data['items'].values()))['issue_repository'],'owner/repo')
         c.assign_issues(); gh.create_issue.assert_not_called()
         next(iter(c.data['items'].values())).pop('issue')
-        gh.issues.return_value=[]; gh.create_issue.side_effect=TimeoutError
-        with self.assertRaises(TimeoutError): c.assign_issues()
+        gh.issues.return_value=[]; gh.create_issue.side_effect=GitHubRemoteError
+        c.assign_issues()  # The uncertain create is isolated, never replayed.
         c.assign_issues()
         self.assertEqual(next(iter(c.data['items'].values()))['phase'],'held')
         self.assertEqual(gh.create_issue.call_count,1)
@@ -652,6 +652,7 @@ print(json.dumps([out] if '--slurp' in args else out))
         gh = Mock()
         gh.prs.return_value = []
         gh.api.return_value = {'id': 18}
+        gh.api.side_effect=lambda e,**kw: {'id':18} if e=='/user' else {'object':{'sha':MERGE}}
         busy = {'status':'deferred', 'reason':'daily_busy'}
         deployer = Mock(side_effect=[busy, busy, {'status':'deployed'}])
         controller = Controller(self.store, self.config, self.home, github=gh, deployer=deployer)
