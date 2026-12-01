@@ -204,6 +204,8 @@ class BossAdapter:
         if self.check_applied():
             raise pages.PlatformStateError('已沟通，禁止重复申请')
         self.target = self.page.evaluate(pages.JOB_IDENTITY_JS)
+        if isinstance(self.target,dict) and self.target.get('agency') is True:
+            raise pages.AgencyIdentityUnverified('猎头/代招岗位的客户公司与聊天身份对应关系未核验；不开始沟通')
         if not isinstance(self.target,dict) or not self.target.get('company') or not self.target.get('title'):
             raise pages.NotStarted('目标公司和岗位不可读；不开始沟通')
         prior={t.label for t in self.space.tabs()}

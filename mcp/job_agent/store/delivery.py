@@ -118,6 +118,9 @@ class SQLiteDeliveryStore(DailyQueue, Store):
 
     def update(self, job, status, reason, attempted_at=None, *, error_detail=''):
         with self.transaction():
+            if reason.value == 'agency_identity_unverified':
+                from job_agent.platforms.boss.identity import agency_evidence
+                error_detail=agency_evidence(self.identity(job),error_detail)
             row = self.connection.execute('''SELECT q.* FROM delivery_queue q JOIN jobs j ON j.id=q.job_id
                 WHERE j.platform=? AND j.platform_job_id=?''', (job.platform, job.job_id)).fetchone()
             if row is None:

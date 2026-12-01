@@ -233,7 +233,11 @@ def _daily_once(*, result, previous, config=None, max_per_platform=None, collect
                         return result
                     result['collection_complete']=not (result['collection'].get('busy') or result['collection'].get('stopped') or any(
                         s.get('budget_exhausted') or s.get('lists_deferred') or (s.get('error') and s['error'] not in NON_BLOCKING_COLLECTION_ERRORS) for s in result['collection'].get('platforms',{}).values()))
-                    if not result['collection'].get('failed') and not result['collection'].get('busy'):
+                    collected_work = any(
+                        type(stats.get(key)) in (int, float) and stats[key] > 0
+                        for stats in result['collection'].get('platforms', {}).values()
+                        for key in ('pages', 'details', 'new', 'refreshed'))
+                    if collected_work or (not result['collection'].get('failed') and not result['collection'].get('busy')):
                         result['last_progress_at']=datetime.now().astimezone().isoformat()
                     from job_agent.service.delivery_report import collection_lines
                     lines=collection_lines(result['collection'].get('platforms',{}))

@@ -54,6 +54,16 @@ class Adapters(unittest.TestCase):
             with self.assertRaises(boss.PlatformStateError):a.send_greeting('全文')
             self.assertFalse(any(x[0] in ('fill','press') for x in p.actions))
 
+    def test_boss_headhunter_identity_is_explicitly_unsupported_before_contact(self):
+        for company in (None,'Company'):
+            with self.subTest(company=company):
+                a,p=self.make(self.cases[0])
+                p.responses['boss.identity']={'company':company,'title':'Role','agency':True}
+                with self.assertRaisesRegex(boss.NotStarted,'猎头/代招岗位.*聊天身份.*未核验'):
+                    a.send_greeting('全文')
+                self.assertFalse(a.attempted)
+                self.assertFalse(any(x[0] in ('click','fill','press') for x in p.actions))
+
     def test_boss_redirect_timeout_never_types(self):
         from job_agent.browser.base import PageTimeout
         from unittest.mock import patch

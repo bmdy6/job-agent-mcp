@@ -24,6 +24,7 @@ REASON_LABELS = {
     'effect_error':'执行中出错，结果未知', 'not_started':'发送前拦下，未发送',
     'ops_deep_suspended':'运维深度处理暂停，待复核恢复',
     'platform_paused':'平台已暂停，待核实原因',
+    'agency_identity_unverified':'猎头/代招身份未验收，已排除重复挑选',
     'risk_control_paused':'原站风控暂停，需本人处理', 'login_paused':'登录暂停，需本人处理',
     'collection_error_or_previous_batch_stop':'采集或此前批次异常，本轮暂停',
     'unverified_cooldown':'结果不明冷却中', 'unverified_daily_stop':'今日不明结果达上限，明天继续',
@@ -42,7 +43,7 @@ LEGACY_REASONS = {
 }
 PENDING_REASONS = {'platform_busy','daily_limit','hourly_limit','outside_hours','disabled',
                    'resume_flow_unverified','resume_attachment_required','freshness_unknown'}
-SKIP_REASONS = {'cooldown','job_unavailable','job_closed','already_applied','not_started','legacy_filtered'}
+SKIP_REASONS = {'cooldown','job_unavailable','job_closed','already_applied','not_started','agency_identity_unverified','legacy_filtered'}
 
 
 def reason_label(code):

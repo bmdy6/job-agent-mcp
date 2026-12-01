@@ -59,7 +59,7 @@ class DailyQueueTest(unittest.TestCase):
         b=self.job('b',legacy_score=90,collected_at='2026-02-01')
         c=self.job('c',legacy_score=0,collected_at='2026-03-01')
         n=self.job('new',platform='zhilian',legacy_score=100)
-        self.assertEqual(self.selected(c),[b,a])
+        self.assertEqual(self.selected(c),[b,a,n])
         self.cfg.engine.platforms['boss'].daily_limit=4
         self.assertEqual(self.selected(c),[b,a,c,n])
 

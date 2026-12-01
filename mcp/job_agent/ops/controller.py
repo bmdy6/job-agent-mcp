@@ -335,7 +335,7 @@ class Controller:
                 if item.get('reopen_issue'):
                     self.github.reopen_issue(number)
                     item.pop('reopen_issue')
-                self.github.incident_labels(number,item.get('owner','auto-ops'))
+                self.github.incident_labels(number,item.get('owner','auto-ops'),known_labels=existing[0].get('labels'))
                 continue
             if not create or item['phase'] not in ('queued','issue_pending','halted'): continue
             if len(existing)>1:
@@ -349,7 +349,7 @@ class Controller:
                 if item.get('reopen_issue'):
                     self.github.reopen_issue(item['issue'])
                     item.pop('reopen_issue')
-                self.github.incident_labels(item['issue'],item.get('owner','auto-ops'))
+                self.github.incident_labels(item['issue'],item.get('owner','auto-ops'),known_labels=issue.get('labels'))
             elif item['phase']=='issue_pending':
                 item['phase']='held'
                 self.notify('issue-unknown:'+fp,'创建 Issue 的结果不明，需要人工核对；不会重复开单。')

@@ -99,15 +99,19 @@ def validate(report):
             raise ValueError('Invalid or duplicate reconciliation job')
         seen.add(row['job_id'])
         ev = row['evidence']
-        if not isinstance(ev, dict) or set(ev) != {'code','selector','receipt_at'} or ev.get('code') not in SELECTORS or ev.get('selector') != SELECTORS[ev['code']]:
+        if not isinstance(ev, dict) or set(ev) != ({'code','selector','receipt_at','pause_token'} if ev.get('code')=='zhilian_outgoing_message' else {'code','selector','receipt_at'}) or ev.get('code') not in SELECTORS or ev.get('selector') != SELECTORS[ev['code']]:
             raise ValueError('Invalid or private reconciliation evidence')
         if ev['receipt_at'] is not None and (type(ev['receipt_at']) not in (int,float) or not math.isfinite(ev['receipt_at'])):
             raise ValueError('Invalid receipt timestamp')
-        positive = {'application_record','application_record_day','outgoing_message'}
+        positive = {'application_record','application_record_day','outgoing_message','zhilian_outgoing_message'}
         allowed = {'sent_confirmed': positive, 'not_sent': {'explicit_not_applied'},
                    'still_unknown': set(SELECTORS)-positive-{'explicit_not_applied'}}
         if ev['code'] not in allowed[row['status']] or (row['status']=='sent_confirmed' and ev['receipt_at'] is None):
             raise ValueError('Evidence does not support outcome')
+        if ev['code']=='zhilian_outgoing_message':
+            token = ev.get('pause_token')
+            if row['platform']!='zhilian' or not isinstance(token,list) or len(token)!=2 or token[0]!='ops_deep_suspended' or not isinstance(token[1],str):
+                raise ValueError('Invalid protected review pause token')
         if ev['code']=='application_record_day' and row['platform']!='51job':
             raise ValueError('Date-only application evidence requires 51job')
     from collections import Counter
@@ -140,6 +144,12 @@ def apply_results(path, report, *, apply=False):
             if (not row or fingerprint(row) != item['fingerprint'] or row['latest_delivery_id'] != item['latest_delivery_id']
                     or row['platform'] != item['platform'] or row['platform_job_id'] != item['platform_job_id']):
                 raise ValueError('Reconciliation snapshot changed; run read-only reconciliation again')
+            if item['evidence']['code']=='zhilian_outgoing_message':
+                if row['source_status']!='unverified' or row['reason_code']!='application_confirmed_greeting_unknown':
+                    raise ValueError('Protected review requires the same uncertain greeting state')
+                token = db.execute("SELECT reason,paused_at FROM platform_pauses WHERE platform='zhilian'").fetchone()
+                if not token or list(token)!=item['evidence']['pause_token']:
+                    raise ValueError('Protected review pause changed')
             if item['status']=='sent_confirmed':
                 receipt = item['evidence']['receipt_at']
                 if item['evidence']['code']=='application_record_day':

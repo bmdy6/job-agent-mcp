@@ -3,6 +3,7 @@ from datetime import datetime
 import time
 
 SELECTORS = {
+    'zhilian_outgoing_message': '.im-message: exact session/job + server ID + outgoing successful full text + attempt time',
     'application_record': '.ji-item .ji-item-status p',
     'application_record_day': '.apox .e a.zhn + company/title + .rq span (application date only; attachment unknown)',
     'application_time_unavailable': '.ji-item: matching historical status record without original application time',
