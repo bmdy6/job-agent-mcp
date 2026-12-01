@@ -112,13 +112,23 @@ class PlatformSafety:
 
 
 def resume_platform(platform):
+    from uuid import uuid4
     from job_agent.browser.ego import EgoBrowser
+    from job_agent.browser.platform_lock import platform_lock, PlatformBusy
     from job_agent.config import load_config
     from job_agent.store import Store
-    config=load_config()
-    browser=EgoBrowser(keepalive_seconds=0,human_input=config.browser.human_input)
     try:
-        with Store() as store:
-            return PlatformSafety(browser,store,config).resume(platform)
-    finally:
-        browser.shutdown(config.collect.task_space_name)
+        with platform_lock(platform):
+            with Store() as store:
+                if AutomationRepository(store).pause_token(platform) is None:
+                    return {'platform':platform,'resumed':True,'reason':'not_paused'}
+                config=load_config()
+                space_name=f'job-agent recovery {platform} {uuid4().hex}'
+                browser=EgoBrowser(keepalive_seconds=0,human_input=config.browser.human_input)
+                try:
+                    return PlatformSafety(browser,store,config,space_name=space_name).resume(platform)
+                finally:
+                    browser.shutdown(space_name,finish=True)
+    except PlatformBusy:
+        return {'platform':platform,'resumed':False,'reason':'platform_busy',
+                'action':'Wait for platform automation to finish, then retry resume-platform.'}
