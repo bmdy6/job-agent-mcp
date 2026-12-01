@@ -20,8 +20,6 @@ def find_session(page, job_id, *, sleep=time.sleep):
     end_reads = 0
     complete = False
     for _ in range(30):
-        if state.get('unavailable'):
-            return None
         sleep(.25)
         pages.guard(page.evaluate(pages.STATE_JS))
         data = page.evaluate(pages.LIST_JS)
@@ -31,6 +29,9 @@ def find_session(page, job_id, *, sleep=time.sleep):
                 seen[row['sessionId']] = (row, state.get('position', 0))
         if len(seen) > 1:
             return None
+        if state.get('unavailable'):
+            # No pagination is possible, but a loaded exact session is readable.
+            return next(iter(seen.values()))[0] if len(seen) == 1 else None
         end_reads = end_reads + 1 if state.get('end') else 0
         if end_reads >= 3:
             complete = True
@@ -49,6 +50,7 @@ def read_greeting_stamp(browser, name, job, *, clock=time.time, sleep=time.sleep
     page = browser.space(name).new_page()
     try:
         page.goto(pages.CHAT_URL, wait_ms=12000)
+        pages.guard(page.evaluate(pages.STATE_JS))
         page.wait_for(pages.LIST)
         row = find_session(page, job['platform_job_id'], sleep=sleep)
         if row is None or page.evaluate(pages.select_existing_session(row)) is not True:
