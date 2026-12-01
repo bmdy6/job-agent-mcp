@@ -9,6 +9,23 @@ import subprocess
 from job_agent.ops.review import important, latest as review_latest, policy_id
 
 
+class GitHubCommandError(subprocess.CalledProcessError):
+    """Only bounded metadata is exposed to the ops CLI."""
+
+    def __init__(self, error, method, endpoint):
+        super().__init__(error.returncode, 'gh api')
+        parts=endpoint.partition('?')[0].strip('/').split('/')
+        resource=parts[0]
+        if resource=='issues' and len(parts)>1:
+            resource={'labels':'issue_labels','comments':'issue_comments'}.get(parts[-1],'issue')
+        self.resource=resource if resource in (
+            'user','labels','issues','issue','issue_labels','issue_comments','pulls','commits','statuses','git'
+        ) else 'other'
+        self.method=method if method in ('GET','POST','PUT','PATCH','DELETE') else 'other'
+        match=re.search(r'\(HTTP ([1-5][0-9]{2})\)\s*$', error.stderr or '')
+        self.http_status=match[1] if match else 'unknown'
+
+
 class GitHub:
     def __init__(self, repository, *, runner=subprocess.run):
         self.repo=repository; self.runner=runner; self._labels_ready=False
@@ -18,8 +35,11 @@ class GitHub:
         if pages: command+=['--paginate','--slurp']
         if method!='GET': command+=['--method',method]
         if data is not None: command+=['--input','-']
-        result=self.runner(command,input=json.dumps(data) if data is not None else None,
-            text=True,capture_output=True,timeout=60,check=True)
+        try:
+            result=self.runner(command,input=json.dumps(data) if data is not None else None,
+                text=True,capture_output=True,timeout=60,check=True)
+        except subprocess.CalledProcessError as error:
+            raise GitHubCommandError(error,method,endpoint) from None
         value=json.loads(result.stdout)
         return [v for page in value for v in page] if pages else value
 
@@ -123,12 +143,17 @@ def review_result(body, head, base):
     except (ValueError,KeyError,TypeError): return None
 
 
+def same_repository(left, right):
+    return (isinstance(left,str) and isinstance(right,str) and bool(left)
+            and left.casefold()==right.casefold())
+
+
 def trusted(pr, options):
     head=pr.get('head',{}); target=pr.get('base',{})
     return not ('auto-ops' not in {l['name'] for l in pr.get('labels',[])} or pr.get('draft')
             or pr.get('state')!='open' or target.get('ref')!='main'
-            or (head.get('repo') or {}).get('full_name')!=options.repository
-            or (target.get('repo') or {}).get('full_name')!=options.repository
+            or not same_repository((head.get('repo') or {}).get('full_name'),options.repository)
+            or not same_repository((target.get('repo') or {}).get('full_name'),options.repository)
             or pr.get('author_association') not in ('OWNER','MEMBER','COLLABORATOR'))
 
 

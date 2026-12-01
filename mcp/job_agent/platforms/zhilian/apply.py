@@ -42,11 +42,22 @@ class ZhilianAdapter:
         self.page = self.space.new_page()
         try:
             self.page.goto(job.url, wait_ms=15000)
-            self._guard()
-            wait_job_ready(self.page, pages.JOB_READY)
-            self._guard()
-            if pages.job_id(self.page.url()) != job.job_id:
-                raise pages.PlatformStateError('岗位跳转后 ID 不一致')
+            for observation in range(2):
+                # A document can navigate during the read-only readiness poll.
+                # Reobserve once on the same page; never replay navigation/input.
+                try:
+                    self._guard()
+                    if observation and pages.job_id(self.page.url()) != job.job_id:
+                        raise pages.PlatformStateError('岗位跳转后 ID 不一致')
+                    wait_job_ready(self.page, pages.JOB_READY)
+                    self._guard()
+                    if pages.job_id(self.page.url()) != job.job_id:
+                        raise pages.PlatformStateError('岗位跳转后 ID 不一致')
+                    break
+                except BrowserError as exc:
+                    if (observation or type(exc) is not BrowserError
+                            or exc.code != 'browser_evaluate_page_operation'):
+                        raise
         except Exception:
             self.close()
             raise
