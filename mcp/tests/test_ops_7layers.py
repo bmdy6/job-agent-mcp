@@ -258,7 +258,7 @@ class UpgradeAndLocalFailureTests(unittest.TestCase):
         evidence[2]=[{'body':marker(SHA,BASE,lane,policy_id(self.config.ops,lane),[]),'user':{'login':'owner'}}
                      for lane in ('general','security','cross')]
         self.c.github.evidence.return_value=evidence
-        self.c.data['local_prs']={'17':{'review':'completed','security_review':'completed','cross_review':'failed',
+        self.c.data['local_prs']={'17':{'repository':self.config.ops.repository,'review':'completed','security_review':'completed','cross_review':'failed',
             'review_policies':{lane:SHA+':'+BASE+':'+policy_id(self.config.ops,lane) for lane in ('general','security','cross')}}}
         self.assertEqual(self.c.current_gate(pr),(False,'local_cross_review_not_completed'))
 

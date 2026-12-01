@@ -75,6 +75,68 @@ class Adapters(unittest.TestCase):
         self.assertEqual([x[1] for x in p.actions if x[0]=='click'],[zhilian.START])
         self.assertFalse(any(x[0] in ('fill','press') for x in p.actions))
 
+    def test_zhilian_precheck_reobserves_once_after_evaluation_context_loss(self):
+        from job_agent.browser.base import BrowserError
+        for failure_at in ('guard', 'availability'):
+            with self.subTest(failure_at=failure_at):
+                a,p=self.make(self.cases[1])
+                a.close();p.closed=False;p.actions.clear()
+                evaluate=p.evaluate
+                failed=False
+                def read(script):
+                    nonlocal failed
+                    matches=('zhilian.state' in script if failure_at=='guard'
+                             else 'job.availability' in script)
+                    if matches and not failed:
+                        failed=True
+                        error=BrowserError('evaluation context unavailable')
+                        error.code='browser_evaluate_page_operation'
+                        raise error
+                    return evaluate(script)
+                p.evaluate=read
+                a.space._pages.append(p)
+                a.open_job(a.job,'test')
+                self.assertTrue(failed)
+                self.assertFalse(a.attempted)
+                self.assertEqual(sum(x[0]=='goto' for x in p.actions),1)
+                self.assertFalse(any(x[0] in ('click','fill','press') for x in p.actions))
+
+    def test_zhilian_precheck_read_retry_is_bounded_and_guards_new_document(self):
+        from job_agent.browser.base import BrowserError, PageTimeout, SpaceUnavailable
+        for outcome in ('persistent', 'other_job', 'login', 'login_redirect', 'risk', 'timeout', 'ownership', 'resolve'):
+            with self.subTest(outcome=outcome):
+                a,p=self.make(self.cases[1])
+                a.close();p.closed=False;p.actions.clear()
+                evaluate=p.evaluate
+                calls=0
+                error={'timeout':PageTimeout('timeout'), 'ownership':SpaceUnavailable('not owned')}.get(
+                    outcome,BrowserError('evaluation context unavailable'))
+                if type(error) is BrowserError:
+                    error.code=('browser_evaluate_resolve' if outcome=='resolve'
+                                else 'browser_evaluate_page_operation')
+                def read(script):
+                    nonlocal calls
+                    if 'job.availability' in script:
+                        calls+=1
+                        if outcome=='other_job':p._url='https://www.zhaopin.com/jobdetail/other.html'
+                        if outcome=='login_redirect':p._url='https://passport.zhaopin.com/login'
+                        if outcome in ('login','login_redirect','risk'):p.responses['zhilian.state']={
+                            'login_required':outcome in ('login','login_redirect'),'risk':outcome=='risk'}
+                        raise error
+                    return evaluate(script)
+                p.evaluate=read
+                a.space._pages.append(p)
+                with self.assertRaises(Exception) as caught:a.open_job(a.job,'test')
+                self.assertEqual(calls,2 if outcome=='persistent' else 1)
+                expected={'login':'login_required','login_redirect':'login_required','risk':'risk_control',
+                          'other_job':'receipt_unknown'}.get(outcome,error.code)
+                self.assertEqual(caught.exception.code,expected)
+                self.assertIsNone(a.page)
+                self.assertTrue(p.closed)
+                self.assertFalse(a.attempted)
+                self.assertEqual(sum(x[0]=='goto' for x in p.actions),1)
+                self.assertFalse(any(x[0] in ('click','fill','press') for x in p.actions))
+
     def test_first_click_timeout_stops_without_other_action(self):
         from job_agent.browser.base import PageTimeout
         for c in self.cases:
@@ -86,6 +148,48 @@ class Adapters(unittest.TestCase):
             with self.assertRaises(PageTimeout):a.send_greeting('全文')
             self.assertEqual(len([x for x in p.actions if x[0]=='click']),1)
             self.assertFalse(any(x[0] in ('fill','press') for x in p.actions))
+
+    def test_zhilian_failed_precheck_continues_queue_without_retrying_old_unknown(self):
+        import tempfile
+        from unittest.mock import patch
+        from job_agent.browser.base import BrowserError
+        from job_agent.config.engine import EngineSettings
+        from job_agent.engine.adapters import FakeAdapter
+        from job_agent.engine.models import Status, Reason
+        from job_agent.engine.preflight import FakePreflight
+        from job_agent.engine.queue import DeliveryEngine
+        from job_agent.engine.spaces import FakeTaskSpaces
+        from job_agent.store import SQLiteDeliveryStore
+        a,p=self.make(self.cases[1])
+        a.close();p.closed=False;p.actions.clear();a.space._pages.append(p)
+        evaluate=p.evaluate
+        def read(script):
+            if 'job.availability' in script:
+                error=BrowserError('evaluation context unavailable')
+                error.code='browser_evaluate_page_operation'
+                raise error
+            return evaluate(script)
+        p.evaluate=read
+        fake=FakeAdapter()
+        jobs=[a.job,Job('zhilian','next','https://example.invalid/next'),
+              Job('zhilian','old','https://example.invalid/old')]
+        cfg=EngineSettings(platforms={'zhilian':dict(enabled=True,greeting='全文',
+            greeting_max_length=500,daily_limit=10,interval_seconds=0)})
+        with tempfile.TemporaryDirectory() as home, SQLiteDeliveryStore(Path(home)/'queue.sqlite3') as store:
+            engine=DeliveryEngine(store,cfg,{'zhilian':fake},FakePreflight(),FakeTaskSpaces(),
+                                 clock=lambda:1800000000,sleep=lambda _:None)
+            engine.enqueue(jobs)
+            store.update(jobs[2],Status.UNVERIFIED,Reason.EFFECT_ERROR,1799999999)
+            with patch.object(fake,'open_job',side_effect=lambda job,space:
+                              a.open_job(job,'test') if job==jobs[0] else None) as opened:
+                engine.run();engine.run()
+            rows={r.job:r for r in store.records()}
+            self.assertEqual((rows[jobs[0]].status,rows[jobs[0]].reason),(Status.FAILED,Reason.PRECHECK_ERROR))
+            self.assertIsNone(rows[jobs[0]].attempted_at)
+            self.assertEqual(rows[jobs[1]].status,Status.SENT)
+            self.assertEqual((rows[jobs[2]].status,rows[jobs[2]].reason),(Status.UNVERIFIED,Reason.EFFECT_ERROR))
+            self.assertEqual(opened.call_count,2)
+            self.assertFalse(any(x[0] in ('click','fill','press') for x in p.actions))
 
     def test_zhilian_target_recheck_failure_is_not_started_without_replay(self):
         from job_agent.browser.base import BrowserError

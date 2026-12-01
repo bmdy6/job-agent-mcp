@@ -13,8 +13,13 @@ class IncidentTests(unittest.TestCase):
     setUp = baseline.OpsTests.setUp
 
     def control(self):
-        gh=Mock(); gh.issues.return_value=[]; gh.prs.return_value=[]
-        gh.create_issue.return_value={'number':40}
+        gh=Mock(); gh.issues.return_value=[]; gh.prs.return_value=[]; gh.api.return_value={'id':18}
+        def create_issue(finding, _run_id):
+            issues=gh.issues.return_value
+            issue=baseline.issue_fixture(40+len(issues),finding['fingerprint'])
+            issues.append(issue)
+            return issue
+        gh.create_issue.side_effect=create_issue
         return Controller(self.store,self.config,self.home,github=gh,fixer=Mock(return_value=1))
 
     def test_classes_counts_and_restart(self):
@@ -167,6 +172,8 @@ class IncidentTests(unittest.TestCase):
         f=problem('boss','page_structure','mcp/job_agent/service/daily.py')
         c.discover(dict(run_id='one',problems=[f]),AT)
         item=c.data['items'][f['fingerprint']]; item.update(phase='awaiting_pr',issue=9,updated_at=AT)
+        c.github.issues.return_value.append(baseline.issue_fixture(9,f['fingerprint']))
+        c.assign_issues(create=False)
         pr=pr_fixture(); e=list(evidence_fixture()); e[1][0]['conclusion']='failure'
         c.github.prs.return_value=[pr]; c.github.pr.return_value=pr; c.github.evidence.return_value=e
         c.poll_prs(AT); self.assertEqual(len(incidents.rows(c.data)),1)
@@ -205,12 +212,14 @@ class IncidentTests(unittest.TestCase):
         e[2]=[dict(body=marker(SHA,BASE,lane,policy_id(o,lane),[]),user={'login':'owner'}) for lane in ('general','security','cross')]
         c.github.prs.return_value=[p]; c.github.pr.return_value=p; c.github.evidence.return_value=e
         c.github.merge.return_value={'merged':True,'sha':'c'*40}; c.deployer=Mock()
-        c.data['local_prs']={'17':dict(phase='ready',rounds=0,head=SHA,base=BASE,ci=True,
+        c.data['local_prs']={'17':dict(phase='ready',rounds=0,repository=o.repository,head=SHA,base=BASE,ci=True,
             review='completed',security_review='completed',cross_review='completed',
             review_policies={lane:SHA+':'+BASE+':'+policy_id(o,lane) for lane in ('general','security','cross')})}
         f=problem('boss','page_structure','mcp/job_agent/service/daily.py')
         c.discover(dict(run_id='one',problems=[f]),AT)
         item=c.data['items'][f['fingerprint']]; item.update(phase='awaiting_pr',issue=9,updated_at=AT)
+        c.github.issues.return_value.append(baseline.issue_fixture(9,f['fingerprint']))
+        c.assign_issues(create=False)
         c.poll_prs(AT)
         self.assertEqual(item['owner'],'codex-deep'); c.github.merge.assert_not_called()
         c.start_queue(AT,deep=True)
