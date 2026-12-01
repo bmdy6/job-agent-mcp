@@ -39,6 +39,10 @@ def main(argv=None):
             parser.exit()
     parser.add_argument('--version', action=VersionAction, nargs=0)
     sub = parser.add_subparsers(dest='command', required=True)
+    sub.add_parser('init', help='Initialize an empty local home; existing files are only checked')
+    doctor = sub.add_parser('doctor', help='Local capability checks; no browser by default')
+    doctor.add_argument('--live-probe', action='store_true')
+    doctor.add_argument('--platform', action='append')
     config_parser = sub.add_parser('settings', aliases=['config'], help='Show or preview/confirm model-validated settings')
     config_sub = config_parser.add_subparsers(dest='config_action', required=True)
     config_show = config_sub.add_parser('show')
@@ -108,6 +112,15 @@ def main(argv=None):
     from job_agent.ops.cli import add_parser
     add_parser(sub)
     args = parser.parse_args(argv)
+    if args.command in {'init', 'doctor'}:
+        from job_agent.service.onboarding import initialize, doctor
+        try:
+            result = initialize() if args.command == 'init' else doctor(live_probe=args.live_probe, platforms=args.platform)
+            print(json.dumps(result, ensure_ascii=False))
+            return 0 if result.get('doctor', result)['capabilities']['local_query']['ready'] else 1
+        except (ValueError, OSError):
+            print(json.dumps({'ok': False, 'reason': 'Local setup failed; check directory permissions and explicit probe platforms'}))
+            return 1
     if args.command == 'ops':
         from job_agent.ops.cli import run
         from job_agent.ops.github import GitHubCommandError

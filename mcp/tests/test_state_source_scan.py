@@ -6,7 +6,7 @@ import unittest
 
 ROOT=Path(__file__).resolve().parents[1]/'job_agent'
 # These are configuration, immutable deployment metadata and user-authored documents.
-ALLOWED={'prompts/vocabulary.json','vocabulary.json','daily.env.json','deployment.json','~/.config/ai-vault/vault.json'}
+ALLOWED={'prompts/vocabulary.json','vocabulary.json','daily.env.json','mcp-clients.json','deployment.json','~/.config/ai-vault/vault.json'}
 
 
 

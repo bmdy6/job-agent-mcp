@@ -234,7 +234,7 @@ class EntryPointTest(unittest.IsolatedAsyncioTestCase):
             browser=FakeBrowser()
             browser.executable=sys.executable  # Existing fixture file; browser/session calls are mocked.
             with patch('job_agent.browser.ego.EgoBrowser',return_value=browser),patch('job_agent.platforms.session.check_session',return_value=SessionResult('zhilian',False,'login_required')):
-                data=(await server.mcp.call_tool('setup_check',{}))[1]
+                data=(await server.mcp.call_tool('setup_check',{'live_probe':True,'platforms':['zhilian']}))[1]
             self.assertEqual(data['checks']['platform_sessions']['platforms']['zhilian']['reason'],'login_required')
             self.assertEqual(data['checks']['monitor_diagnostics']['platforms']['liepin'],diagnostic)
             self.assertFalse(data['checks']['monitor_diagnostics']['ok'])
