@@ -126,6 +126,31 @@ class OpsTests(unittest.TestCase):
         self.store.save_run('monitor',{'platforms':{'boss':{'count':20,'reason_code':'cooldown'}}})
         self.assertNotIn('cooldown',self.reasons())
 
+    def test_platform_of_persisted_daily_collection_failure(self):
+        code = 'browser_error'
+        stats = {'nowcoder': {'error': code}, 'boss': {'error': 'collection_timeout'}}
+        daily = dict(status='failed', current_step='followup', reason_code=code,
+                     collection={'platforms': stats})
+        cases = [
+            ('daily', {}, 'nowcoder'),
+            ('daily', {'collection': {'platforms': {**stats, 'zhilian': {'error': code}}}}, 'all'),
+            ('daily', {'platform': 'boss', 'stage': 'delivery'}, 'boss'),
+            ('daily', {'error': 'BrowserError', 'stage': 'followup'}, 'all'),
+            ('daily', {'errors': [{'platform': 'boss', 'error': code}]}, 'all'),
+            ('daily', {'collection': {'platforms': {'unexpected': {'error': code}}}}, 'all'),
+            ('daily', {'collection': {'platforms': []}}, 'all'),
+            ('daily', {'collection': {}, 'last_failure': {'platform': 'nowcoder'}}, 'all'),
+            ('delivery', {}, 'all'),
+        ]
+        for index, (kind, fields, expected) in enumerate(cases):
+            with self.subTest(kind=kind, fields=fields):
+                at = AT + index
+                self.store.save_run(kind, {**daily, **fields, 'finished_at': stamp(at)}, run_id=f'fixture-{index}')
+                report = collect(self.store, self.config, self.home, at, since=at, free_mb=9999)
+                findings = [item for item in report['incidents'] if item['reason_code'] == code]
+                self.assertEqual([(item['platform'], item['location'], item['count']) for item in findings],
+                                 [(expected, 'unknown', 1)])
+
     def test_reason_frequency_config_and_safe_logs_alerts(self):
         jid=self.job()
         for i in range(3): self.store.record_delivery(jid,status='unverified',reason_code='receipt_unknown',created_at=stamp(AT-i))

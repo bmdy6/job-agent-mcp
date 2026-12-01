@@ -33,6 +33,22 @@ def location(value):
     return 'unknown'
 
 
+def run_platform(kind, data, code):
+    # Older daily summaries kept the aggregate reason but only named its source
+    # inside collection.platforms. An exception or a batch error can also end a run.
+    if (kind != 'daily' or 'platform' in data or data.get('status') != 'failed'
+            or data.get('stage') not in (None, 'collection')
+            or data.get('error') or data.get('error_type') or data.get('errors')):
+        return token(data.get('platform'), 'all')
+    collection = data.get('collection')
+    platforms = collection.get('platforms') if isinstance(collection, dict) else None
+    if isinstance(platforms, dict):
+        matches = [p for p, stats in platforms.items() if isinstance(stats, dict) and stats.get('error') == code]
+        if len(matches) == 1 and matches[0] in PLATFORM_LABELS:
+            return matches[0]
+    return 'all'
+
+
 def problem(platform, reason, where, count=1, *, run_id='', user=False):
     platform=token(platform); reason=token(reason); where=location(where)
     fingerprint=hashlib.sha256(f'{platform}\x1f{reason}\x1f{where}'.encode()).hexdigest()[:24]
@@ -184,7 +200,7 @@ def collect(store, config, home, at, *, since=None, free_mb=None):
         code=data.get('reason_code') or row['reason']
         stamp=epoch(data.get('finished_at')) or epoch(data.get('last_failure_at')) or epoch(row['updated_at'])
         if code and stamp is not None and since<=stamp<=at:
-            raw.append((token(data.get('platform'),'all'),token(code),location(data.get('location')),token(row['run_id'],''),stamp))
+            raw.append((run_platform(row['kind'], data, code),token(code),location(data.get('location')),token(row['run_id'],''),stamp))
     for p,row in monitor.get('platforms',{}).items():
         code=row.get('reason_code')
         failure=row.get('last_failure') or {}
