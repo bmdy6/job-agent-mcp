@@ -1331,6 +1331,7 @@ def _poll(store,config,home,at,*,controller=None):
                     try:
                         guards.enter_context(notification_sender(time.monotonic()+SEND_BUDGET_SECONDS+5,store))
                     except TimeoutError:
+                        logging.getLogger(__name__).warning('ops scheduled check deferred reason_code=notification_sender_busy slot=%s', slot)
                         deferred_slots.append(key)
                         continue
                 with store.transaction():

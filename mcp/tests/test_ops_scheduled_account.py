@@ -79,8 +79,12 @@ class ScheduledAccountTests(unittest.TestCase):
         # Exercise the real sender acquisition loop with a held flock and expired budget.
         with patch('job_agent.store.notifications.fcntl.flock', side_effect=BlockingIOError), \
              patch('job_agent.notify.SEND_BUDGET_SECONDS', -5), \
-             patch.object(control, 'tick', wraps=control.tick) as tick:
+             patch.object(control, 'tick', wraps=control.tick) as tick, \
+             self.assertLogs('job_agent.ops.controller', level='WARNING') as captured:
             result = _poll(self.store, self.config, self.home, AT, controller=control)
+        self.assertEqual(captured.output, [
+            'WARNING:job_agent.ops.controller:ops scheduled check deferred '
+            'reason_code=notification_sender_busy slot=21:30'])
         tick.assert_called_once()
         self.assertEqual(result['status'], 'partial')
         self.assertEqual(result['deferred_slots'], ['2030-01-07:check:21:30'])
