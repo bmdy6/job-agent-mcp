@@ -103,6 +103,7 @@ MESSAGE_READY = ".message-item"
 # Projections contain no cookies, tokens, securityId or recruiter names.
 STATE_JS = '''() => { /* boss.state */
  const visible=e=>!!e && !!e.getClientRects().length && getComputedStyle(e).visibility!=='hidden';
+ const securityVerification=location.pathname==='/web/passport/zp/verify.html';
  const alerts=[...document.querySelectorAll('[role=dialog], [role=alert], .dialog-wrap, .toast, .verify-wrap')].filter(visible).map(e=>e.innerText).join(' ');
  const closed=[...document.querySelectorAll('.job-banner .job-status')].filter(visible)
    .find(e=>/^(职位|岗位)已(关闭|下线|下架|失效)$/.test(e.innerText.trim()));
@@ -111,8 +112,8 @@ STATE_JS = '''() => { /* boss.state */
    missing?{selector:'document.title + body',text:document.title+'；您访问的页面不存在'}:null;
  return {unavailable:!!evidence,unavailable_evidence:evidence,
  buttons:[...document.querySelectorAll('.job-banner .btn-startchat')].filter(visible).map(e=>({text:e.innerText.trim()})),
- login_required:/passport|login/.test(location.pathname)||[...document.querySelectorAll('.login-dialog, .sign-form, input[type=password]')].some(visible),
- risk:/验证码|安全验证|操作频繁|访问异常|访问受限|异常行为|请完成验证|今日沟通.*上限/.test(alerts)};
+ login_required:!securityVerification&&(/passport|login/.test(location.pathname)||[...document.querySelectorAll('.login-dialog, .sign-form, input[type=password]')].some(visible)),
+ risk:securityVerification||/验证码|安全验证|操作频繁|访问异常|访问受限|异常行为|请完成验证|今日沟通.*上限/.test(alerts)};
 }'''
 LIST_JS = '''() => { /* boss.list */
  const nodes=[...document.querySelectorAll('[role=listitem]')];
