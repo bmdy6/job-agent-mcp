@@ -18,6 +18,38 @@ A busy lock exits with code 75. Every worker process must use the same JOB_AGENT
 
 If the target does not match after a BOSS click, the flow only opens the existing conversation and checks it. It does not click 立即沟通 ("contact now") again, and it does not send. skipped/not_started requires that the target and the current conversation each have a unique identity, that both have loaded completely, and that two reads found no outbound message. If the target cannot be found, the load is incomplete, a default message is present, or a form has already been submitted, the result stays unverified.
 
+
+## Shared detail budget for lists and backlog
+
+`details_per_page = D` caps distinct detail candidates per list response (default 30).
+`0` or `fetch_jd: false` disables details. Duplicates across this run are selected once
+and do not spend another page slot. Hard-filtered rows are excluded except under
+`refresh_daily`, preserving its existing refresh behavior. Lists and cursors are saved before details.
+
+The per-platform, per-run detail request cap is `daily_page_limit × D`, shared by
+current lists and backlog. Fresh candidates come first; backlog spends only the remainder.
+Rows seen in this run cannot bypass their page cap via backlog; unselected rows remain
+eligible in later runs. With no new lists the same cap permits catch-up; a zero page cap
+disables catch-up. Backlog retains newest-first ordering. Once finite lists finish,
+repeated catch-up runs can drain missing JDs without replaying completed lists.
+Continuous arrivals above capacity offer no oldest-row latency guarantee; run catch-up
+after lists finish, still subject to all rate limits.
+
+Examples, assuming rate and time budgets permit:
+
+- Page cap 1, D=1, three eligible rows: at most one detail now and one per backlog-only run.
+- Page cap 2, D=1, two pages with three distinct rows each: at most two details now;
+  a backlog-only run also permits at most two.
+- Page cap 3, D=1, only one new page: at most one fresh detail and two old backlog details.
+- D=0 permits no details. Duplicates and filtering can reduce these counts further.
+
+`check_collection.detail_budgets` and each platform's runtime `detail_budget` expose
+`per_page`, `cycle_limit`, and `backlog_only_limit`. Runtime `details_selected` counts
+planned candidates; `details` still counts successfully saved JDs. Failed or empty reads
+also spend a candidate opportunity and a shared operation. Search steps and details
+retain the persistent shared limiter; smaller explicit hourly/daily limits and timeouts
+can tighten actual access further.
+
 ## Catch-up and resume after boot
 
 The daily LaunchAgent keeps the configured 08:00 calendar trigger, and it also sets `RunAtLoad=true` and `StartInterval=1800`. This is a LaunchAgent of the logged-in user. It starts after the Mac user logs in, and it depends on an Ego Lite logged-in session. It is not a daemon that starts before login. The entry point adds `--scheduled`. It takes `daily.lock` first and checks `daily-last-run.json` against the Mac local date. When `status=completed` and `started_at` is today, it exits at once. Every other state, including running with no finished_at, can continue. Outside the active window it holds the lock, checks every 30 seconds, and waits until the next active window.
