@@ -120,13 +120,15 @@ def resume_platform(platform):
     try:
         with platform_lock(platform):
             with Store() as store:
-                if AutomationRepository(store).pause_token(platform) is None:
-                    return {'platform':platform,'resumed':True,'reason':'not_paused'}
                 config=load_config()
                 space_name=f'job-agent recovery {platform} {uuid4().hex}'
                 browser=EgoBrowser(keepalive_seconds=0,human_input=config.browser.human_input)
                 try:
-                    return PlatformSafety(browser,store,config,space_name=space_name).resume(platform)
+                    def recovery_check(browser, platform, stable_space, **kwargs):
+                        # Probe only our transient space; alerts/rearm retain the configured scope.
+                        return check_session(browser, platform, space_name, **kwargs)
+
+                    return PlatformSafety(browser,store,config,check=recovery_check).resume(platform)
                 finally:
                     browser.shutdown(space_name,finish=True)
     except PlatformBusy:
