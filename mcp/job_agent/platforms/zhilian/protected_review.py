@@ -49,6 +49,7 @@ def read_greeting_stamp(browser, name, job, *, clock=time.time, sleep=time.sleep
     page = browser.space(name).new_page()
     try:
         page.goto(pages.CHAT_URL, wait_ms=12000)
+        pages.guard(page.evaluate(pages.STATE_JS))
         page.wait_for(pages.LIST)
         row = find_session(page, job['platform_job_id'], sleep=sleep)
         if row is None or page.evaluate(pages.select_existing_session(row)) is not True:
