@@ -1152,9 +1152,30 @@
   {
     "name": "setup_check",
     "title": null,
-    "description": "Check owned config, database, resume, experiences and configured Ego sessions.",
+    "description": "Check local readiness by capability. No browser/network by default.\n\nOnly explicit live_probe=true with named platforms opens temporary login-check\npages. Login, CAPTCHA and risk controls require the account owner's action.\n",
     "inputSchema": {
-      "properties": {},
+      "properties": {
+        "live_probe": {
+          "default": false,
+          "title": "Live Probe",
+          "type": "boolean"
+        },
+        "platforms": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Platforms"
+        }
+      },
       "title": "setup_checkArguments",
       "type": "object"
     },

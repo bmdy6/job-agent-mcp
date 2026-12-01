@@ -218,7 +218,7 @@ def funnel_from_store(store, config, group_by='platform', days=None):
     return result
 
 
-def setup_checks():
+def setup_checks(*, live_probe=False, platforms=None):
     from job_agent.browser.ego import EgoBrowser
     from shutil import which
     from job_agent.platforms.spec import spec_for
@@ -241,6 +241,10 @@ def setup_checks():
               or (p in config.collect.platforms and config.collect.platforms[p].enabled)]
     monitoring=config.engine.monitor.platforms if 'monitor' in config.engine.model_fields_set else []
     selected=list(dict.fromkeys(selected+monitoring))
+    if live_probe:
+        if not platforms or any(p not in config.engine.platforms for p in platforms):
+            raise ValueError('Live probe requires explicit supported platforms')
+        selected=list(dict.fromkeys(platforms))
     login_required=[p for p in selected if spec_for(p).collection_requires_login
                     or config.engine.platforms[p].enabled or p in monitoring]
     checks['ego']['required']=bool(selected)
@@ -252,9 +256,9 @@ def setup_checks():
                 sessions[platform]={'platform':platform,'ok':False,'required':False,
                     'verified':False,'status':'not_applicable','reason':'anonymous_public_collection'}
                 continue
-            if not checks['ego']['ok']:
+            if not live_probe or not checks['ego']['ok']:
                 sessions[platform]={'platform':platform,'ok':False,'required':True,
-                    'verified':False,'status':'not_checked','reason':'ego_cli_unavailable'}
+                    'verified':False,'status':'not_checked','reason':'live_probe_required' if checks['ego']['ok'] else 'ego_cli_unavailable'}
                 continue
             try:
                 sessions[platform]=check_session(browser,platform,config.collect.task_space_name,expected_account_type=config.engine.platforms[platform].expected_account_type).as_dict()
@@ -267,7 +271,8 @@ def setup_checks():
                             'verified':False,'status':'not_checked','reason':'task_space'})
                     break
     finally:
-        browser.shutdown(config.collect.task_space_name)
+        if live_probe:
+            browser.shutdown(config.collect.task_space_name)
     from job_agent.platforms.spec import SAFE_DAILY_CAPS
     warnings=[]
     for platform, cap in SAFE_DAILY_CAPS.items():
@@ -287,7 +292,7 @@ def setup_checks():
     if not login_required:
         checks['platform_sessions']['status']='not_applicable'
     else:
-        checks['platform_sessions']['status']=('not_checked' if not checks['ego']['ok'] else
+        checks['platform_sessions']['status']=('not_checked' if not live_probe or not checks['ego']['ok'] else
             'passed' if checks['platform_sessions']['ok'] else 'failed')
     budget_warnings=config.collect.budget_warnings()
     checks['collection_budget']={'ok':not budget_warnings,'required':False,'warnings':budget_warnings}
@@ -304,5 +309,6 @@ def setup_checks():
                                      'status':('not_checked' if not runtime else
                                          'failed' if any(s.get('count') for s in runtime.get('platforms', {}).values()) else 'passed'),
                                      'platforms': runtime.get('platforms', {}),
-                                     'last_poll_at': runtime.get('last_poll_at')}
+                                     'last_poll_at': runtime.get('last_poll_at'),
+                                     'deployment': runtime.get('deployment')}
     return checks
