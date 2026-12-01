@@ -1,5 +1,6 @@
 """Ops job IPC in the existing v7 journal; read-only deployment artifact adapter."""
 import json
+import re
 from pathlib import Path
 
 
@@ -45,3 +46,32 @@ def deployment_health(home):
 
 def decision(task):
     return read_json(Path(task)/'decision.json',{})
+
+
+def successful_current_deployment(home):
+    """Read deploy.py's authoritative successful receipt for the current snapshot."""
+    current=(Path(home)/'runtime/current').resolve()
+    runtimes=(Path(home)/'runtime').resolve()
+    if current.parent != runtimes: return None
+    manifest=read_json(current/'deployment.json', {})
+    if not isinstance(manifest,dict): return None
+    revision=manifest.get('commit')
+    if manifest.get('ready') is not True or not re.fullmatch('[a-f0-9]{40}', revision or ''): return None
+    state=read_json(Path(home)/'deployment-state.json', {})
+    history=state.get('history', []) if isinstance(state,dict) else []
+    if (not isinstance(history,list) or not history or not isinstance(history[-1],str)
+            or history[-1] in ('.','..')
+            or not re.fullmatch('[A-Za-z0-9_.-]+', history[-1])): return None
+    outcome_path=Path(home)/'deployments'/history[-1]/'outcome.json'
+    outcome=read_json(outcome_path, {})
+    if not isinstance(outcome,dict): return None
+    health=outcome.get('health')
+    if (outcome.get('status') != 'deployed' or outcome.get('commit') != revision
+            or Path(outcome.get('runtime', '')).resolve() != current
+            or not isinstance(health, dict) or health.get('state') != 'running'
+            or type(health.get('last_poll_at')) not in (int,float)
+            or type(health.get('started_at')) not in (int,float)
+            or health['started_at'] <= 0
+            or health['last_poll_at'] < health['started_at']): return None
+    if deployment_health(home) != 'healthy': return None
+    return dict(sha=revision, deployed_at=health['last_poll_at'], health='healthy')

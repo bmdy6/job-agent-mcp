@@ -40,3 +40,16 @@ class GitHubReadRetries(unittest.TestCase):
         self.assertEqual(runner.call_count,1)
         self.assertIn('--input',runner.call_args.args[0])
         sleep.assert_not_called()
+
+    def test_transport_and_malformed_response_are_classified_at_adapter_only(self):
+        from job_agent.ops.github import GitHubRemoteError
+        responses=[OSError('private transport'),subprocess.TimeoutExpired('gh',60),
+                   subprocess.CompletedProcess([],0,'not-json'),
+                   subprocess.CompletedProcess([],0,'null')]
+        for response in responses:
+            with self.subTest(response=type(response).__name__):
+                runner=Mock(side_effect=response) if isinstance(response,Exception) else Mock(return_value=response)
+                with self.assertRaises(GitHubRemoteError) as caught:
+                    GitHub('owner/repo',runner=runner).api('issues')
+                self.assertNotIn('private',str(caught.exception))
+                self.assertEqual(runner.call_count,1)
