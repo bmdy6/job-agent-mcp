@@ -10,6 +10,8 @@ from job_agent.browser.platform_lock import platform_lock, PlatformBusy
 from job_agent.config.collect import CollectSettings
 from job_agent.config import Settings
 from job_agent.service.daily import summarize, delivery_message
+from collections import Counter
+from job_agent.daily_policy import select_candidates, batch_groups, collection_complete, finish
 
 
 class RemainingTests(unittest.TestCase):
@@ -114,3 +116,164 @@ class RemainingTests(unittest.TestCase):
                 self.assertFalse(marker.exists())
             self.assertEqual(subprocess.run(args).returncode,0)
             self.assertTrue(marker.exists())
+
+
+class PolicyTest(unittest.TestCase):
+    def test_priority_activity_pause_and_budget(self):
+        cfg = Settings().engine
+        cfg.minimum_hr_activity = 'today'
+        rows = [dict(id=i, platform=p, hr_activity=a, legacy_score=s)
+                for i, p, a, s in [(1, 'boss', 'today', 1),
+                                  (2, 'boss', 'today', 9),
+                                  (3, 'zhilian', 'today', 99),
+                                  (4, 'boss', 'unknown', 100)]]
+        chosen, counts = select_candidates(rows, cfg, cutoff=2, remaining={'boss':1,'zhilian':9},
+                                   blocked=(), scores={})
+        self.assertEqual([j['id'] for j in chosen], [2])
+        self.assertEqual(counts, {'boss':2, 'zhilian':1})
+        self.assertEqual(select_candidates(rows[:1], cfg, cutoff=1,
+                         remaining={'boss':9}, blocked={'boss'}, scores={})[0], [])
+
+    def test_attachment_groups_share_acceptance_cap(self):
+        cfg = Settings().engine
+        cfg.platforms['boss'].attachment_name = 'resume.pdf'
+        cfg.platforms['zhilian'].attachment_name = 'resume.pdf'
+        consumed = Counter()
+        rows = [dict(id=i, platform=p) for i,p in [(1,'boss'),(2,'zhilian'),(3,'boss')]]
+        batches, used = batch_groups(rows, cfg, blocked=(), consumed=consumed, cap=1)
+        self.assertEqual(batches, [[1,2]])
+        self.assertEqual(consumed, Counter())
+        self.assertEqual(batch_groups(rows, cfg, blocked=(), consumed=used, cap=1)[0], [])
+        cfg.platforms['zhilian'].attachment_name = ''
+        self.assertEqual(batch_groups(rows[:2], cfg, blocked=(), consumed=Counter())[0], [[1],[2]])
+
+    def test_collection_budget_and_next_step(self):
+        cfg = Settings()
+        for reason, complete, status in [('daily_limit', True, 'completed'),
+                                         ('platform_busy', False, 'deferred'),
+                                         ('login_required', False, 'completed'),
+                                         ('page_structure', False, 'failed')]:
+            report = {'collection':{'platforms':{'boss':{'error':reason}}}}
+            self.assertEqual(collection_complete(report['collection']), complete)
+            self.assertEqual(finish(report, cfg, retry_pending=False, cooling={})[0], status)
+        report = {'collection':{'platforms':{'boss':{'budget_exhausted':True}}}}
+        self.assertEqual(finish(report,cfg,retry_pending=False,cooling={}), ('deferred','collection_pending'))
+
+    def test_active_window_and_unknown_cooldown(self):
+        from job_agent.daily_policy import delivery_blocks
+        from job_agent.service.daily_schedule import active
+        from datetime import datetime
+        cfg = Settings()
+        self.assertTrue(active(cfg, datetime(2026,1,1,10).timestamp()))
+        self.assertFalse(active(cfg, datetime(2026,1,1,23).timestamp()))
+        cfg.engine.stop_on_unverified = True
+        blocked, _, cooling = delivery_blocks(cfg, {}, {}, {'boss':(1,100)}, 101)
+        self.assertIn('boss', blocked)
+        self.assertEqual(cooling['boss'], 'unverified_cooldown')
+        self.assertNotIn('boss', delivery_blocks(cfg, {}, {}, {'boss':(1,100)}, 9999)[0])
+
+
+class RecoveryTest(unittest.TestCase):
+    def setUp(self):
+        import os
+        import tempfile
+        from pathlib import Path
+        from datetime import datetime
+        from unittest.mock import patch
+        from job_agent.store import SQLiteDeliveryStore
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.home = Path(self.tmp.name)
+        env = patch.dict(os.environ, JOB_AGENT_HOME=self.tmp.name)
+        env.start()
+        self.addCleanup(env.stop)
+        self.cfg = Settings(daily={'enabled':True, 'deliver_enabled':True},
+                            engine={'dry_run':False, 'live_send_enabled':True,
+                                    'platforms':{'boss':{'enabled':True,'greeting':'hello','greeting_max_length':100}}})
+        self.now = datetime.now().astimezone()
+        self.store_factory = SQLiteDeliveryStore
+
+    def run_daily(self, **kwargs):
+        from job_agent.service.daily import daily_once
+        return daily_once(config=self.cfg, clock=lambda:self.now,
+                          store_factory=self.store_factory, **kwargs)
+
+    def job(self, store):
+        return store.upsert_job(platform='boss',platform_job_id='fixture',
+                                url='https://example.test/job', company='Synthetic Company',title='Engineer')
+
+    def test_post_collection_interruption_preserves_cursor_and_skips_recollection(self):
+        from unittest.mock import patch
+        from job_agent.store.state import read_run
+        def collect():
+            with self.store_factory(self.home/'jobs.sqlite3',dry_run=False) as store:
+                self.job(store)
+            return {'platforms':{'boss':{'new':1}},'failed':0}
+        with patch('job_agent.service.daily.send_summary',side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.run_daily(collect_fn=collect)
+        report = read_run('daily',self.home)
+        self.assertTrue(report['collection_complete'])
+        self.assertEqual(report['status'],'interrupted')
+        self.cfg.daily.deliver_enabled=False
+        result=self.run_daily(collect_fn=lambda: self.fail('must not recollect'))
+        self.assertTrue(result['resumed'])
+        self.assertEqual(result['old_cutoff_id'],0)
+
+    def test_before_effect_batch_and_run_are_durable_and_unknown_never_replayed(self):
+        from job_agent.engine.models import Status, Reason
+        from job_agent.store.state import read_run
+        from job_agent.observability import current_run_id
+        self.cfg.daily.collect_enabled=False
+        with self.store_factory(self.home/'jobs.sqlite3',dry_run=False) as store:
+            jid=self.job(store)
+        calls=[]
+        from job_agent.engine.adapters import FakeAdapter
+        adapter=FakeAdapter(receipt=False)
+        def unknown(store, config, token, **kwargs):
+            # Separate connection proves commit before crossing the effect boundary.
+            report=read_run('daily', self.home)
+            self.assertEqual(report['run_id'],current_run_id())
+            self.assertIn(token,report['batches']['boss'])
+            with self.store_factory(self.home/'jobs.sqlite3',dry_run=False) as reader:
+                self.assertEqual(reader.get_batch(token)['status'],'pending')
+            store.confirm_batch(token,config=config.engine.model_dump(),daily=True)
+            store.prepare_run(config.engine.model_dump(),batch_token=token)
+            job=store.execution_jobs(token)[0]
+            store.update(job,Status.UNVERIFIED,Reason.INTERRUPTED,self.now.timestamp())
+            with self.store_factory(self.home/'jobs.sqlite3',dry_run=False) as reader:
+                self.assertEqual(reader.records()[0].status,Status.UNVERIFIED)
+            adapter.send_greeting('synthetic greeting')
+            calls.append(jid)  # Synthetic effect; the final receipt never arrives.
+            raise KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_daily(confirm_fn=unknown)
+        report=read_run('daily', self.home)
+        self.assertEqual(report['status'],'interrupted')
+        with self.store_factory(self.home/'jobs.sqlite3',dry_run=False) as reader:
+            self.assertEqual(reader.records()[0].reason,Reason.INTERRUPTED)
+        self.run_daily(confirm_fn=lambda *a,**kw:self.fail('unknown outcome replayed'))
+        self.assertEqual(calls,[jid])
+        self.assertEqual(adapter.calls,['send_greeting'])
+
+    def test_notification_failure_retains_business_report_and_run_id(self):
+        from unittest.mock import patch
+        from job_agent.store.state import read_run
+        self.cfg.daily.deliver_enabled=False
+        with patch('job_agent.service.daily.send',side_effect=RuntimeError('synthetic failure')):
+            result=self.run_daily(collect_fn=lambda:{'platforms':{},'failed':0})
+        report=read_run('daily',self.home)
+        self.assertEqual(report['run_id'],result['run_id'])
+        self.assertEqual(report['notifications']['collection_error'],'RuntimeError')
+        self.assertTrue(report['collection_complete'])
+        self.assertEqual(report['status'],'completed')
+
+    def test_injected_control_stops_before_collection_without_changing_persisted_mode(self):
+        from job_agent.store.runtime_control import mode
+        class Paused:
+            def hold(self, task):
+                return {'status':'deferred','reason_code':'automation_paused'}
+        result=self.run_daily(control=Paused(), collect_fn=lambda:self.fail('paused'))
+        self.assertEqual(result['reason_code'],'automation_paused')
+        self.assertEqual(mode(),'running')
+        self.assertFalse((self.home/'jobs.sqlite3').exists())

@@ -1,4 +1,5 @@
 """Coordinate JobSource calls. Browser driver and SQLite are opaque interfaces."""
+from job_agent.runtime_control import RuntimeControl
 from job_agent.observability import observed, report_error
 from contextlib import ExitStack
 from job_agent.browser.platform_lock import platform_lock, PlatformBusy
@@ -56,11 +57,13 @@ class DetailBudget:
 
 class Collector:
     def __init__(self, browser: Browser, sources: list[JobSource], repository, settings, *,
-                 clock=time.time, sleep=time.sleep, alert=lambda *args: None, safety=None, limiter=None, seed=None):
+                 clock=time.time, sleep=time.sleep, alert=lambda *args: None, safety=None, limiter=None, seed=None, control: RuntimeControl | None=None):
         self.browser, self.sources, self.repo, self.settings = browser, sources, repository, settings
         self.clock, self.sleep, self.alert = clock, sleep, alert
         self.repo.clock = clock
         self.random=random.Random(seed)
+        from job_agent.store import runtime_control
+        self.control = control if control is not None else runtime_control
         self._due={}
         self.safety,self.limiter=safety,limiter
 
@@ -159,7 +162,7 @@ class Collector:
 
     @observed('collection')
     def run(self):
-        from job_agent.service.automation import hold
+        hold = self.control.hold
         result = {'platforms': {}, 'failed': 0}
         if deferred := hold('collect'):
             return {**result, **deferred, 'stopped': True}
