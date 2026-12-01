@@ -63,15 +63,23 @@ def wait_update(page, text, *, selected=False):
 
 
 def synchronize(page, text, confirm=False):
+    if type(confirm) is not bool: raise ValueError('confirm must be boolean')
     current,rows=read(page)
     result={'current':current,'desired':text,'different':current!=text,'changed':False,'verified':current==text}
-    if current==text or not confirm: return result
-    if type(confirm) is not bool: raise ValueError('confirm must be boolean')
-    if not text.strip(): raise ValueError('招呼语不能为空')
     matches=[r for r in rows if r['text']==text]
+    reason=''
+    if not text.strip(): reason='empty_greeting'
+    elif len(matches)>1: reason='ambiguous_match'
+    elif not matches and len(text.encode('utf-16-le'))//2>200: reason='editor_length_exceeded'
+    plan=('blocked' if reason else 'unchanged' if current==text else 'reuse' if matches else 'create')
+    result.update(plan=plan,executable=not bool(reason),reason=reason)
+    if not confirm: return result
+    if reason:
+        raise ValueError({'empty_greeting':'招呼语不能为空',
+            'ambiguous_match':'目标招呼语未唯一命中；不重复保存',
+            'editor_length_exceeded':'智联设置编辑器上限200 UTF-16单位；拒绝截断'}[reason])
+    if current==text: return result
     if not matches:
-        if len(text.encode('utf-16-le'))//2>200:
-            raise ValueError('智联设置编辑器上限200 UTF-16单位；拒绝截断')
         page.click(ADD)
         page.fill(INPUT,text,newline='insert_text')
         if page.evaluate(EDITOR)!=text: raise ValueError('编辑器回读不一致，未保存')
