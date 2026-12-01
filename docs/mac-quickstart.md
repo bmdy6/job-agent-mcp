@@ -169,7 +169,7 @@ AI 应按本机 `ego-browser skill` 找到或创建配置的 Agent 采集空间�
 
 调用 `setup_check()` 核对 BOSS 的 `platform_sessions`，再 `check_collection(platforms=["boss"])`。前者会开临时页面检查登录；后者只检查采集配置和本地状态。
 
-确认只读采集后，调用 `start_collection(platforms=["boss"], confirm=true)`。再次用 `check_collection(platforms=["boss"])` 查看运行锁、分页进度和错误，再 `search_jobs(platforms=["boss"])` 获取精简岗位列表，检查城市与链接；对选中 ID 调 `get_job(job_id=实际ID)` 读取完整 JD。starter 的 `details_per_page: 1` 限制每页最多补一个详情（`0` 表示不访问详情），列表和详情共享三次日操作预算，额度耗尽、限频、非活跃时段可能让结果很少；不承诺固定耗时或条数。
+确认只读采集后，调用 `start_collection(platforms=["boss"], confirm=true)`。再次用 `check_collection(platforms=["boss"])` 查看运行锁、分页进度和错误，再 `search_jobs(platforms=["boss"])` 获取精简岗位列表，检查城市与链接；对选中 ID 调 `get_job(job_id=实际ID)` 读取完整 JD。starter 的 `details_per_page: 1` 限制每页最多补一个详情（`0` 表示不访问详情），新任务与积压的本轮上限见[平台首次使用流程](platforms/first-use.md)。列表和详情共享三次日操作预算，额度耗尽、限频、非活跃时段可能让结果很少；不承诺固定耗时或条数。
 
 首次选择牛客时，starter 已提供默认关闭的 `collect.platforms.nowcoder`，一个关键词、一个城市配合每日/每小时各 3 次操作及 120–240 秒间隔，支持两次搜索操作和最多一次详情。已有配置不要覆盖，合并字段前核对自己的额度；源码通用默认仍为各 2 次，详见[平台首次使用流程](platforms/first-use.md)。
 
@@ -181,7 +181,7 @@ AI 应按本机 `ego-browser skill` 找到或创建配置的 Agent 采集空间�
 
 > 先对这个岗位调用 preview_scoring，告诉我模型和预计请求数，等我确认费用后只评分这一条，不投递。
 
-本人确认付费后，AI 才调用 `start_scoring(job_ids=[实际ID], confirm=true)`；用 `scoring_runs()` 查看结果。starter 的 `scoring.max_jobs: 1` 只限制每批一个岗位；`scoring.daily_budget_calls` 和 `scoring.daily_cost` 默认均未设置，因而没有这两项评分日预算上限，多次批次仍会累计调用和费用。需要每日上限时，在已有配置节点显式设置预算，并核对模型计价和预览结果。超时、余额不足或模型不支持时保留原记录，不循环重试。分数只辅助筛选，还要核对原始 JD。
+本人确认付费后，AI 才调用 `start_scoring(job_ids=[实际ID], confirm=true)`；用 `scoring_runs()` 查看结果。starter 的 `scoring.max_jobs: 1` 只限制每批一个岗位；`scoring.daily_budget_calls` 和 `scoring.daily_cost` 默认均未设置，因而没有这两项评分日预算上限，多次批次仍会累计调用和费用。需要每日上限时，可在已有 `scoring` 节点设置 `daily_budget_calls: 1`，将评分限制为每个配置时区自然日一次模型调用；金额限制还需配置模型价格，按已返回的 usage 判断，单次调用可能跨过上限。统一和分用途配置详见[模型用量与费用预算](settings.md)，评分前请核对预览结果。超时、余额不足或模型不支持时保留原记录，不循环重试。分数只辅助筛选，还要核对原始 JD。
 
 准备 BOSS 文案时，保持 `greetings.generate.enabled: false`，让 AI 根据真实简历起草并由本人审阅，先使用固定招呼语。修改同一个 YAML 节点，不能在文件末尾再复制一个 `engine:`：
 

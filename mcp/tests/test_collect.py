@@ -513,12 +513,14 @@ class CollectionDetailLimitTest(unittest.TestCase):
         self.assertEqual([action for action, _ in source.calls], ['navigate', 'submit'])
         self.assertEqual(source.details, ['0'])
         self.assertEqual(result['platforms']['nowcoder']['details'], 1)
+        self.assertEqual(self.store.get_job(1)['jd'], 'JD正文')
         times = rates.operations('nowcoder', 'collect')
         self.assertEqual(len(times), 3)
         self.assertTrue(all(120 <= b-a <= 240.25 for a,b in zip(times,times[1:])))
         # Neither rerunning nor the new per-page cap bypasses the persisted budget.
-        Collector(self.browser, [source], self.repo, cfg, clock=lambda:self.clock[0],
-                  sleep=advance, limiter=limiter, seed=1).run()
+        deferred = Collector(self.browser, [source], self.repo, cfg, clock=lambda:self.clock[0],
+                             sleep=advance, limiter=limiter, seed=1).run()
+        self.assertEqual(deferred['platforms']['nowcoder']['error'], 'daily_limit')
         self.assertEqual(len(rates.operations('nowcoder', 'collect')), 3)
         self.assertEqual(source.details, ['0'])
 
