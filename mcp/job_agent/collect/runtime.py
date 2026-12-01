@@ -44,7 +44,7 @@ def telegram_alert(config, platform, code):
 def collect_once(platforms=None, *, dry_run=False, page_limit=None):
     if isinstance(platforms, str):
         platforms = [platforms]
-    from job_agent.service.automation import hold
+    from job_agent.store.runtime_control import hold
     if not dry_run and (deferred := hold('collect')):
         return {**deferred, 'platforms': {}, 'failed': 0, 'stopped': True}
     config = load_config()

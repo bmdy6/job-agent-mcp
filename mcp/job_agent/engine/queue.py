@@ -1,4 +1,5 @@
 """Synchronous, resumable offline queue; no MCP or browser integration in P1 skeleton."""
+from job_agent.runtime_control import RuntimeControl
 from job_agent.observability import observed, report_error
 import logging
 from contextlib import ExitStack
@@ -27,10 +28,12 @@ log = logging.getLogger(__name__)
 class DeliveryEngine:
     def __init__(self, store: DeliveryStore, settings: EngineSettings,
                  adapters: dict[str, PlatformAdapter], preflight: Preflight, spaces: TaskSpaces,
-                 *, clock: Callable[[], float] = time.time, sleep: Callable[[float], None] = time.sleep, safety=None, seed=None):
+                 *, clock: Callable[[], float] = time.time, sleep: Callable[[float], None] = time.sleep, safety=None, seed=None, control: RuntimeControl | None=None):
         self.store, self.settings, self.adapters = store, settings, adapters
         self.preflight, self.spaces, self.clock, self.sleep = preflight, spaces, clock, sleep
         self.random=random.Random(seed)
+        from job_agent.store import runtime_control
+        self.control = control if control is not None else runtime_control
         self.safety=safety
 
     def enqueue(self, jobs: Iterable[Job]) -> int:
@@ -39,7 +42,7 @@ class DeliveryEngine:
 
     @observed('delivery')
     def run(self, *, batch_token: str | None = None, should_stop: Callable[[], bool] = lambda: False) -> list[Record]:
-        from job_agent.service.automation import allowed
+        allowed = self.control.allowed
         if not allowed('delivery'):
             return self.store.records()
         original_stop = should_stop

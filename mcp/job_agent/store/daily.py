@@ -138,27 +138,12 @@ class DailyQueue:
                 exclude(p,'known_cooldown')
                 continue
             eligible.append(j)
-        old=[j for j in eligible if j['id']<=cutoff]
-        new=[j for j in eligible if j['id']>cutoff]
-        # Keep the old/new cutoff; within each cohort activity precedes experience and score.
         from job_agent.store.scoring import scores
-        native=scores(self)
-        from job_agent.engine.job_ranking import rank_jobs
-        from job_agent.engine.job_ranking import eligible_activity
-        old=[j for j in old if eligible_activity(j,settings)]
-        new=[j for j in new if eligible_activity(j,settings)]
+        from job_agent.daily_policy import select_candidates
+        chosen, counts = select_candidates(eligible, settings, cutoff=cutoff, remaining=remaining,
+                                           blocked=blocked, scores=scores(self))
         if candidate_counts is not None:
-            from collections import Counter
-            candidate_counts.update(Counter(j["platform"] for j in old+new))
-        chosen=[]
-        for group in (rank_jobs(old,settings,native),rank_jobs(new,settings,native)):
-            for j in group:
-                if j['platform'] not in blocked and (remaining[j['platform']] is None or remaining[j['platform']]>0):
-                    chosen.append(j)
-                    if remaining[j['platform']] is not None:
-                        remaining[j['platform']]-=1
-            if any(j not in chosen for j in old):
-                break
+            candidate_counts.update(counts)
         return chosen
 
     def daily_rebindable(self, row, job, config):
