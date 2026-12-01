@@ -231,7 +231,8 @@ def job_agent_home() -> Path:
     return path
 
 
-def load_config() -> Settings:
+def load_config_data(*, select=None) -> dict:
+    """Read effective YAML, with an optional consumer scope for both sources."""
     path = job_agent_home() / 'config.yaml'
     try:
         data = yaml.safe_load(path.read_text(encoding='utf-8')) if path.exists() else {}
@@ -241,6 +242,8 @@ def load_config() -> Settings:
         data = {}
     if not isinstance(data, dict):
         raise ValueError('config.yaml must be a mapping')
+    if select is not None:
+        data = select(data)
     # Optional additive settings live separately while older monitor runtimes
     # still validate config.yaml with extra='forbid'. Main config wins if upgraded.
     extension = job_agent_home() / 'daily.yaml'
@@ -250,6 +253,8 @@ def load_config() -> Settings:
         except yaml.YAMLError as exc:
             raise ValueError('Invalid daily.yaml YAML') from exc
         allowed = {'daily': None, 'engine': {'cooldown'}, 'collect': {'refresh_daily'}}
+        if isinstance(extra, dict) and select is not None:
+            extra = select(extra)
         if not isinstance(extra, dict) or extra.keys()-allowed.keys():
             raise ValueError('daily.yaml accepts only daily, engine.cooldown, collect.refresh_daily')
         for section, keys in allowed.items():
@@ -259,4 +264,8 @@ def load_config() -> Settings:
             if not isinstance(value, dict) or (keys is not None and value.keys()-keys):
                 raise ValueError('Invalid daily.yaml section')
             data[section] = {**value, **data.get(section, {})}
-    return Settings.model_validate(data)
+    return data
+
+
+def load_config() -> Settings:
+    return Settings.model_validate(load_config_data())
