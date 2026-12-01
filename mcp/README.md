@@ -5,12 +5,15 @@ Local stdio server backed by the owned SQLite, collection, scoring, delivery and
 From the repository root:
 
 ```bash
-uv sync --project mcp
-uv run --project mcp python -m job_agent.server
-PATH=$HOME/.local/bin:$PATH uv run --project mcp python -m unittest discover -s mcp/tests -t mcp -v
+uv sync --project mcp --frozen
+export JOB_AGENT_HOME="$(mktemp -d)"
+uv run --project mcp --frozen job-agent init
+uv run --project mcp --frozen job-agent doctor
 ```
 
-Configuration, tool reference and client registration: [usage](../docs/usage.md). Browser-free examples: [offline usage](../docs/offline.md).
+Start here: [English quickstart](../docs/en/quickstart.md) · [中文上手](../docs/quickstart.md).
+Configuration and tools: [reference](../docs/en/usage.md).
+Browser-free examples: [offline usage](../docs/en/offline.md).
 
 MCP exposes saved-job search and JD extraction, profile/briefing, experience and company files, application events/funnels, local resume text extraction, scoring, delivery, monitor control and notification testing. Every tool uses the audited dispatcher; private data stays under `$JOB_AGENT_HOME` (default `~/.job-agent`). Job IDs are string representations of owned SQLite row IDs.
 

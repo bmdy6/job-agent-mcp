@@ -40,7 +40,8 @@ def check(root, files):
 if __name__ == '__main__':
     root = Path(__file__).resolve().parents[2]
     files = [root/'README.md', root/'README.zh-CN.md',
-             *sorted((root/'docs/en').glob('*.md')), root/'docs/ci.md']
+             *sorted((root/'docs/en').glob('*.md')), root/'docs/ci.md',
+             root/'docs/quickstart.md', root/'docs/local-init.md', root/'mcp/README.md']
     errors = check(root, files)
     if errors:
         raise SystemExit('\n'.join(errors))
