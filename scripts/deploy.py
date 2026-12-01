@@ -179,11 +179,26 @@ def poll_healthy(state, baseline):
     if baseline is None:
         return not result.get('failed')
     rows = result.get('platforms', {})
-    statuses = [(rows.get(p) or {}).get('status') for p in baseline]
-    # platform_busy: daily holds that platform's lock, so the monitor skipped it this poll.
-    # That is not a regression, but at least one baseline platform must really poll ok.
-    return (all(platform_ok(s) or s == 'platform_busy' for s in statuses)
-            and (not statuses or any(s == 'ok' for s in statuses)))
+    current_read = False
+    for platform in baseline:
+        row = rows.get(platform) or {}
+        status = row.get('status')
+        if status == 'ok':
+            current_read = True
+        elif platform_ok(status) or status == 'platform_busy':
+            continue
+        elif status == 'not_due' and row.get('consecutive_failures') == 0:
+            # Independent polling intervals can put successful reads in different ticks.
+            # Only accept a carried receipt bounded by this process and its latest tick.
+            started = state.get('started_at')
+            success = row.get('last_success_at')
+            polled = state.get('last_poll_at')
+            if all(isinstance(v, (int, float)) for v in (started, success, polled)) and started <= success <= polled:
+                continue
+            return False
+        else:
+            return False
+    return not baseline or current_read
 
 
 class Launchd:
