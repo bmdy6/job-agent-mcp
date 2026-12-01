@@ -144,4 +144,4 @@ uv run --project mcp python scripts/deploy.py --revision origin/main --wait-idle
 
 `--wait-idle` 是有上限的只读 daily.lock 等待，不创建锁、不发信号。它是部署前的辅助等待，随后仍按原事务获取全部必要锁；等待结束与正式取锁之间若出现新的任务，部署按原有行为拒绝并恢复服务状态。配置管理和目录盘点见 [settings.md](settings.md)。独立 heartbeat 安装器仅管理附加心跳服务，不构建或切换运行快照。
 
-活跃时段外的定时进程会等待，不持有 daily.lock，也不覆盖上次业务运行记录，进入时段后恢复正常锁归属；部署后的正常性须结合内核 flock 与实际业务状态核验。
+定时进程在活动时段外等待时保留上次业务记录，进入时段准备开展业务时才取得 `daily.lock`，部署后可结合内核文件锁和最近一次业务记录核对进程状态。
