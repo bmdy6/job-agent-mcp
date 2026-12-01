@@ -113,27 +113,14 @@ def register_tools(mcp):
         return application_funnel(events(), all_jobs(), group_by)
 
     @mcp.tool(annotations=READ)
-    def setup_check() -> dict[str, Any]:
-        """Check owned config, database, resume, experiences and configured Ego sessions."""
-        checks = {}
-        try:
-            load_config()
-            checks['config'] = {'ok': (job_agent_home()/'config.yaml').is_file()}
-        except (ValueError, OSError) as exc:
-            checks['config'] = {'ok': False, 'reason': type(exc).__name__}
-        else:
-            checks.update(own.setup_checks())
-        try:
-            checks['experience'] = {'ok': bool(data.experience_list()), 'required': False}
-        except (ValueError, OSError) as exc:
-            checks['experience'] = {'ok': False, 'required': False, 'reason': type(exc).__name__}
-        for check in checks.values():
-            check.setdefault('required', True)
-            check.setdefault('status', 'not_checked' if check.get('verified') is False else
-                             'passed' if check['ok'] else 'failed')
-        missing = [key for key, check in checks.items() if check['required'] and not check['ok']]
-        from job_agent.service.deployment import status as deployment_status
-        return {'ok': not missing, 'missing': missing, 'checks': checks, 'deployment': deployment_status()}
+    def setup_check(live_probe: bool = False, platforms: list[str] | None = None) -> dict[str, Any]:
+        """Check local readiness by capability. No browser/network by default.
+
+        Only explicit live_probe=true with named platforms opens temporary login-check
+        pages. Login, CAPTCHA and risk controls require the account owner's action.
+        """
+        from job_agent.service.onboarding import doctor
+        return doctor(live_probe=live_probe, platforms=platforms)
 
     @mcp.tool(annotations=READ)
     def resume_import(path: str) -> dict[str, Any]:

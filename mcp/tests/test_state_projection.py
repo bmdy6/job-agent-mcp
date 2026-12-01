@@ -84,10 +84,10 @@ for name,data in {'monitor-state.json':diag,'monitor-runtime.json':dict(state='r
             checks['ego'].update(executable=sys.executable,required=True)
             checks['ego_spaces'].update(required=False,status='not_checked',
                 reason='本检查不验证投递/监听空间所有权，需相应引擎预检确认；登录预检使用采集空间')
-            checks['monitor_diagnostics'].update(required=False,status='passed',verified=True)
+            checks['monitor_diagnostics'].update(required=False,status='passed',verified=True,deployment=None)
             checks['platform_limits']['required'] = False
-            checks['platform_sessions'].update(required=True,status='passed')
-            checks['platform_sessions']['platforms']['boss'].update(required=True,status='passed',verified=True)
+            checks['platform_sessions'].update(ok=False,required=True,status='not_checked',verified=False)
+            checks['platform_sessions']['platforms']['boss'] = dict(platform='boss',ok=False,required=True,status='not_checked',verified=False,reason='live_probe_required')
             # Dashboard additions are intentional; retain exact old data comparison
             # and compare the stable metric contract across the new HTML layout.
             for key in ('ops', 'roles', 'selection', 'reply_details'):

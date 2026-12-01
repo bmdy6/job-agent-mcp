@@ -1,5 +1,8 @@
 """Public onboarding diagnostics use fake browser/session and isolated data only."""
 import os
+import json
+import subprocess
+import sys
 from pathlib import Path
 import tempfile
 import unittest
@@ -28,7 +31,11 @@ class DiagnosticTests(unittest.IsolatedAsyncioTestCase):
              patch('job_agent.platforms.session.check_session', return_value=SessionResult('maimai', False, 'login_required')) as session, \
              patch('job_agent.service.scoring.setup_checks', return_value={'resume': {'ok': True}}):
             browser.return_value.executable = '/bin/sh'
-            result = read_tools.setup_checks()
+            from job_agent.config import load_config
+            cfg = load_config()
+            selected = [p for p, opts in cfg.engine.platforms.items() if opts.enabled or (p in cfg.collect.platforms and cfg.collect.platforms[p].enabled)]
+            selected = list(dict.fromkeys(selected + (cfg.engine.monitor.platforms if 'monitor' in cfg.engine.model_fields_set else [])))
+            result = read_tools.setup_checks(live_probe=True, platforms=selected) if selected else read_tools.setup_checks()
         return result, session
 
     def test_anonymous_collection_does_not_require_maimai_app_login(self):
@@ -175,3 +182,111 @@ class DiagnosticTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn('登录状态未知', text)
                 deliver.assert_not_called()
                 space.assert_called_once()
+
+
+class LocalInitTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix='local init ')
+        self.addCleanup(self.tmp.cleanup)
+        self.home = Path(self.tmp.name)/'data space'
+        env = patch.dict(os.environ, JOB_AGENT_HOME=str(self.home))
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_cli_init_and_doctor_exit_success_when_local_query_is_ready(self):
+        for command in ('init', 'doctor'):
+            proc = subprocess.run([sys.executable, '-m', 'job_agent.cli', command],
+                                  capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            result = json.loads(proc.stdout)
+            self.assertTrue(result.get('doctor', result)['capabilities']['local_query']['ready'])
+
+    def test_init_query_and_repeat_preserve_all_existing_files(self):
+        from job_agent.service.onboarding import initialize
+        result = initialize()
+        self.assertTrue(result['created'])
+        self.assertEqual(read_tools.search_jobs()['total'], 0)
+        (self.home/'daily.env.json').write_text('{}')
+        before = {p.name: p.read_bytes() for p in self.home.iterdir() if p.is_file()}
+        self.assertFalse(initialize()['created'])
+        self.assertEqual(before, {p.name: p.read_bytes() for p in self.home.iterdir() if p.is_file()})
+        self.assertTrue(result['doctor']['capabilities']['local_query']['ready'])
+
+    def test_existing_bad_config_or_partial_directory_is_untouched(self):
+        from job_agent.service.onboarding import initialize
+        self.home.mkdir()
+        path = self.home/'config.yaml'
+        path.write_text('bad: [')
+        result = initialize()
+        self.assertFalse(result['created'])
+        self.assertFalse(result['doctor']['ok'])
+        self.assertEqual(path.read_text(), 'bad: [')
+        self.assertEqual(list(self.home.iterdir()), [path])
+
+    def test_generated_client_launchers_work_with_spaces_without_keys(self):
+        from job_agent.service.onboarding import initialize
+        initialize()
+        clients = json.loads((self.home/'mcp-clients.json').read_text())
+        for client in ('codex', 'claude'):
+            server = clients[client]
+            self.assertTrue(Path(server['command']).is_absolute())
+            self.assertTrue(Path(server['args'][0]).is_absolute())
+            self.assertNotIn('api_key', json.dumps(server).lower())
+            proc = subprocess.run([server['command'], *server['args'], '--check'],
+                                  cwd=self.tmp.name, capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertTrue(json.loads(proc.stdout)['capabilities']['local_query']['ready'])
+
+    def test_bad_private_permissions_are_explicit_without_secret_output(self):
+        from job_agent.service.onboarding import initialize, doctor
+        initialize()
+        path = self.home/'daily.env.json'
+        path.write_text('{"API_KEY":"never-print-this"}')
+        path.chmod(0o644)
+        result = doctor()
+        self.assertFalse(result['checks']['private_environment']['ok'])
+        self.assertIn('chmod 600', result['checks']['private_environment']['reason'])
+        self.assertNotIn('never-print-this', json.dumps(result))
+
+    def test_default_doctor_is_local_and_capabilities_are_independent(self):
+        from job_agent.service.onboarding import initialize, doctor
+        initialize()
+        from job_agent.service.onboarding import STARTER
+        (self.home/'config.yaml').write_text(STARTER+'collect: {platforms: {boss: {enabled: true}}}\n')
+        with patch('subprocess.run', side_effect=AssertionError('no process')), \
+             patch('socket.socket', side_effect=AssertionError('no network')), \
+             patch('job_agent.platforms.session.check_session') as session:
+            result = doctor()
+        session.assert_not_called()
+        self.assertTrue(result['capabilities']['local_query']['ready'])
+        collect = result['capabilities']['collection']
+        self.assertFalse(collect['ready'])
+        self.assertNotIn('resume', collect['missing'])
+        self.assertNotIn('experience', collect['missing'])
+        self.assertFalse(result['checks']['ego_spaces']['required'])
+
+    def test_monitor_diagnostic_retains_background_identity_and_time(self):
+        from job_agent.service.onboarding import initialize, doctor
+        initialize()
+        background = {'deployment': {'commit': 'background-build'}, 'last_poll_at': 123}
+        with patch('job_agent.store.state.read_run', return_value=background):
+            result = doctor()
+        monitor = result['checks']['monitor_diagnostics']
+        self.assertEqual(monitor['deployment'], background['deployment'])
+        self.assertEqual(monitor['last_poll_at'], 123)
+
+    def test_live_probe_requires_explicit_platforms_and_only_checks_them(self):
+        from job_agent.service.onboarding import initialize, doctor
+        from job_agent.platforms.session import SessionResult
+        initialize()
+        with self.assertRaises(ValueError):
+            doctor(live_probe=True)
+        with patch('job_agent.browser.ego.EgoBrowser') as browser, \
+             patch('shutil.which', return_value='/bin/sh'), \
+             patch('job_agent.platforms.session.check_session', return_value=SessionResult('boss', False, 'login_required')) as session:
+            browser.return_value.executable = '/bin/sh'
+            result = doctor(live_probe=True, platforms=['boss'])
+        self.assertEqual(session.call_args.args[1], 'boss')
+        session.assert_called_once()
+        self.assertEqual(result['probe_platforms'], ['boss'])
+        self.assertIn('本人', result['checks']['platform_sessions']['next_step'])
