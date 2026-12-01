@@ -1,11 +1,15 @@
 """Unknown receipts do not turn provisional monitoring into positive facts."""
+from itertools import count
 import unittest
 
 from job_agent.store.monitoring import eligible_job_ids
 
 
+EVENT_IDS = count(1)
+
+
 def event(status, reason, *, batch='attempt', job=1):
-    return dict(job_id=job, batch_id=batch, status=status, reason_code=reason)
+    return dict(id=next(EVENT_IDS), job_id=job, batch_id=batch, status=status, reason_code=reason, kind='attempt')
 
 
 class ProvisionalEligibilityTests(unittest.TestCase):

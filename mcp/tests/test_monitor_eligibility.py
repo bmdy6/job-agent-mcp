@@ -1,4 +1,5 @@
 """Reply eligibility uses immutable attempts, never success counters or queue state."""
+import json
 import os
 import tempfile
 import unittest
@@ -60,6 +61,39 @@ class EligibilityTests(unittest.TestCase):
             store.record_delivery(jid, status='unverified', reason_code='interrupted')
             store.record_delivery(jid, status='skipped', reason_code='not_started')
             self.assertIn(jid, sent_jobs(store))
+
+    def test_imported_interruption_without_attempt_provenance_is_ineligible(self):
+        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, JOB_AGENT_HOME=home), Store() as store:
+            jid = store.upsert_job(platform='boss', platform_job_id='job')
+            store.record_delivery(jid, status='unverified', reason_code='interrupted', kind='legacy_event')
+            self.assertNotIn(jid, sent_jobs(store))
+
+    def test_exact_negative_audit_cancels_only_its_provisional_attempt(self):
+        cases = (
+            ('readonly_retry', 'pending', 'readonly_not_applied', 'not_applied'),
+            ('reconcile', 'failed', 'not_sent', 'not_sent'),
+        )
+        for kind, status, reason, outcome in cases:
+            for earlier in (None, 'sent', 'unknown'):
+                for linked in (True, False):
+                    with self.subTest(kind=kind, earlier=earlier, linked=linked), tempfile.TemporaryDirectory() as home, \
+                            patch.dict(os.environ, JOB_AGENT_HOME=home), SQLiteDeliveryStore(home + '/jobs.sqlite3') as store:
+                        jid = store.upsert_job(platform='boss', platform_job_id='job')
+                        job = Job('boss', 'job', 'https://example.invalid/job')
+                        if earlier:
+                            prior = store.create_batch([job], {'boss': 'hello'}, '', {})
+                            store.record_delivery(jid, status='sent' if earlier == 'sent' else 'unverified',
+                                                  reason_code='' if earlier == 'sent' else 'interrupted', batch_id=prior)
+                        batch = store.create_batch([job], {'boss': 'hello'}, '', {})
+                        store.record_delivery(jid, status='unverified', reason_code='interrupted', batch_id=batch)
+                        target = store.record_delivery(jid, status='unverified', reason_code='receipt_unknown', batch_id=batch)
+                        evidence = {'job_id': jid, 'status': outcome, 'latest_delivery_id': target if linked else -1}
+                        detail = {'reconciliation': evidence} if kind == 'reconcile' else evidence
+                        store.record_delivery(jid, status=status, reason_code=reason, kind=kind,
+                                              error_detail=json.dumps(detail))
+                        before = store.list_deliveries()
+                        self.assertEqual(jid in sent_jobs(store), bool(earlier) or not linked)
+                        self.assertEqual(store.list_deliveries(), before)
 
 
 class SourceLoopTests(unittest.TestCase):

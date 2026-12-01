@@ -44,9 +44,11 @@ Monitor ingestion and notification filtering share `Store.list_monitor_jobs()`.
 Existing sources retain their exact site job identities. The read-only view uses
 append-only delivery history: `sent`, `already_applied`, and both
 `application_confirmed_*_unknown` receipts preserve positive application facts.
-An unresolved `unverified/interrupted` write-before-effect marker also permits
-listening. An explicit `not_started` cancels only that batch's provisional marker; missing
-legacy batch IDs cannot prove two events belong to the same attempt.
+An unresolved `unverified/interrupted` write-before-effect marker from an
+actual attempt also permits listening. A legacy import without attempt provenance
+does not establish that boundary. An explicit `not_started` or a verified negative
+audit linked to an exact delivery row cancels only that batch's provisional marker.
+Missing batch IDs cannot prove two events belong to the same attempt.
 Later failed attempts cannot erase earlier positive facts. A preflight failure or
 standalone `receipt_unknown` does not establish a possible external effect.
 
