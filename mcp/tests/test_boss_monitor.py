@@ -2,7 +2,7 @@
 import json
 import subprocess
 import unittest
-from job_agent.browser.base import FakePage, FakeSpace, PageTimeout
+from job_agent.browser.base import BrowserError, FakePage, FakeSpace, PageTimeout
 from job_agent.platforms.boss import pages
 from job_agent.platforms.boss.replies import ReplySource
 
@@ -62,6 +62,77 @@ global.innerWidth=800;global.innerHeight=600;
 global.document={querySelectorAll:()=>[row],elementFromPoint:()=>target};'''
         result=self.run_js(setup,pages.select_session({'encryptJobId':'job','uniqueId':'session'}))
         self.assertEqual(result['y'],100)
+
+
+class MonitorGestureTests(unittest.TestCase):
+    """Run the monitor's fallback projection through the shipped input driver."""
+
+    def fetch(self, *, late_move=False, obscured=False):
+        from job_agent.browser.ego import _SCRIPT
+        from job_agent.config.input import InputSettings
+        page = MonitorSourceTests().page([
+            {'encryptJobId': 'job', 'uniqueId': 'session', 'lastMsgId': '123'}])
+        self.gestures = []
+
+        def click(projection):
+            page.actions.append(('click_projected', projection))
+            setup = r'''
+const actions=[];let tick=0,moved=false;
+globalThis.setTimeout=fn=>{tick++;queueMicrotask(fn)};
+globalThis.innerWidth=800;globalThis.innerHeight=600;
+const target={contains:()=>false,getBoundingClientRect:()=>{
+ const y=LATE&&moved?300:tick<2?100:120;
+ return {x:10,y,right:200,bottom:y+50,width:190,height:50};
+}};
+const row={__vue__:{$props:{source:{encryptJobId:'job',uniqueId:'session'}}},querySelector:()=>target};
+globalThis.document={querySelectorAll:()=>[row],elementFromPoint:()=>OBSCURED?{}:target};
+const request={op:'page',space_id:1,label:'p2',anchor:'p1',method:'click_projected',
+ args:[PROJECTION],previous:[10,20],seed:42,input:CONFIG};
+const page={evaluate:async(js,arg)=>typeof js==='string'?(0,eval)('('+js+')')():
+ typeof arg==='object'?true:false,
+ mouse:{move:async()=>{moved=true;tick=Math.max(2,tick);actions.push('move')},
+ down:async()=>actions.push('down'),up:async()=>actions.push('up')}};
+globalThis.listTaskSpaces=async()=>[{id:1,ownership:'agent'}];
+globalThis.taskSpace=async()=>({ownership:'agent',tabs:async()=>[{label:'p2',openedBy:'agent'}],page:()=>page});
+'''.replace('PROJECTION', json.dumps(projection)).replace(
+                'CONFIG', json.dumps(InputSettings(long_pause_probability=0).model_dump())).replace(
+                'LATE', json.dumps(late_move)).replace('OBSCURED', json.dumps(obscured))
+            output = subprocess.check_output(['node', '--input-type=module'],
+                input=setup + _SCRIPT + '\nconsole.log("ACTIONS"+JSON.stringify(actions));',
+                text=True, timeout=5)
+            payload = json.loads(next(line.removeprefix('__JOB_AGENT_RESULT__')
+                for line in output.splitlines() if line.startswith('__JOB_AGENT_RESULT__')))
+            actions = json.loads(next(line.removeprefix('ACTIONS')
+                for line in output.splitlines() if line.startswith('ACTIONS')))
+            self.gestures.append((payload, actions))
+            if not payload['ok']:
+                raise BrowserError('Synthetic projection failed before mouse down')
+
+        page.click_projected = click
+        return ReplySource().fetch(FakeSpace('test', pages=[page])), page
+
+    def test_fallback_waits_for_layout_to_settle_before_single_click(self):
+        events, page = self.fetch()
+        self.assertEqual(len(events), 1)
+        self.assertEqual(len(self.gestures), 1)
+        self.assertEqual([a for a in self.gestures[0][1] if a in ('down', 'up')], ['down', 'up'])
+        self.assertTrue(page.closed)
+
+    def test_late_layout_change_still_aborts_without_click_or_replay(self):
+        with self.assertRaises(BrowserError):
+            self.fetch(late_move=True)
+        self.assertEqual(len(self.gestures), 1)
+        payload, actions = self.gestures[0]
+        self.assertEqual(payload['step'], 'target_recheck')
+        self.assertNotIn('down', actions)
+
+    def test_obscured_row_never_dispatches_pointer_input(self):
+        with self.assertRaises(BrowserError):
+            self.fetch(obscured=True)
+        self.assertEqual(len(self.gestures), 1)
+        payload, actions = self.gestures[0]
+        self.assertEqual(payload['step'], 'target_geometry')
+        self.assertEqual(actions, [])
 
 class MonitorPipelineTests(unittest.TestCase):
     def test_parsed_reply_uses_monitor_rate_and_notification_dedup(self):
