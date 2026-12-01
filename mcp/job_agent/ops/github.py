@@ -65,7 +65,13 @@ class GitHub:
             'title':f"[auto-ops] {finding['platform']}: {finding['reason_code']}",
             'body':body,'labels':['auto-ops']+({'codex-deep':['needs-deep'],'user':['needs-user']}.get(finding.get('owner'),[]))})
 
-    def incident_labels(self,number,owner):
+    def incident_labels(self,number,owner,*,known_labels=None):
+        owner_labels={'codex-deep':['needs-deep'],'user':['needs-user']}.get(owner,[])
+        if isinstance(known_labels,list) and all(isinstance(v,dict) and isinstance(v.get('name'),str) for v in known_labels):
+            names=[v['name'] for v in known_labels]
+            expected=set(names)-{'needs-deep','needs-user','needs-claude'} | {'auto-ops',*owner_labels}
+            if set(names)==expected:
+                return  # The authenticated Issue listing already proves this is a no-op.
         self.ensure_labels()
         labels=self.api(f'issues/{number}/labels')
         keep=[v['name'] for v in labels if v['name'] not in ('needs-deep','needs-user','needs-claude')]

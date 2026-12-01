@@ -383,7 +383,7 @@ class OpsTests(unittest.TestCase):
         gh.close_issue.assert_called_once_with(10)
         self.config.ops.repository='Owner/Repo'
         self.assertTrue(c.issue_verified(findings[3]['fingerprint'],verified))
-        gh.incident_labels.assert_called_once_with(10,'auto-ops')
+        gh.incident_labels.assert_called_once_with(10,'auto-ops',known_labels=gh.issues.return_value[-1].get('labels'))
         gh.reopen_issue.assert_not_called()
         gh.create_issue.assert_not_called()
         gh.pr.assert_not_called()
