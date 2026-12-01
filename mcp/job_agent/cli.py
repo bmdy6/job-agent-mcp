@@ -111,7 +111,12 @@ def main(argv=None):
     commands.add_argument('--json', action='store_true')
     from job_agent.ops.cli import add_parser
     add_parser(sub)
+    from job_agent.privacy import add_parser as add_privacy_parser
+    add_privacy_parser(sub)
     args = parser.parse_args(argv)
+    if args.command == 'privacy':
+        from job_agent.privacy import run
+        return run(args)
     if args.command in {'init', 'doctor'}:
         from job_agent.service.onboarding import initialize, doctor
         try:
