@@ -52,3 +52,27 @@ with patch('job_agent.ops.cli.run', side_effect=lambda _: github.close_issue(167
             log = (home / 'logs' / 'ops-launcher.log').read_text()
             self.assertIn('ops launcher failed error_type=ParserError', log)
             self.assertNotIn('PRIVATE-PARSE-CONTENT', log)
+
+
+    def test_scheduled_local_failure_records_code_frames_without_private_text(self):
+        script = """
+from unittest.mock import patch
+from job_agent.cli import main
+from job_agent.config import Settings
+from job_agent.ops.controller import poll
+with patch('job_agent.ops.cli.run', side_effect=lambda _: poll(None, Settings(), None, 0)), \
+     patch('job_agent.ops.controller._poll', side_effect=RuntimeError('PRIVATE-RESPONSE')):
+    raise SystemExit(main(['ops', 'poll']))
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            result = subprocess.run([sys.executable, '-c', script],
+                                    capture_output=True, text=True, timeout=5,
+                                    env={**os.environ, 'JOB_AGENT_HOME': tmp, 'JOB_AGENT_OPS_SCHEDULED': '1'})
+            self.assertEqual(result.returncode, 1)
+            log = (Path(tmp) / 'logs' / 'ops.log').read_text()
+            self.assertIn('error_type=RuntimeError', log)
+            self.assertRegex(log, r'frames=.*job_agent/ops/controller.py:[0-9]+')
+            self.assertNotIn('PRIVATE-RESPONSE', log)
+            self.assertNotIn(str(ROOT), log)
+            self.assertNotIn(tmp, log)
+            self.assertEqual((result.stdout, result.stderr), ('', ''))
