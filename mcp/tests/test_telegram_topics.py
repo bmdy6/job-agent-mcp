@@ -136,6 +136,12 @@ class TelegramTopicsTests(unittest.TestCase):
         self.assertEqual(row['status'], 'sent')
         self.assertEqual(entry_topic(row), 'reply')
         self.assertIn('你好', row['body'])
+        self.assertEqual(row['error'], 'telegram_topic_suppressed')
+        self.assertEqual(row['attempts'], 0)
+        self.config.notify.telegram_topics = ['reply']
+        with patch('job_agent.notify._attempts') as transport:
+            self.assertEqual(poll_replies(self.store, self.config)['skipped'], 1)
+            transport.assert_not_called()
 
     def test_daily_producers_and_retry_drain_route_topics(self):
         from job_agent.service.daily import send_summary, queue_summary

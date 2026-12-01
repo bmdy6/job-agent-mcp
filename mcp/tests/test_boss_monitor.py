@@ -73,7 +73,7 @@ class MonitorPipelineTests(unittest.TestCase):
         from job_agent.monitor import Monitor
         from job_agent.store import Store
         import time
-        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, JOB_AGENT_HOME=home), \
+        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, JOB_AGENT_HOME=home, JOB_AGENT_TG_BOT_TOKEN='offline-fixture'), \
                 patch('job_agent.notify.send_one', return_value={'success':True}) as send, \
                 patch('job_agent.config.monitor.in_hours', return_value=True):
             with Store() as store:

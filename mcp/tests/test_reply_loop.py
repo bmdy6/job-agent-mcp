@@ -17,7 +17,7 @@ import test_boss_monitor as boss_tests
 
 class ReplyLoop(unittest.TestCase):
     def test_cycle(self):
-        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, JOB_AGENT_HOME=home), patch('job_agent.notify.send_one', return_value={'success':True}) as send:
+        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, JOB_AGENT_HOME=home, JOB_AGENT_TG_BOT_TOKEN='offline-fixture'), patch('job_agent.config.monitor.in_hours', return_value=True), patch('job_agent.notify.send_one', return_value={'success':True}) as send:
             with Store() as store:
                 jid=store.upsert_job(platform='boss',platform_job_id='job',company='Synthetic',title='Role')
                 store.record_delivery(jid,status='sent')

@@ -11,6 +11,19 @@ class Notifications:
             (kind,key,channel,title,text,url,status,delivery_id,now(),encode({'topic':topic or classify(kind,title,text)})))
         return self.connection.execute('SELECT id FROM notifications WHERE dedupe_key=?', (key,)).fetchone()[0]
 
+    def notification_receipt(self, ident, metadata):
+        """Merge notification metadata without changing delivery status/attempts."""
+        import json
+        row = self.connection.execute('SELECT receipt FROM notifications WHERE id=?', (ident,)).fetchone()
+        try:
+            receipt = json.loads(row[0])
+            if not isinstance(receipt, dict):
+                receipt = {}
+        except (ValueError, TypeError):
+            receipt = {}
+        receipt.update(metadata)
+        self.connection.execute('UPDATE notifications SET receipt=? WHERE id=?', (encode(receipt), ident))
+
     def alert_receipts(self):
         import json
         legacy, current = {}, {}

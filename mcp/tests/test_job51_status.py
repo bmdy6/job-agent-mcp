@@ -91,7 +91,7 @@ class StatusTests(unittest.TestCase):
         self.assertIn('不匹配',events[0].body)
 
     def test_notification_dedup_restart_and_unknown_job(self):
-        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ,JOB_AGENT_HOME=home), \
+        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ,JOB_AGENT_HOME=home, JOB_AGENT_TG_BOT_TOKEN='offline-fixture'), \
                 patch('job_agent.notify.send_one',return_value={'success':True}) as sender:
             store=Store();self.addCleanup(store.close)
             job=store.upsert_job(platform='51job',platform_job_id='900001',company='示例公司',title='示例岗位')

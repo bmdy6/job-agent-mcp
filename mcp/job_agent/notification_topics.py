@@ -31,8 +31,8 @@ def allowed(settings, channel, topic):
     return channel.type != 'telegram' or topic in settings.telegram_topics
 
 
-def suppress(store, entry, settings, channel):
+def suppress(store, entry, settings, channel, *, topic=None):
     """Terminal local receipt, not a failed or retryable transport attempt."""
-    if allowed(settings, channel, entry_topic(entry)): return False
+    if allowed(settings, channel, topic or entry_topic(entry)): return False
     store.connection.execute("UPDATE notifications SET status='sent',error='telegram_topic_suppressed',next_retry_at=NULL WHERE id=? AND status<>'sent'", (entry['id'],))
     return True

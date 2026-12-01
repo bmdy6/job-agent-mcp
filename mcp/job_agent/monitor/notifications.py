@@ -1,15 +1,21 @@
 """Persist per-channel, per-chunk receipts in the owned notification outbox."""
 import json
+import logging
 import time
+from functools import cache
 from datetime import datetime, timezone
 import job_agent.notify as notify
+from job_agent.notification_topics import allowed, suppress
 from job_agent.monitor.repository import sent_jobs
 from job_agent.monitor.receipts import digest
+from job_agent.monitor.notification_groups import prepare_group, GroupError
+
+log = logging.getLogger(__name__)
 
 
 def poll_replies(store, config, *, wait_for_classification=False):
     result = {'sent': 0, 'failed': 0, 'skipped': 0, 'suppressed': 0}
-    channels = {name: c for name, c in config.notify.channels.items() if c.enabled and c.type == 'telegram'}
+    channels = {name: c for name, c in config.notify.channels.items() if c.enabled}
     if not config.notify.enabled or not channels:
         return result
     from job_agent.store.notifications import notification_sender
@@ -61,8 +67,14 @@ def poll_replies(store, config, *, wait_for_classification=False):
                 result['suppressed'] += 1
                 continue
             key = 'reply:' + digest(*identity)
+            def existing_group(name):
+                prefix, suffix = 'reply:' + key + ':', ':' + name
+                return [entry for entry in store.notifications(channel=name)
+                        if entry['kind'] == 'reply' and entry['dedupe_key'].startswith(prefix)
+                        and entry['dedupe_key'].endswith(suffix)]
+            existing = {name: existing_group(name) for name in channels}
             body = reply['body']
-            if not is_status:
+            if not is_status and any(not entries for entries in existing.values()):
                 from job_agent.service.draft_reply import suggest
                 draft = suggest(store,reply,config,job=job,category=category)
                 if draft:
@@ -91,30 +103,50 @@ def poll_replies(store, config, *, wait_for_classification=False):
                 text_prefix += '\n'
             else:
                 text_prefix += ('需本人决定是否接受。\n' if invitation else '') + '\nHR 回复：\n'
-            overhead = title[:100] + '\n\n' + text_prefix + ('\n\n' + link if link else '')
-            budget = 4096 - len(overhead.encode('utf-16-le')) // 2
-            chunks, chunk, units = [], [], 0
-            for character in body:
-                size = 2 if ord(character) > 0xffff else 1
-                if units + size > 1400:
-                    chunks.append(''.join(chunk))
-                    chunk, units = [], 0
-                chunk.append(character)
-                units += size
-            chunks.append(''.join(chunk))
-            for index, chunk in enumerate(chunks):
-                if len(chunk.encode('utf-16-le')) // 2 > budget:
-                    result['failed'] += 1
+            for name, settings in channels.items():
+                # Fingerprint and transmit using the same destination, even if the
+                # environment or the secrets file rotates between network attempts.
+                channel = settings.model_copy()
+                resolve_secret = cache(notify.secret)
+                prefix, suffix = 'reply:' + key + ':', ':' + name
+                prior = existing[name]
+                if not allowed(config.notify, channel, 'reply'):
+                    # A filtered reply is terminal locally and needs no destination credentials.
+                    with store.transaction():
+                        if not prior:
+                            ident = store.enqueue_notification(prefix + '0' + suffix, name, title,
+                                text_prefix + body, link or None, kind='reply', topic='reply')
+                            prior = [{'id': ident}]
+                        for entry in prior:
+                            suppress(store, entry, config.notify, channel, topic='reply')
+                    result['suppressed'] += 1
                     continue
-                part = key + ':' + str(index)
-                for name, channel in channels.items():
-                    receipt_key = 'reply:'+part+':'+name
-                    if store.notification_sent(receipt_key):
+                if (prior and all(entry['status'] == 'sent' for entry in prior)
+                        and any(entry['error'] == 'telegram_topic_suppressed' for entry in prior)):
+                    result['skipped'] += len(prior)
+                    continue
+                try:
+                    entries = prepare_group(store, existing[name], prefix=prefix, suffix=suffix,
+                        name=name, channel=channel, resolve_secret=resolve_secret, title=title, text_prefix=text_prefix,
+                        body=body, url=link or None, reply=reply, is_status=is_status)
+                except GroupError as error:
+                    result['failed'] += 1
+                    anchor = next((entry['id'] for entry in existing[name]
+                                   if entry['dedupe_key'] == prefix + '0' + suffix),
+                                  existing[name][0]['id'] if existing[name] else None)
+                    if anchor is not None:
+                        store.notification_receipt(anchor, {'reply_group_error': error.reason})
+                    log.warning('reply notification group failed channel=%s notification_id=%s reason=%s action=manual_review_required',
+                                name, anchor, error.reason)
+                    continue
+                for entry in entries:
+                    if entry['status'] == 'sent':
                         result['skipped'] += 1
                         continue
-                    ident = store.enqueue_notification(receipt_key, name, title, text_prefix+chunk, link or None, kind='reply', topic='reply')
-                    outcome = notify.send_one(channel, title, text_prefix + chunk, link or None, durable=False, topic='reply', notify_settings=config.notify)
-                    store.notification_result(ident, outcome['success'], outcome.get('error_code',''))
+                    outcome = notify.send_one(channel, entry['title'], entry['body'], entry['url'],
+                                              durable=False, resolve_secret=resolve_secret,
+                                              topic='reply', notify_settings=config.notify)
+                    store.notification_result(entry['id'], outcome['success'], outcome.get('error_code',''))
                     if not outcome['success']:
                         result['failed'] += 1
                         continue
