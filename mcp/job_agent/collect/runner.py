@@ -202,6 +202,7 @@ class Collector:
                     pauses = self.repo.store.paused_platforms()
                     if name in pauses:
                         stats['error']=pause_status(pauses[name])
+                        stats['pause_origin']='persisted_before_collection'
                         result['failed']+=1
                         continue
                     budget=self.settings.timeout_seconds(name)
