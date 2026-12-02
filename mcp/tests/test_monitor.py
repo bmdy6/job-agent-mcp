@@ -111,6 +111,19 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(self.store.paused_platforms(),pauses)
         self.sender.assert_not_called()
 
+    def test_deep_pause_keeps_legacy_health_status_with_safe_reason(self):
+        for reason, projected in [('ops_deep_suspended','ops_deep_suspended'),
+                                  ('login_required','login_paused'), ('private arbitrary','platform_paused')]:
+            with self.subTest(reason=reason):
+                self.store.pause_platform('liepin',reason)
+                source=Source('liepin')
+                with patch.object(self.browser,'space',side_effect=AssertionError('no access')):
+                    row=self.monitor([source]).poll_once()['platforms']['liepin']
+                self.assertEqual(row['status'],'platform_paused')
+                self.assertEqual(row['pause_reason'],projected)
+                self.assertEqual(source.calls,[])
+                self.assertEqual(self.store.paused_platforms()['liepin'],reason)
+
     def test_all_paused_never_opens_browser_space(self):
         self.store.pause_platform('liepin')
         self.store.pause_platform('51job')
