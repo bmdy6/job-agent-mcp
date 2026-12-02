@@ -28,6 +28,7 @@ class Reason(str, Enum):
     NONE = ''  # No failure/defer reason.
     DISABLED = 'disabled'  # Platform disabled; keep pending.
     DAILY_LIMIT = 'daily_limit'  # Daily attempt budget exhausted; keep pending.
+    TITLE_EXCLUDED = 'title_excluded'  # Configured title policy; no effect attempted.
     COOLDOWN = 'cooldown'
     JOB_UNAVAILABLE = 'job_unavailable'
     JOB_CLOSED = 'job_closed'

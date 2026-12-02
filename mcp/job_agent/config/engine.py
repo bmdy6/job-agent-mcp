@@ -1,6 +1,7 @@
 """Configuration for the owned delivery engine."""
+import re
 from typing import Literal
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from job_agent.engine.models import Platform, PLATFORMS
 from job_agent.config.monitor import MonitorSettings
 from job_agent.config.cooldown import CooldownSettings
@@ -68,6 +69,8 @@ class EngineSettings(BaseModel):
     company_exclude: list[str] = Field(default_factory=list)
     # Same rule for job titles, e.g. 实习 / intern.
     title_exclude: list[str] = Field(default_factory=list)
+    # Optional regex search on NFKC titles with collapsed whitespace; no default policy.
+    title_exclude_patterns: list[str] = Field(default_factory=list)
     # Same rule for the JD body, e.g. 外包 / 驻场 / 人力外派. Phrases in jd_exclude_ignore
     # (e.g. 非外包) are removed first so a JD that denies the term is not excluded.
     jd_exclude: list[str] = Field(default_factory=list)
@@ -90,6 +93,16 @@ class EngineSettings(BaseModel):
     task_space_name: str = Field(default='job-agent 投递', min_length=1)
     timezone: Literal['Asia/Shanghai', 'Asia/Singapore', 'UTC'] = 'Asia/Shanghai'
     platforms: dict[Platform, PlatformSettings] = Field(default_factory=dict)
+
+    @field_validator('title_exclude_patterns')
+    @classmethod
+    def title_regexes(cls, values):
+        for value in values:
+            try:
+                re.compile(value, flags=re.IGNORECASE)
+            except re.error as error:
+                raise ValueError('Invalid title exclusion pattern') from error
+        return values
 
     @model_validator(mode='before')
     @classmethod

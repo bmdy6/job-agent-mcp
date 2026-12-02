@@ -125,6 +125,8 @@ engine:
   live_send_enabled: false # true AND dry_run:false AND immutable confirmed batch required
   company_exclude: []        # 投递时跳过公司名含这些词的岗位（如大厂），对已入库岗位也生效
   title_exclude: []          # 岗位名含这些词就跳过（如 实习、Intern）
+  title_exclude_patterns: [] # 可选正则，默认不排除；NFKC/合并空白后搜索，忽略大小写
+  # 例如精确排除某职称而保留含它的技术岗位：title_exclude_patterns: ['^实习生$']
   # AI 应用 / Agent 求职建议（按个人方向确认后设置，包含匹配）：
   # title_exclude: [Android, 机床, 医疗器械算法, 讲师, 培训, 测试]
   salary_floor_max_k: null   # 起薪（月薪下限，K）高于此值的岗位跳过；null 不限

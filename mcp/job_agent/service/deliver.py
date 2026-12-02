@@ -46,6 +46,9 @@ def preview(store, config, *, job_ids=None, daily=False):
     if job_ids is not None and any(not eligible_activity(j,cfg) for j in rows):
         raise ValueError('Job below configured minimum HR activity')
     rows = [j for j in rows if j['id'] not in blocked and eligible_activity(j,cfg)]
+    if daily:
+        from job_agent.engine.title_policy import title_excluded
+        rows = [j for j in rows if not title_excluded(j['title'], cfg)]
     if job_ids is None:
         from job_agent.engine.job_ranking import rank_jobs
         from job_agent.store.scoring import scores

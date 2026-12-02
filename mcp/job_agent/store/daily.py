@@ -4,6 +4,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 from job_agent.engine.cooldown import duplicate, CooldownSettings
 from job_agent.config.calendar import effective_limit
+from job_agent.engine.title_policy import title_excluded
 
 
 class DailyQueue:
@@ -96,7 +97,7 @@ class DailyQueue:
             if any(w.strip() and w.casefold() in (j['company'] or '').casefold() for w in settings.company_exclude):
                 exclude(p,'company_excluded')
                 continue
-            if any(w.strip() and w.casefold() in (j['title'] or '').casefold() for w in settings.title_exclude):
+            if title_excluded(j['title'], settings):
                 exclude(p,'title_excluded')
                 continue
             if settings.jd_exclude:
@@ -124,7 +125,7 @@ class DailyQueue:
                     continue
             if j['id'] in sent_today:
                 continue
-            if j['id'] in uncertain or status=='unverified' or (status=='skipped' and j['reason_code'] not in {'cooldown','legacy_filtered','duplicate_company','company_duplicate','not_started','agency_identity_unverified'}):
+            if j['id'] in uncertain or status=='unverified' or (status=='skipped' and j['reason_code'] not in {'cooldown','legacy_filtered','duplicate_company','company_duplicate','not_started','agency_identity_unverified','title_excluded'}):
                 continue
             if status=='skipped' and j['reason_code'] in {'not_started','agency_identity_unverified'} and not self.not_started_proven(j['id']):
                 continue
@@ -181,9 +182,14 @@ class DailyQueue:
             from job_agent.platforms.boss.identity import agency_quarantined
             if agency_quarantined(self.identity(job),row['error_detail']):
                 return False
+        if row['reason_code']=='title_excluded':
+            from job_agent.config.engine import EngineSettings
+            return (row['status']=='skipped' and row['attempted_at'] is None
+                    and not title_excluded(self.identity(job).get('title'), EngineSettings.model_validate(config))
+                    and not self.duplicate_for(job,CooldownSettings.model_validate(config.get('cooldown',{}))))
         if row['status'] in {'unverified'}:
             return False
-        if row['status']=='skipped' and row['reason_code'] not in {'cooldown','legacy_filtered','duplicate_company','company_duplicate','not_started','agency_identity_unverified'}:
+        if row['status']=='skipped' and row['reason_code'] not in {'cooldown','legacy_filtered','duplicate_company','company_duplicate','not_started','agency_identity_unverified','title_excluded'}:
             return False
         if row['status']=='skipped' and row['reason_code'] in {'not_started','agency_identity_unverified'}:
             return self.not_started_proven(self.identity(job)['id'])
