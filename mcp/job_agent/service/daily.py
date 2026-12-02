@@ -86,6 +86,23 @@ def send_summary(store, result, config, title, text, *, topic=None):
         return previous + sent
 
 
+def should_notify_delivery(report, previous):
+    """Idle periodic deferrals are quiet; actions, errors and changed holds matter."""
+    if report.get('status') == 'completed' or report.get('errors') or report.get('error'):
+        return True
+    if any(stats.get(key, 0) for stats in report.get('delivery', {}).values()
+           for key in ('sent', 'failed', 'unverified', 'skipped')):
+        return True
+    def holds(value):
+        return ({p: s['stop_reason'] for p, s in value.get('delivery', {}).items() if s.get('stop_reason')},
+                {p: s['error'] for p, s in value.get('collection', {}).get('platforms', {}).items() if s.get('error')})
+    prior = previous if same_day(previous) else {}
+    current_holds, current_errors = holds(report)
+    old_holds, old_errors = holds(prior)
+    return (any(old_holds.get(p) != reason for p, reason in current_holds.items()) or
+            any(old_errors.get(p) != error for p, error in current_errors.items()))
+
+
 def delivery_checkpoint(store, result, config):
     """Called inside the delivery-result transaction, before a process can crash."""
     from copy import deepcopy
@@ -408,8 +425,10 @@ def _daily_once(*, result, previous, config=None, max_per_platform=None, collect
                 if result['collection'].get('busy') or result['collection'].get('stopped'):
                     retry_errors.append('collection_busy_or_stopped')
                 retry_pending=any((r.status==Status.FAILED and r.reason==Reason.PRECHECK_ERROR
-                    and not store.precheck_retry_exhausted(store.identity(r.job)['id'])) or (r.status==Status.SKIPPED and r.reason==Reason.NOT_STARTED) or r.status==Status.PENDING and r.reason.value not in
-                    {'daily_limit','risk_control','disabled','resume_flow_unverified','resume_attachment_required'}
+                    and not store.precheck_retry_exhausted(store.identity(r.job)['id'])) or (r.status==Status.SKIPPED and r.reason==Reason.NOT_STARTED) or (r.status==Status.PENDING
+                    and not (r.reason==Reason.FRESHNESS_UNKNOWN and store.freshness_retry_exhausted(store.identity(r.job)['id']))
+                    and r.reason.value not in
+                    {'daily_limit','risk_control','disabled','resume_flow_unverified','resume_attachment_required'})
                     for r in store.records() if store.identity(r.job).get('id') in result.get('selected',[]))
                 if any(s.get('error') in BUSY_COLLECTION_ERRORS for s in result['collection'].get('platforms',{}).values()):
                     retry_pending=True
@@ -426,7 +445,7 @@ def _daily_once(*, result, previous, config=None, max_per_platform=None, collect
                 result.update(receipt_context(store, config, result))
                 hourly=hourly_times(store.connection,result.get('delivery',{}),datetime.now().astimezone())
                 result['next_resume_at']=next_resume(config,result.get('delivery',{}),datetime.now().astimezone(),hourly_times=hourly)
-                if config.daily.deliver_enabled and config.notify.delivery_summary:
+                if config.daily.deliver_enabled and config.notify.delivery_summary and should_notify_delivery(result, previous):
                     try:
                         title,text=delivery_message(result)
                         result['notifications']['delivery']=send_summary(store,result,config,title,text,topic='delivery')
