@@ -184,7 +184,8 @@ def receipt_counts(connection, now, *, batch_ids=None, _projection=None):
                     greeting_confirmed=False, attachment_confirmed=False)
         negative = False
         for row in group['rows']:
-            native_sent = row['kind'] == 'attempt' and row['status'] == 'sent'
+            native_sent = (row['kind'] == 'attempt' and row['status'] == 'sent'
+                           and row['reason_code'] not in partial_reasons)
             code = None
             if row['kind'] == 'reconcile' and row['status'] == 'sent':
                 try:
