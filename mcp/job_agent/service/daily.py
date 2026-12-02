@@ -125,7 +125,7 @@ def delivery_checkpoint(store, result, config):
 
 
 # Both only mean collection ended early today; saved jobs stay deliverable.
-NON_BLOCKING_COLLECTION_ERRORS = frozenset({'collection_timeout', 'daily_limit'})
+NON_BLOCKING_COLLECTION_ERRORS = frozenset({'collection_timeout', 'daily_limit', 'hourly_limit'})
 # Another worker (usually the monitor) held the platform lock. The platform is
 # skipped this round and resumes on the next periodic trigger; it is not an error.
 BUSY_COLLECTION_ERRORS = frozenset({'platform_busy'})
@@ -241,8 +241,9 @@ def _daily_once(*, result, previous, config=None, max_per_platform=None, collect
                     if deferred := hold('daily'):
                         result.update(deferred)
                         return result
+                    # Page/detail/time caps finish this cycle; durable cursors resume next cycle.
                     result['collection_complete']=not (result['collection'].get('busy') or result['collection'].get('stopped') or any(
-                        s.get('budget_exhausted') or s.get('lists_deferred') or (s.get('error') and s['error'] not in NON_BLOCKING_COLLECTION_ERRORS) for s in result['collection'].get('platforms',{}).values()))
+                        s.get('error') and s['error'] not in NON_BLOCKING_COLLECTION_ERRORS for s in result['collection'].get('platforms',{}).values()))
                     collected_work = any(
                         type(stats.get(key)) in (int, float) and stats[key] > 0
                         for stats in result['collection'].get('platforms', {}).values()
@@ -409,17 +410,12 @@ def _daily_once(*, result, previous, config=None, max_per_platform=None, collect
                 retry_pending=any((r.status==Status.FAILED and r.reason==Reason.PRECHECK_ERROR) or (r.status==Status.SKIPPED and r.reason==Reason.NOT_STARTED) or r.status==Status.PENDING and r.reason.value not in
                     {'daily_limit','risk_control','disabled','resume_flow_unverified','resume_attachment_required'}
                     for r in store.records() if store.identity(r.job).get('id') in result.get('selected',[]))
-                collection_pending=config.daily.collect_enabled and any(
-                    s.get('budget_exhausted') or s.get('lists_deferred')
-                    for s in result['collection'].get('platforms',{}).values())
-                if collection_pending:
-                    retry_pending=True
                 if any(s.get('error') in BUSY_COLLECTION_ERRORS for s in result['collection'].get('platforms',{}).values()):
                     retry_pending=True
                 if config.daily.deliver_enabled and any(v=='unverified_cooldown' for v in cooling.values()):
                     # Not finished: the cooled platform resumes on the next periodic trigger.
                     retry_pending=True
-                result['reason_code']=(retry_errors[0] if retry_errors else 'collection_pending' if collection_pending else 'delivery_pending' if retry_pending else
+                result['reason_code']=(retry_errors[0] if retry_errors else 'delivery_pending' if retry_pending else
                                        result['errors'][0]['error'] if result.get('errors') else 'ok')
                 result['status']='failed' if result.get('errors') or retry_errors else 'deferred' if retry_pending else 'completed'
                 result['current_step']='complete' if result['status']=='completed' else result['current_step']

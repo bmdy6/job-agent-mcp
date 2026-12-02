@@ -172,14 +172,20 @@ def render(stats, *, state='completed', today_success=None, next_resume_at=None,
         date = ' '.join(str(v) for v in (receipt_date, receipt_timezone) if v)
         lines.append('今日累计'+(f'（{date}）' if date else '')+'：'+('；'.join(receipt_labels(today_receipts)) if today_receipts is not None else '未记录'))
         lines.append('本轮：'+('；'.join(receipt_labels(round_receipts)) if round_receipts is not None else '未记录'))
-        lines.append('本轮状态（成功列为完整回执，不等于正式申请数）：')
+        lines.append('本轮状态（成功列为已确认主动作，完整回执见上方）：')
     if kind == '每日投递' and today_receipts is None and today_success:
         lines.append('旧版今日成功（平台原有回执口径，申请拆分未知）：' +
                      '、'.join(f'{PLATFORM_LABELS.get(p,p)} {n}' for p,n in today_success.items()))
     if rows:
         lines.extend(table(['平台','成功','不明','跳过','待续','说明'],rows,numeric={1,2,3,4}))
     if empty:lines.append('本轮无动作：'+'、'.join(empty))
-    meaning=[f'{PLATFORM_LABELS[p]} 成功＝{SUCCESS_MEANING[p]}' for p,s in stats.items() if s.get('sent') and p in SUCCESS_MEANING]
+    partial_reasons = {'application_confirmed_greeting_unknown', 'application_confirmed_attachment_unknown'}
+    meaning = []
+    for p, s in stats.items():
+        if s.get('sent') and p in SUCCESS_MEANING:
+            detail = ('原站申请已确认，招呼语/附件以明细为准'
+                      if partial_reasons.intersection(s.get('reasons_by_status', {}).get('sent', s.get('reasons', {}))) else SUCCESS_MEANING[p])
+            meaning.append(f'{PLATFORM_LABELS[p]} 成功＝{detail}')
     if meaning:lines.append('口径：'+'；'.join(meaning))
     lines.extend(extra_lines)
     lines.append(DETAIL_MARK)

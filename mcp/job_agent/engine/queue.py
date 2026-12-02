@@ -266,14 +266,17 @@ class DeliveryEngine:
             adapter.send_greeting(self.store.execution_greeting(job) if hasattr(self.store, 'execution_greeting')
                                   else prepare_greeting(job.platform, cfg.greeting, cfg.greeting_newline_separator, paragraph_separator=cfg.greeting_paragraph_separator))
             if cfg.attachment_name and adapter.choose_attachment(cfg.attachment_name) is not True:
+                if spec_for(job.platform).supports_application_receipt and getattr(adapter, 'application_receipt_at', None):
+                    self.store.update(job, Status.SENT, Reason.APPLICATION_ATTACHMENT_UNKNOWN,
+                        error_detail=f'原站申请时间: {adapter.application_receipt_at}')
+                    return
                 self.store.update(job, Status.UNVERIFIED, Reason.ATTACHMENT)
                 return
             if adapter.confirm_receipt() is True:
                 self.store.update(job, Status.SENT, Reason.NONE)
             elif spec_for(job.platform).supports_application_receipt and getattr(adapter,'application_receipt_at',None):
-                # Keep the no-retry state. Application success is a distinct,
-                # positive business receipt, not proof of greeting/attachment.
-                self.store.update(job, Status.UNVERIFIED, Reason.APPLICATION_CONFIRMED,
+                # Settle the confirmed application; retain secondary receipt diagnostics.
+                self.store.update(job, Status.SENT, Reason.APPLICATION_CONFIRMED,
                     error_detail=f'原站申请时间: {adapter.application_receipt_at}')
             else:
                 self.store.update(job, Status.UNVERIFIED, Reason.RECEIPT_UNKNOWN)
@@ -300,10 +303,10 @@ class DeliveryEngine:
                             'task_space':Reason.TASK_SPACE,'space_unavailable':Reason.TASK_SPACE}[code]
                     self.store.update(job,Status.UNVERIFIED,reason,error_detail=str(exc)[:2000])
                 elif code == Reason.APPLICATION_ATTACHMENT_UNKNOWN.value:
-                    self.store.update(job,Status.UNVERIFIED,Reason.APPLICATION_ATTACHMENT_UNKNOWN,
+                    self.store.update(job,Status.SENT,Reason.APPLICATION_ATTACHMENT_UNKNOWN,
                         error_detail=str(exc)[:2000])
                 elif spec_for(job.platform).supports_application_receipt and getattr(adapter,'application_receipt_at',None):
-                    self.store.update(job,Status.UNVERIFIED,Reason.APPLICATION_CONFIRMED,
+                    self.store.update(job,Status.SENT,Reason.APPLICATION_CONFIRMED,
                         error_detail=f'原站申请时间: {adapter.application_receipt_at}; 完整回执未确认')
                 else:
                     self.store.update(job, Status.UNVERIFIED, Reason.EFFECT_ERROR, error_detail=str(exc)[:2000])
