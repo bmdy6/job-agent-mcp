@@ -130,6 +130,12 @@ def poll_replies(store, config, *, wait_for_classification=False):
                         name=name, channel=channel, resolve_secret=resolve_secret, title=title, text_prefix=text_prefix,
                         body=body, url=link or None, reply=reply, is_status=is_status)
                 except GroupError as error:
+                    # Historical validation cannot turn terminal deliveries into
+                    # active failures. Pending/failed parts still require proof.
+                    if (prior and all(entry['status'] == 'sent' for entry in prior)
+                            and error.reason in {'legacy_group_unverified', 'group_destination_unverified'}):
+                        result['skipped'] += len(prior)
+                        continue
                     result['failed'] += 1
                     anchor = next((entry['id'] for entry in existing[name]
                                    if entry['dedupe_key'] == prefix + '0' + suffix),

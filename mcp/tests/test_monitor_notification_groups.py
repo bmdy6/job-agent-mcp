@@ -60,6 +60,12 @@ class ReplyGroupTests(unittest.TestCase):
     def assert_unbound_legacy_is_held(self):
         before = self.store.notifications()
         result, send = self.run_offline()
+        if all(row['status'] == 'sent' for row in before):
+            self.assertEqual(result['failed'], 0)
+            self.assertEqual(result['skipped'], len(before))
+            send.assert_not_called()
+            self.assertEqual(self.store.notifications(), before)
+            return
         self.assertEqual(result['failed'], 1)
         self.assertEqual(result['sent'], 0)
         send.assert_not_called()
@@ -95,6 +101,7 @@ class ReplyGroupTests(unittest.TestCase):
 
     def test_unmatched_legacy_content_is_observable_without_private_text(self):
         self.legacy('PRIVATE original body')
+        self.store.connection.execute("UPDATE notifications SET status='pending',sent_at=NULL")
         self.store.connection.execute('UPDATE replies SET body=?', ('changed content',))
         with self.assertLogs('job_agent.monitor.notifications', level='WARNING') as logs:
             result, send = self.run_offline()
@@ -110,6 +117,7 @@ class ReplyGroupTests(unittest.TestCase):
 
     def test_ambiguous_cached_draft_does_not_guess_missing_tail(self):
         self.legacy('x' * 3000, draft='已有缓存草稿')
+        self.store.connection.execute("UPDATE notifications SET status='pending',sent_at=NULL")
         result, send = self.run_offline()
         self.assertEqual(result['failed'], 1)
         send.assert_not_called()
@@ -169,6 +177,7 @@ class ReplyGroupTests(unittest.TestCase):
         self.legacy('a' * 1400 + 'b' * 1400 + 'c' * 30, indices=(0, 2))
         self.store.connection.execute('UPDATE notifications SET title=? WHERE dedupe_key LIKE ?',
                                       ('different historical title', '%:2:tg'))
+        self.store.connection.execute("UPDATE notifications SET status='pending',sent_at=NULL")
         result, send = self.run_offline()
         self.assertEqual(result['failed'], 1)
         send.assert_not_called()
@@ -224,19 +233,20 @@ class ReplyGroupTests(unittest.TestCase):
                     self.store.connection.execute('UPDATE notifications SET receipt=? WHERE id=?',
                                                   (json.dumps(receipt), before[0]['id']))
                     result, send = self.run_offline()
-                    self.assertEqual(result['failed'], 1)
-                    self.assertEqual(result['skipped'], 0)
+                    self.assertEqual(result['failed'], 0)
+                    self.assertEqual(result['skipped'], len(before))
                     send.assert_not_called()
                     after = self.store.notifications()
                     self.assertEqual([{k:v for k,v in r.items() if k != 'receipt'} for r in after],
                                      [{k:v for k,v in r.items() if k != 'receipt'} for r in before])
                     self.assertEqual(json.loads(after[0]['receipt']),
-                                     {**receipt, 'reply_group_error': 'legacy_group_unverified'})
+                                     receipt)
 
     def test_later_draft_with_matching_frozen_prefix_cannot_supply_a_new_tail(self):
         common = '共同前缀' * 600
         self.legacy('短回复', draft=common + '原尾', cached_text=common + '新尾',
                     draft_time='2099-01-01T00:00:00+00:00')
+        self.store.connection.execute("UPDATE notifications SET status='pending',sent_at=NULL")
         before = self.store.notifications()[0]
         result, send = self.run_offline()
         self.assertEqual(result['failed'], 1)
@@ -251,6 +261,7 @@ class ReplyGroupTests(unittest.TestCase):
 
     def assert_unreliable_cache_time_is_rejected(self, time_text):
         self.legacy('短回复', draft='缓存草稿' * 600, draft_time=time_text)
+        self.store.connection.execute("UPDATE notifications SET status='pending',sent_at=NULL")
         result, send = self.run_offline()
         self.assertEqual(result['failed'], 1)
         send.assert_not_called()
@@ -272,6 +283,7 @@ class ReplyGroupTests(unittest.TestCase):
     def test_cache_must_predate_the_earliest_frozen_part(self):
         self.legacy('短回复', draft='缓存草稿' * 900, indices=(0, 2),
                     draft_time='2020-01-01T00:00:00+00:00')
+        self.store.connection.execute("UPDATE notifications SET status='pending',sent_at=NULL")
         rows = self.store.notifications()
         self.store.connection.execute('UPDATE notifications SET created_at=? WHERE id=?',
                                       ('2021-01-01T00:00:00+00:00', rows[0]['id']))
@@ -295,6 +307,7 @@ class ReplyGroupTests(unittest.TestCase):
         hook = self.config.notify.channels['hook']
         common = '共同前缀' * 600
         self.legacy('短回复', draft=common + '原尾', cache=False)
+        self.store.connection.execute("UPDATE notifications SET status='pending',sent_at=NULL")
         original = self.store.notifications()[0]
         self.config.notify.channels['hook'] = hook
         self.config.notify.draft_reply = True
@@ -318,6 +331,7 @@ class ReplyGroupTests(unittest.TestCase):
 
     def test_exact_full_raw_fragment_cannot_prove_there_was_no_draft_tail(self):
         self.legacy('甲' * 1400, draft='未持久化的旧草稿尾部', cache=False)
+        self.store.connection.execute("UPDATE notifications SET status='pending',sent_at=NULL")
         before = self.store.notifications()[0]
         result, send = self.run_offline()
         self.assertEqual(result['failed'], 1)
@@ -329,6 +343,7 @@ class ReplyGroupTests(unittest.TestCase):
 
     def test_unavailable_cache_cannot_turn_a_full_boundary_into_a_proven_ending(self):
         self.legacy('甲' * 1400, draft='旧草稿尾部', draft_time='2099-01-01T00:00:00+00:00')
+        self.store.connection.execute("UPDATE notifications SET status='pending',sent_at=NULL")
         result, send = self.run_offline()
         self.assertEqual(result['failed'], 1)
         send.assert_not_called()
@@ -336,6 +351,7 @@ class ReplyGroupTests(unittest.TestCase):
 
     def test_missing_final_raw_fragment_cannot_be_invented_from_remaining_candidate(self):
         self.legacy('甲' * 1400 + '乙' * 1400 + '原文尾部')
+        self.store.connection.execute("UPDATE notifications SET status='pending',sent_at=NULL")
         result, send = self.run_offline()
         self.assertEqual(result['failed'], 1)
         send.assert_not_called()
@@ -387,6 +403,7 @@ class ReplyGroupTests(unittest.TestCase):
 
     def test_same_ascii_parts_under_two_encodings_keep_the_uncertain_full_boundary(self):
         self.legacy('a' * 1400, draft='不可见的旧草稿尾部', cache=False)
+        self.store.connection.execute("UPDATE notifications SET status='pending',sent_at=NULL")
         result, send = self.run_offline()
         self.assertEqual(result['failed'], 1)
         send.assert_not_called()
