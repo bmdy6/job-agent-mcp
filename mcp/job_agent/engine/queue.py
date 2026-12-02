@@ -91,8 +91,10 @@ class DeliveryEngine:
                     continue
                 if any(r.reason == Reason.TASK_SPACE and (not batch_token or r.job in self.store.batch_jobs(batch_token)) for r in self.store.records()):
                     break
-                if job.platform in self.store.paused_platforms():
-                    self.store.update(job, Status.PENDING, Reason.RISK_CONTROL)
+                pauses = self.store.paused_platforms()
+                if job.platform in pauses:
+                    from job_agent.platforms.pause import pause_status
+                    self.store.update(job, Status.PENDING, Reason(pause_status(pauses[job.platform])))
                     continue
                 pcfg = cfg.platforms[job.platform]
                 if self._followup:

@@ -42,6 +42,7 @@ _GROUPS = (
         'agency_identity_unverified': '猎头/代招双身份尚未核验',
         'legacy_filtered': '旧版预筛记录', 'duplicate_company': '重复公司',
         'company_duplicate': '重复公司', 'terminated': '运行收到终止信号', 'stopped': '运行主动停止',
+        'platform_paused': '持久平台暂停', 'ops_deep_suspended': '运维深度处理暂停',
         'automation_paused': '自动化已暂停', 'automation_only_reply': '仅监听模式',
     }),
     ('user_required', 'user', '保持暂停，等待本人在官方端确认；不得绕过账号保护', {

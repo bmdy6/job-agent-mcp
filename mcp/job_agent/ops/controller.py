@@ -988,6 +988,22 @@ class Controller:
         self.record_merge(item, sha, self.at)
         self.reconcile_release(item,sha)
 
+    def retire_delivery_diagnostics(self, at):
+        """Retire proven audit-only queued work, preserving pauses and issue receipts.
+
+        Normal assign_issues closes only verified canonical issues. Persist local
+        retirement first so remote outages cannot launch a spurious repair; an
+        unclosed issue remains pending for the existing trusted closure path.
+        """
+        from job_agent.ops.delivery_evidence import eligible
+        self.at=at
+        retired=eligible(self.store,self.config,self.home,self.data,at)
+        for fp in retired:
+            self.data['items'][fp].update(phase='resolved',verified_at=at,
+                reconciliation='historical_delivery_bookkeeping',issue_closed=False)
+        if retired: self.persist()
+        return len(retired)
+
     def reconcile_uncertain(self, at):
         """Caller holds controller lock. Only GETs; never launch, merge or deploy."""
         self.at = at
@@ -1274,6 +1290,7 @@ class Controller:
                 self.ops_failure('review','review_failed',at,event_key='legacy-review:'+key+':'+receipt.get('head',''),pr=int(key))
                 receipt['incident_recorded']=True
         if report: self.discover(report,at)
+        self.retire_delivery_diagnostics(at)
         self.reconcile_fixers(at)
         self.verify(at)
         try:

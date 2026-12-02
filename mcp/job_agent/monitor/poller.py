@@ -170,6 +170,8 @@ class Monitor:
                 shared_pauses.update(self.store.paused_platforms())
                 if source.platform in shared_pauses:
                     row['status'] = 'risk_control_paused' if shared_pauses[source.platform] == 'risk_control' else 'platform_paused'
+                    from job_agent.platforms.pause import pause_status
+                    row['pause_reason'] = pause_status(shared_pauses[source.platform])
                     row['detail'] = '本地持久暂停，本轮未访问原站；不代表登录失效'
                     logging.getLogger(__name__).info('platform=%s fetched=0 added=0 status=%s', source.platform, row['status'])
                     state = self.state.get(source.platform, {})

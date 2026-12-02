@@ -28,6 +28,13 @@ class DeliveryEvidenceTests(unittest.TestCase):
                                    created_at=stamp(AT-10))
         self.assertNotIn('risk_control', {v['reason_code'] for v in self.incidents()})
 
+    def test_fresh_authoritative_pause_projections_are_not_new_incidents(self):
+        for reason in ('ops_deep_suspended','platform_paused','login_paused','risk_control_paused'):
+            self.store.record_delivery(self.job(key=reason),status='pending',reason_code=reason,
+                                       created_at=stamp(AT-10))
+        self.assertTrue({'ops_deep_suspended','platform_paused','login_paused','risk_control_paused'}
+                        .isdisjoint({v['reason_code'] for v in self.incidents()}))
+
     def test_original_uncertainty_survives_reconciliation(self):
         jid = self.job()
         self.store.record_delivery(jid, status='unverified', reason_code='receipt_unknown',

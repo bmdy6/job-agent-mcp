@@ -83,7 +83,15 @@ def diagnostics(home, since, until):
 from job_agent.store.ops import deployment_health
 
 
-def collect(store, config, home, at, *, since=None, free_mb=None):
+def excluded_delivery_diagnostic(row):
+    """Finite audit-only rows; never infer an actual challenge from a hold snapshot."""
+    from job_agent.platforms.pause import PAUSED_STATUSES
+    return (row['kind']=='reconcile' and row['reason_code'] in {'sent_confirmed','not_sent','still_unknown'}
+            or row['kind']=='attempt' and row['status']=='pending'
+            and row['reason_code'] in (PAUSED_STATUSES | {'risk_control'}))
+
+
+def collect(store, config, home, at, *, since=None, free_mb=None, _legacy_delivery_evidence=False):
     rules=config.ops.rules
     zone=ZoneInfo(config.engine.timezone)
     local=datetime.fromtimestamp(at,zone); day=local.date()
@@ -104,15 +112,8 @@ def collect(store, config, home, at, *, since=None, free_mb=None):
         # by the final outcome and must not be reported as a problem.
         current=latest.get(d['job_id'])==d['id']
         p=jobs.get(d['job_id'],{}).get('platform','unknown')
-        # Reconciliation is bookkeeping over an existing attempt, not a new apply
-        # failure. Keep the original uncertain attempt visible; unknown outcomes
-        # still fail closed rather than inheriting this finite exclusion.
-        bookkeeping = d['kind']=='reconcile' and d['reason_code'] in {
-            'sent_confirmed', 'not_sent', 'still_unknown'}
-        # Queue.run records this before opening an adapter for an already paused
-        # platform. Real account challenges are failed/unverified rows (or logs).
-        pause_snapshot = d['status']=='pending' and d['reason_code']=='risk_control'
-        if (since<=stamp and d['reason_code'] and not bookkeeping and not pause_snapshot
+        if (since<=stamp and d['reason_code']
+                and (_legacy_delivery_evidence or not excluded_delivery_diagnostic(d))
                 and (current or d['reason_code']!='interrupted')):
             raw.append((p,token(d['reason_code']),f'mcp/job_agent/platforms/{p}/apply.py','',stamp))
         if current and datetime.fromtimestamp(stamp,zone).date()==day:
