@@ -104,7 +104,7 @@ uv run --project mcp --frozen job-agent collect --once --dry-run --platform boss
 ## 导航
 
 - 上手：本页、[更多离线示例](offline.md)。
-- 概念：[架构与安全边界](ARCHITECTURE.md)。
+- 概念：[架构与安全边界](architecture.md)。
 - 参考：[工具与评分](usage.md)、[完整配置](../config.example.yaml)、
   [初始化细节（英文）](local-init.md)。
 - 运维：[监听](monitor-live/README.md)、[部署与回滚](deploy.md)。
