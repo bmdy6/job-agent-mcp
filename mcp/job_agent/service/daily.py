@@ -407,7 +407,8 @@ def _daily_once(*, result, previous, config=None, max_per_platform=None, collect
                               and s.get('error') not in PAUSED_STATUSES | {'risk_control','login_required'}]
                 if result['collection'].get('busy') or result['collection'].get('stopped'):
                     retry_errors.append('collection_busy_or_stopped')
-                retry_pending=any((r.status==Status.FAILED and r.reason==Reason.PRECHECK_ERROR) or (r.status==Status.SKIPPED and r.reason==Reason.NOT_STARTED) or r.status==Status.PENDING and r.reason.value not in
+                retry_pending=any((r.status==Status.FAILED and r.reason==Reason.PRECHECK_ERROR
+                    and not store.precheck_retry_exhausted(store.identity(r.job)['id'])) or (r.status==Status.SKIPPED and r.reason==Reason.NOT_STARTED) or r.status==Status.PENDING and r.reason.value not in
                     {'daily_limit','risk_control','disabled','resume_flow_unverified','resume_attachment_required'}
                     for r in store.records() if store.identity(r.job).get('id') in result.get('selected',[]))
                 if any(s.get('error') in BUSY_COLLECTION_ERRORS for s in result['collection'].get('platforms',{}).values()):
