@@ -139,6 +139,16 @@ class DeclarationContractTests(unittest.TestCase):
                  and isinstance(node.value.value, ast.Name) and node.value.value.id == 'self'}
         self.assertEqual(calls - set(DeliveryStore.__annotations__) - set(dir(DeliveryStore)), set())
 
+    def test_delivery_maturity_contract(self):
+        from job_agent.engine.resume_contract import resume_block_reason
+        from job_agent.platforms.spec import SPECS
+        self.assertEqual(SPECS['nowcoder'].delivery_maturity, 'verified')
+        self.assertTrue(SPECS['nowcoder'].resume_flow_verified)
+        self.assertIsNone(resume_block_reason('nowcoder', SimpleNamespace(attachment_name='')))
+        self.assertEqual(SPECS['liepin'].delivery_maturity, 'blocked')
+        self.assertEqual(SPECS['maimai'].delivery_maturity, 'experimental')
+        self.assertFalse(SPECS['maimai'].resume_flow_verified)
+
     def test_maturity_hold_precedes_live_browser_and_cannot_be_enabled_away(self):
         import tempfile
         from pathlib import Path
@@ -148,7 +158,7 @@ class DeclarationContractTests(unittest.TestCase):
         from job_agent.engine.spaces import TaskSpaces
         from job_agent.platforms.preflight import AdapterPreflight
         from job_agent.store.delivery import SQLiteDeliveryStore
-        for name in ('liepin', 'nowcoder', 'maimai'):
+        for name in ('liepin', 'maimai'):
             with self.subTest(platform=name), tempfile.TemporaryDirectory() as tmp:
                 config = EngineSettings(dry_run=False, live_send_enabled=True,
                     platforms={name: dict(enabled=True, greeting_max_length=1, greeting_mode='none')})

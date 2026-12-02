@@ -18,8 +18,8 @@ POSIX 锁）。真实采集、投递和原站监听需要 macOS 与已启动的 
 | `zhilian` | verified | 申请与消息、附件的证据分别核验 |
 | `51job` | verified | 申请后指定附件回执已确认，未发招呼语 |
 | `liepin` | blocked | 正式简历流程未验证，开启配置不能绕过阻断 |
-| `nowcoder` | experimental | 有限申请流程，须单独评估 |
-| `maimai` | blocked | 仅公开采集，网页投递转交 App |
+| `nowcoder` | verified | 默认在线简历申请，须确认正式投递回执；无招呼语 |
+| `maimai` | experimental | 仅公开采集，网页投递转交 App |
 
 这是项目能力等级，不是平台官方认可或实时可用保证。结果不明就保留不明，不自动重投。
 

@@ -20,8 +20,8 @@ and notifications each need their own configuration and authorization.
 | `zhilian` | verified | Application and message/attachment evidence are separate |
 | `51job` | verified | Application plus specified attachment confirmed; no greeting sent |
 | `liepin` | blocked | Formal resume flow unverified; enabling cannot bypass the block |
-| `nowcoder` | experimental | Limited application flow; requires separate evaluation |
-| `maimai` | blocked | Public collection only; website hands delivery off to the App |
+| `nowcoder` | verified | Default online resume application; formal receipt required, no greeting |
+| `maimai` | experimental | Public collection only; website hands delivery off to the App |
 
 These are project capability levels, not official platform approval or guaranteed
 live compatibility. Unknown outcomes stay unknown and are never automatically resent.

@@ -107,7 +107,8 @@ SPECS: dict[str, PlatformSpec] = {
         session_url='https://www.nowcoder.com/jobs/school/jobs',
         session_hosts=('www.nowcoder.com',),
         session_projection=r'''logged_in=!!document.querySelector('.js-nowcoder-header')?.__vue__?.userInfo?.isLogin;''',
-        delivery_maturity='experimental',
+        delivery_maturity='verified',
+        summary_note='牛客：成功表示正式投递回执已确认；牛客无招呼语。',
         label='牛客',
         module_dir='nowcoder',
     ),
@@ -118,7 +119,7 @@ SPECS: dict[str, PlatformSpec] = {
         session_url='https://maimai.cn/n/platform/homepage',
         session_hosts=('maimai.cn',),
         session_projection=r'''logged_in=!![...document.querySelectorAll('button[aria-label^="账号菜单："]')].find(visible);''',
-        delivery_maturity='blocked',
+        delivery_maturity='experimental',
         label='脉脉',
         module_dir='maimai',
         collection_requires_login=False,  # Anonymous public directory, never App messages.
