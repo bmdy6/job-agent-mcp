@@ -131,6 +131,13 @@ NON_BLOCKING_COLLECTION_ERRORS = frozenset({'collection_timeout', 'daily_limit'}
 BUSY_COLLECTION_ERRORS = frozenset({'platform_busy'})
 
 
+def cleared_collection_pause(platform, stats, paused):
+    """Only the collector's pre-I/O persisted pause may be cleared for planning."""
+    return (platform not in paused
+            and stats.get('pause_origin') == 'persisted_before_collection'
+            and stats.get('error') in PAUSED_STATUSES)
+
+
 def receipt_context(store, config, report):
     from zoneinfo import ZoneInfo
     from job_agent.store.reporting import receipt_counts, receipt_projection
@@ -267,7 +274,8 @@ def _daily_once(*, result, previous, config=None, max_per_platform=None, collect
                 # A collection timeout only means collection stopped early: jobs already saved
                 # (and older candidates) stay deliverable. Risk/login/space errors still block.
                 blocked={p for p,s in result['collection'].get('platforms',{}).items()
-                         if s.get('error') and s.get('error') not in NON_BLOCKING_COLLECTION_ERRORS} | paused.keys()
+                         if s.get('error') and s.get('error') not in NON_BLOCKING_COLLECTION_ERRORS
+                         and not cleared_collection_pause(p,s,paused)} | paused.keys()
                 resume_blocks={p:reason.value for p,cfg in config.engine.platforms.items() if cfg.enabled
                                and (reason:=resume_block_reason(p,cfg))}
                 blocked.update(resume_blocks)
