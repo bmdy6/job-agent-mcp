@@ -131,6 +131,21 @@ NON_BLOCKING_COLLECTION_ERRORS = frozenset({'collection_timeout', 'daily_limit'}
 BUSY_COLLECTION_ERRORS = frozenset({'platform_busy'})
 
 
+def cleared_collection_pause(platform, stats, before, paused):
+    """Recognize only Collector.run's pre-I/O durable-pause short circuit.
+
+    A status name alone is ambiguous: safety/source exceptions may use the same
+    code. The short circuit has exactly these zero counters and no timeout budget
+    (assigned before lock/preflight/browser work). Unknown shapes fail closed.
+    Never reinterpret an observed site failure or change the collection report.
+    """
+    if platform not in before or platform in paused:
+        return False
+    expected = dict.fromkeys(('pages', 'jobs', 'new', 'refreshed', 'filtered', 'details', 'operations'), 0)
+    expected['error'] = pause_status(before[platform])
+    return stats == expected
+
+
 def receipt_context(store, config, report):
     from zoneinfo import ZoneInfo
     from job_agent.store.reporting import receipt_counts, receipt_projection
@@ -236,7 +251,9 @@ def _daily_once(*, result, previous, config=None, max_per_platform=None, collect
             result['old_cutoff_id']=cutoff
             save(home,result)
             try:
+                collection_pauses = {}
                 if config.daily.collect_enabled and not result['collection_complete']:
+                    collection_pauses = store.paused_platforms()
                     result['collection']=collect_fn(**({'page_limit':collection_page_limit} if collection_page_limit is not None else {}))
                     if deferred := hold('daily'):
                         result.update(deferred)
@@ -267,7 +284,8 @@ def _daily_once(*, result, previous, config=None, max_per_platform=None, collect
                 # A collection timeout only means collection stopped early: jobs already saved
                 # (and older candidates) stay deliverable. Risk/login/space errors still block.
                 blocked={p for p,s in result['collection'].get('platforms',{}).items()
-                         if s.get('error') and s.get('error') not in NON_BLOCKING_COLLECTION_ERRORS} | paused.keys()
+                         if s.get('error') and s.get('error') not in NON_BLOCKING_COLLECTION_ERRORS
+                         and not cleared_collection_pause(p,s,collection_pauses,paused)} | paused.keys()
                 resume_blocks={p:reason.value for p,cfg in config.engine.platforms.items() if cfg.enabled
                                and (reason:=resume_block_reason(p,cfg))}
                 blocked.update(resume_blocks)
