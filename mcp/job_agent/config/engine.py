@@ -58,6 +58,9 @@ class PlatformSettings(BaseModel):
 
 class EngineSettings(BaseModel):
     model_config = ConfigDict(extra='forbid', validate_assignment=True)
+    default_greeting: str = ''
+    short_greeting: str = ''
+    prepend_hr_name: bool = False
     greeting: str = ''
     greeting_newline_separator: Literal['；', ' '] = '；'
     greeting_paragraph_separator: Literal['\n\n', ''] = '\n\n'
@@ -110,6 +113,16 @@ class EngineSettings(BaseModel):
             elif isinstance(value, PlatformSettings):
                 inherited = {key: data[key] for key in ('greeting', 'greeting_newline_separator', 'greeting_paragraph_separator') if key in data and key not in value.model_fields_set}
                 platforms[name] = PlatformSettings.model_validate(value.model_dump() | inherited) if inherited else value
+        for name in PLATFORMS:
+            value = platforms.get(name, {})
+            values = value.model_dump() if isinstance(value, PlatformSettings) else dict(value)
+            if not values.get('greeting') and values.get('greeting_mode', 'send_message') != 'none':
+                text = data.get('default_greeting', '')
+                cap = values.get('greeting_max_length', 0)
+                if data.get('short_greeting') and cap > 0 and len(text) > cap:
+                    text = data['short_greeting']
+                if text:
+                    platforms[name] = values | {'greeting': text}
         for name, limit in {'boss': 140, 'zhilian': 90, 'nowcoder': 2, 'maimai': 2}.items():
             value = platforms.get(name, {})
             if isinstance(value, dict):
