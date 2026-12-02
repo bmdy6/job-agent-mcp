@@ -17,7 +17,7 @@ from job_agent.engine.preflight import FakePreflight, Preflight
 from job_agent.engine.spaces import FakeTaskSpaces, TaskSpaces
 from job_agent.engine.store import DeliveryStore
 from job_agent.engine.rate import RateDeferred,RateLimiter
-from job_agent.platforms.greeting import prepare_greeting
+from job_agent.platforms.greeting import prepare_greeting, apply_hr_salutation
 from job_agent.platforms.spec import spec_for
 
 
@@ -263,8 +263,12 @@ class DeliveryEngine:
             effect = True
             if hasattr(adapter,'bind_resume_recorder'):
                 adapter.bind_resume_recorder(lambda selection:self.store.record_resume_selection(job,selection))
-            adapter.send_greeting(self.store.execution_greeting(job) if hasattr(self.store, 'execution_greeting')
+            greeting = (self.store.execution_greeting(job) if hasattr(self.store, 'execution_greeting')
                                   else prepare_greeting(job.platform, cfg.greeting, cfg.greeting_newline_separator, paragraph_separator=cfg.greeting_paragraph_separator))
+            if self.settings.prepend_hr_name and cfg.greeting_mode == 'send_message' and greeting:
+                greeting = apply_hr_salutation(greeting, job.extra.get('hr_name', '') or getattr(job, 'hr_name', ''),
+                                               max_length=cfg.greeting_max_length)
+            adapter.send_greeting(greeting)
             if cfg.attachment_name and adapter.choose_attachment(cfg.attachment_name) is not True:
                 if spec_for(job.platform).supports_application_receipt and getattr(adapter, 'application_receipt_at', None):
                     self.store.update(job, Status.SENT, Reason.APPLICATION_ATTACHMENT_UNKNOWN,
