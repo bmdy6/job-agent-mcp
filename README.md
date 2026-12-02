@@ -46,7 +46,7 @@ The Agent decides what to do; Python workers execute the workflow. Model APIs sc
 | --- | --- |
 | First installation and local MCP | [Quickstart](docs/en/quickstart.md), [minimal starter](examples/mac-starter.yaml) |
 | Tools, configuration and agent skills | [Tool reference](docs/en/usage.md), [direct registration reference](docs/en/usage.md#register-with-codex--claude-code), [full configuration](config.example.yaml), [skills](skills/README.md) |
-| Architecture, state and platform boundaries | [Architecture](docs/en/architecture.md), [diagram](docs/images/architecture.zh-CN.svg) |
+| Architecture, state and platform boundaries | [Architecture](docs/en/architecture.md), [current overview (中文)](docs/architecture.md), [diagram](docs/images/architecture.zh-CN.svg) |
 | Daily runs, monitoring and diagnosis | [Daily behavior](docs/en/daily.md), [monitoring](docs/en/monitor.md), [commands](docs/job-commands.md) |
 | Versioned installation, upgrades and rollback | [Deployment](docs/en/deploy.md), [settings](docs/en/settings.md) |
 
