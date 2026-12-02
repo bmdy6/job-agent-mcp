@@ -46,13 +46,13 @@ def preview(store, config, *, job_ids=None, daily=False):
     if job_ids is not None and any(not eligible_activity(j,cfg) for j in rows):
         raise ValueError('Job below configured minimum HR activity')
     rows = [j for j in rows if j['id'] not in blocked and eligible_activity(j,cfg)]
+    if daily:
+        from job_agent.engine.title_policy import title_excluded
+        rows = [j for j in rows if not title_excluded(j['title'], cfg)]
     if job_ids is None:
         from job_agent.engine.job_ranking import rank_jobs
         from job_agent.store.scoring import scores
         rows = rank_jobs(rows,cfg,scores(store))[:config.delivery.preview_limit]
-    if daily:
-        from job_agent.engine.title_policy import title_excluded
-        rows = [j for j in rows if not title_excluded(j['title'], cfg)]
     jobs = [Job(j['platform'], j['platform_job_id'], j['url']) for j in rows]
     if not jobs or any(not cfg.platforms[j.platform].enabled for j in jobs):
         raise ValueError('Preview needs enabled jobs')

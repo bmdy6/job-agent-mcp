@@ -214,3 +214,12 @@ class TitleExclusionTest(unittest.TestCase):
             self.engine.run()
         self.assertEqual(self.store.records()[0].reason.value, 'title_excluded')
         self.assertNotIn('send_greeting', self.adapter.calls)
+
+    def test_automatic_preview_filters_before_top_n_limit(self):
+        bad_id, _ = self.job('top-excluded', 'HRBP')
+        good_id, _ = self.job('next-eligible', 'Developer')
+        self.store.upsert_job(platform='boss', platform_job_id='top-excluded', legacy_score=100)
+        self.store.upsert_job(platform='boss', platform_job_id='next-eligible', legacy_score=10)
+        self.config.delivery.preview_limit = 1
+        result = json.loads(preview(self.store, self.config, daily=True))
+        self.assertEqual([job['job_id'] for job in result['jobs']], ['next-eligible'])
