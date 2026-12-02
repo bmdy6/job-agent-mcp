@@ -39,6 +39,35 @@ globalThis.taskSpace=async()=>({ownership:"agent",tabs:async()=>[{label:"p2",ope
         self.assertNotIn('dispatchEvent',_SCRIPT)
         self.assertNotIn('target.click()',_SCRIPT)
 
+    def test_read_detail_coordinates_are_seeded_central_and_vary_gradually(self):
+        setup = r'''
+const moves=[];
+const request={op:"page",space_id:1,label:"p2",method:"read_detail",seed:SEED,
+ input:{detail_seconds:[0,0],detail_scrolls:[5,5],long_pause_probability:0}};
+globalThis.setTimeout=fn=>{fn();return 0;};
+const page={evaluate:async()=>({width:1000,height:600}),
+ mouse:{move:async(x,y)=>moves.push([x,y]),wheel:async()=>{}}};
+globalThis.listTaskSpaces=async()=>[{id:1,ownership:"agent"}];
+globalThis.taskSpace=async()=>({ownership:"agent",tabs:async()=>[{label:"p2",openedBy:"agent"}],page:()=>page});
+'''
+        def run(seed):
+            process = subprocess.run(['node', '--input-type=module'],
+                input=setup.replace('SEED', str(seed))+_SCRIPT+'\nconsole.log(JSON.stringify(moves));',
+                text=True, capture_output=True, timeout=5)
+            self.assertEqual(process.returncode, 0, process.stderr)
+            return json.loads(process.stdout.splitlines()[-1])
+        moves = run(42)
+        self.assertEqual(len(moves), 5)
+        self.assertEqual(moves, run(42))
+        self.assertNotEqual(moves, run(43))
+        self.assertEqual(len({tuple(p) for p in moves}), 5)
+        self.assertNotIn('page.mouse.move(400,300)', _SCRIPT)
+        for x, y in moves:
+            self.assertTrue(200 <= x <= 800 and 120 <= y <= 480)
+        for a, b in zip(moves, moves[1:]):
+            self.assertLessEqual(abs(a[0]-b[0]), 30)
+            self.assertLessEqual(abs(a[1]-b[1]), 18)
+
     def test_previous_position_reused_and_sensitive_text_never_logged(self):
         with patch('job_agent.browser.ego.subprocess.run') as run:
             run.return_value=result({'space_id':1,'anchor':'p1'})

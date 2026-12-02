@@ -93,10 +93,12 @@ def short_reason(code):
     return reason_label(code).split('，')[0]
 
 
-def status_title(state, errors, pending, next_resume_at, dry_run, today_success, kind='投递', today_receipts=None):
-    # Title marks differ from the ✅/⚠️/❌ detail marks so rows stay countable.
+def status_title(state, errors, pending, next_resume_at, dry_run, today_success, kind='投递', today_receipts=None, partial=False):
+    # Completion and error marks differ from detail marks so rows stay countable.
     if dry_run:
         head='🧪 模拟（未投递）'
+    elif partial:
+        head='⚠️ 部分完成'
     elif errors:
         head='🔴 出错'
     elif state=='unverified':
@@ -142,9 +144,18 @@ def receipt_labels(counts):
 def render(stats, *, state='completed', today_success=None, next_resume_at=None, items=(), legacy_details=(), dry_run=False, extra_lines=(), kind='投递', today_receipts=None, round_receipts=None, receipt_date=None, receipt_timezone=None):
     pending=sum(s.get('pending',0) for s in stats.values())
     errors=state in {'failed','interrupted'} or any(s.get('execution_error') or s.get('failed') for s in stats.values())
+    blocking={'risk_control','login_required','space_unavailable','task_space','risk_control_paused','login_paused'}
+    halted=any(blocking.intersection(s.get('reasons', {})) or
+               any(s.get(k) in blocking for k in ('stop_reason','resume_block_reason','execution_error'))
+               for s in stats.values())
+    errors=errors or halted
+    partial=(errors and not halted and state not in {'failed','interrupted'}
+             and sum(s.get('sent',0) for s in stats.values())>0
+             and all(not s.get('execution_error') and
+                     s.get('failed',0)<=s.get('reasons',{}).get('precheck_error',0) for s in stats.values()))
     if not errors and not pending and any(s.get('unverified',0) for s in stats.values()):
         state='unverified'
-    title=status_title(state, errors, pending, next_resume_at, dry_run, today_success, kind, today_receipts)
+    title=status_title(state, errors, pending, next_resume_at, dry_run, today_success, kind, today_receipts, partial=partial)
     rows=[];empty=[]
     for p,s in stats.items():
         label=PLATFORM_LABELS.get(p,'其他平台')
