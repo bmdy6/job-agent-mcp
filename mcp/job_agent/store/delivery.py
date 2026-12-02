@@ -18,6 +18,9 @@ def canonical(value):
 
 
 def config_hash(config):
+    # Default-empty additive policy must not invalidate pre-upgrade confirmations.
+    if isinstance(config, dict) and config.get('title_exclude_patterns') == []:
+        config = {key: value for key, value in config.items() if key != 'title_exclude_patterns'}
     return hashlib.sha256(canonical(config).encode()).hexdigest()
 
 

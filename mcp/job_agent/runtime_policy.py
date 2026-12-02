@@ -40,6 +40,7 @@ _GROUPS = (
         'budget_exhausted': '本轮预算用尽', 'collection_timeout': '采集截止，已保存岗位保留',
         'not_started': '适配器确认没有开始动作', 'freshness_unknown': '岗位新鲜度未知',
         'agency_identity_unverified': '猎头/代招双身份尚未核验',
+        'title_excluded': '岗位名匹配已配置排除规则',
         'legacy_filtered': '旧版预筛记录', 'duplicate_company': '重复公司',
         'company_duplicate': '重复公司', 'terminated': '运行收到终止信号', 'stopped': '运行主动停止',
         'automation_paused': '自动化已暂停', 'automation_only_reply': '仅监听模式',

@@ -94,6 +94,8 @@ class DeliveryEngine:
                 if job.platform in self.store.paused_platforms():
                     self.store.update(job, Status.PENDING, Reason.RISK_CONTROL)
                     continue
+                if self._title_hold(job):
+                    continue
                 pcfg = cfg.platforms[job.platform]
                 if self._followup:
                     pcfg = pcfg.model_copy(update={'attachment_name':''})
@@ -199,6 +201,24 @@ class DeliveryEngine:
                 if nearest is not None and nearest > now:
                     self.sleep(min(2.0, nearest - now))
 
+    def _title_hold(self, job):
+        from job_agent.engine.title_policy import title_excluded
+        if getattr(self, '_followup', None):
+            return False
+        # Refresh from the owned store on each check, never a preview-time title.
+        identity = self.store.identity(job)
+        if not title_excluded(identity.get('title'), self.settings):
+            return False
+        # Never replace an unresolved effect with a policy decision. Ordinary
+        # confirmed/rebound work has no attempt marker; unknown history wins.
+        record = next((r for r in self.store.records() if r.job == job), None)
+        if record and (record.status != Status.PENDING or record.attempted_at is not None):
+            return True
+        if self.store.duplicate_for(job, self.settings.cooldown, self.clock()):
+            return True
+        self.store.update(job, Status.SKIPPED, Reason.TITLE_EXCLUDED)
+        return True
+
     def _deliver(self, job, cfg, space_name):
         adapter = self.adapters.get(job.platform)
         effect = False
@@ -258,6 +278,8 @@ class DeliveryEngine:
                 if not execution_allowed(self.store,job,self.settings,self.clock(),self._batch_token):
                     self.store.update(job,Status.SKIPPED,Reason.FOLLOWUP_INELIGIBLE)
                     return
+            if self._title_hold(job):
+                return
             # Commit BEFORE the first possible external effect. Crash cannot become a retry.
             self.store.update(job, Status.UNVERIFIED, Reason.INTERRUPTED, self.clock())
             effect = True
