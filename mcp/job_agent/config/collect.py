@@ -19,6 +19,7 @@ class PlatformSettings(Model):
 
 class Filters(Model):
     salary_min_k: int = Field(default=8, ge=0, strict=True)
+    title_include: list[str] = Field(default_factory=list)
     title_exclude: list[str] = Field(default_factory=list)
     company_exclude: list[str] = Field(default_factory=list)
     blocked_companies: list[str] = Field(default_factory=list)

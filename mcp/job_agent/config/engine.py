@@ -62,11 +62,15 @@ class EngineSettings(BaseModel):
     greeting_newline_separator: Literal['；', ' '] = '；'
     greeting_paragraph_separator: Literal['\n\n', ''] = '\n\n'
     minimum_hr_activity: Literal['now', 'today', 'three_days', 'week'] | None = None
+    city_priority: list[str] = Field(default_factory=list)
     experience_priority: list[str] = Field(default_factory=list)
     # Delivery-time filters for jobs already in the pool (collection filters only see new jobs).
     # company_exclude: case-insensitive substrings of the company name, e.g. big companies.
     company_exclude: list[str] = Field(default_factory=list)
-    # Same rule for job titles, e.g. 实习 / intern.
+    # Optional positive role rules and minimum monthly salary (K).
+    title_include: list[str] = Field(default_factory=list)
+    salary_min_k: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    # Case-insensitive title exclusions, e.g. 实习 / intern.
     title_exclude: list[str] = Field(default_factory=list)
     # Same rule for the JD body, e.g. 外包 / 驻场 / 人力外派. Phrases in jd_exclude_ignore
     # (e.g. 非外包) are removed first so a JD that denies the term is not excluded.

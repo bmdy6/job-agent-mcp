@@ -4,6 +4,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 from job_agent.engine.cooldown import duplicate, CooldownSettings
 from job_agent.config.calendar import effective_limit
+from job_agent.domain.eligibility import eligibility_reasons, parse_monthly_salary_lower_k
 
 
 class DailyQueue:
@@ -93,11 +94,12 @@ class DailyQueue:
                 continue  # An audit outcome never authorizes another application.
             if p not in settings.platforms or not settings.platforms[p].enabled:
                 continue
-            if any(w.strip() and w.casefold() in (j['company'] or '').casefold() for w in settings.company_exclude):
-                exclude(p,'company_excluded')
-                continue
-            if any(w.strip() and w.casefold() in (j['title'] or '').casefold() for w in settings.title_exclude):
-                exclude(p,'title_excluded')
+            reasons = eligibility_reasons(j, salary_min_k=settings.salary_min_k,
+                                          title_include=settings.title_include,
+                                          title_exclude=settings.title_exclude,
+                                          company_exclude=settings.company_exclude)
+            if reasons:
+                exclude(p, reasons[0])
                 continue
             if settings.jd_exclude:
                 jd=(j.get('jd') or '').casefold()
@@ -108,8 +110,7 @@ class DailyQueue:
                     exclude(p,'jd_excluded')
                     continue
             if settings.salary_floor_max_k is not None:
-                from job_agent.collect.filters import salary_lower_k
-                floor=salary_lower_k(j['salary'] or '')
+                floor=parse_monthly_salary_lower_k(j['salary'] or '')
                 if floor is not None and floor>settings.salary_floor_max_k:
                     exclude(p,'salary_floor_too_high')
                     continue
@@ -145,7 +146,7 @@ class DailyQueue:
             eligible.append(j)
         old=[j for j in eligible if j['id']<=cutoff]
         new=[j for j in eligible if j['id']>cutoff]
-        # Keep the old/new cutoff; within each cohort activity precedes experience and score.
+        # Keep the old/new cutoff; within each cohort city precedes activity, experience and score.
         from job_agent.store.scoring import scores
         native=scores(self)
         from job_agent.engine.job_ranking import rank_jobs
