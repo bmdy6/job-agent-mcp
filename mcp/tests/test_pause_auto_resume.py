@@ -26,6 +26,12 @@ def controller(env, ok):
 
 
 class PauseAutoResumeTest(unittest.TestCase):
+    if not hasattr(unittest.TestCase, 'enterContext'):
+        def enterContext(self, cm):
+            result = cm.__enter__()
+            self.addCleanup(cm.__exit__, None, None, None)
+            return result
+
     def setUp(self):
         temporary_home = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(patch.dict(os.environ, {
