@@ -1,7 +1,6 @@
 """Coordinate JobSource calls. Browser driver and SQLite are opaque interfaces."""
 from job_agent.platforms.pause import pause_status
 from job_agent.observability import observed, report_error
-from contextlib import ExitStack
 from job_agent.browser.platform_lock import platform_lock, PlatformBusy
 import random
 import logging
@@ -172,6 +171,11 @@ class Collector:
         if deferred := hold('collect'):
             return {**result, **deferred, 'stopped': True}
         active = {}
+        platform_locks = {}
+        def release_lock(name):
+            lock = platform_locks.pop(name, None)
+            if lock is not None:
+                lock.__exit__(None, None, None)
         def failed(name, stats, error):
             report_error(error,platform=name,stage='collection',alert=False)
             code=getattr(error,'code',type(error).__name__)
@@ -189,7 +193,7 @@ class Collector:
                     pass  # Stopped early, not stopped: jobs already saved are still delivered.
                 elif not isinstance(error,RateDeferred) or code=='risk_control': self.alert(name,code)
             except Exception: stats['alert_failed']=True
-        with self.repo.exclusive() as acquired, ExitStack() as locks:
+        with self.repo.exclusive() as acquired:
             if not acquired: return {**result,'busy':True}
             try:
                 for source in self.sources:
@@ -207,7 +211,9 @@ class Collector:
                     budget=self.settings.timeout_seconds(name)
                     stats["timeout_seconds"]=budget
                     try:
-                        locks.enter_context(platform_lock(name))
+                        lock = platform_lock(name)
+                        lock.__enter__()
+                        platform_locks[name] = lock
                     except PlatformBusy:
                         stats["error"]="platform_busy"
                         continue
@@ -220,8 +226,10 @@ class Collector:
                             gen=self._platform(source,space,stats)
                             next(gen)
                             active[name]=(gen,stats,budget-(time.monotonic()-started))
-                    except StopIteration: pass
+                    except StopIteration:
+                        release_lock(name)
                     except Exception as error:
+                        release_lock(name)
                         failed(name,stats,error)
                         if isinstance(error,SpaceUnavailable):
                             result['stopped']=True
@@ -243,6 +251,7 @@ class Collector:
                                 stats['budget_exhausted'] = True
                                 gen.close()
                                 active.pop(name)
+                                release_lock(name)
                                 progressed = True
                                 continue
                             with platform_deadline(budget):
@@ -253,6 +262,7 @@ class Collector:
                             progressed=True
                         except StopIteration:
                             active.pop(name)
+                            release_lock(name)
                             progressed=True
                         except RateDeferred as error:
                             if error.code=='cooldown':
@@ -261,14 +271,19 @@ class Collector:
                             failed(name,stats,error)
                             gen.close()
                             active.pop(name)
+                            release_lock(name)
                         except Exception as error:
                             failed(name,stats,error)
                             gen.close()
                             active.pop(name)
+                            release_lock(name)
                             if isinstance(error,SpaceUnavailable):
                                 result['stopped']=True
                                 return result
                     if active and not progressed: self.sleep(.25)
             finally:
-                for gen,_,_ in active.values(): gen.close()
+                try:
+                    for gen,_,_ in active.values(): gen.close()
+                finally:
+                    for name in list(platform_locks): release_lock(name)
         return result
