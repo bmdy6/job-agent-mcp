@@ -491,7 +491,8 @@ def daily_once(*, config=None, max_per_platform=None, collect_fn=None, confirm_f
                     if scheduled:
                         current_config = config or load_config()
                         previous = read_run('daily', home) or {}
-                        if previous.get('status') == 'completed' and same_day(previous):
+                        if (previous.get('status') == 'completed' and same_day(previous)
+                                and not current_config.daily.continuous):
                             return {**previous, 'already_completed': True}
                         if not current_config.daily.enabled:
                             return {'disabled': True, 'status': 'deferred', 'reason_code': 'daily_disabled'}
@@ -507,7 +508,8 @@ def daily_once(*, config=None, max_per_platform=None, collect_fn=None, confirm_f
                             result['last_failure']=previous['last_failure']
                         if previous.get('status') in {'failed','interrupted'}:
                             result['last_failure']={k:previous[k] for k in ('run_id','reason_code','error_type','error_message','platform','stage','frames','finished_at') if k in previous}
-                        if previous.get('status')=='completed' and same_day(previous):
+                        if (previous.get('status')=='completed' and same_day(previous)
+                                and not (current_config or load_config()).daily.continuous):
                             return {**previous,'already_completed':True}
                         save(home,result)
                         started=True
