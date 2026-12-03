@@ -328,9 +328,11 @@ def _daily_once(*, result, previous, config=None, max_per_platform=None, collect
                         selected=store.daily_candidates(config.engine,cutoff=cutoff,max_per_platform=max_per_platform,blocked=blocked,
                             planning_exclusions=result['planning_exclusions'] if stage=='old' else None,
                             candidate_counts=result['candidate_counts'] if stage=='old' else None)
-                        if stage=='new' and any(j['id']<=cutoff for j in selected):
-                            break
-                        selected=[j for j in selected if (j['id']<=cutoff)==(stage=='old')]
+                        if stage=='old':
+                            selected=[j for j in selected if j['id']<=cutoff]
+                        else:
+                            platforms_with_old={j['platform'] for j in selected if j['id']<=cutoff}
+                            selected=[j for j in selected if j['id']>cutoff and j['platform'] not in platforms_with_old]
                         # Engine owns pacing and randomized platform rounds. Keep compatible
                         # attachments in one batch so a cooling platform yields to another.
                         groups={}
