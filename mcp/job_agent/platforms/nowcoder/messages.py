@@ -52,6 +52,29 @@ def messages_js(conversation_id):
 }'''.replace('CID',str(conversation_id))
 
 
+def _extract_body(content):
+    if isinstance(content,str):return content
+    if isinstance(content,dict):
+        text=content.get('textMsg')
+        if isinstance(text,dict) and isinstance(text.get('text'),str):return text['text']
+        for key in ('richTextMsg','msgWithOption'):
+            value=content.get(key)
+            if isinstance(value,dict):
+                for field in ('text','content'):
+                    if isinstance(value.get(field),str):return value[field]
+        exam=content.get('examInviteMsg')
+        if isinstance(exam,dict):return f"[笔试/测评邀请] {exam.get('title') or exam.get('text') or ''}".strip()
+        if isinstance(content.get('resumeExchangeMsg'),dict):return '[请求交换简历]'
+        if isinstance(content.get('resumeMsg'),dict):return '[简历消息]'
+        link=content.get('linkMsg')
+        if isinstance(link,dict):return link.get('title') or link.get('url') or '[链接消息]'
+        if isinstance(content.get('imageMsg'),dict):return '[图片消息]'
+        if isinstance(content.get('emojiMsg'),dict):return '[表情消息]'
+        if isinstance(content.get('revokeMsg'),dict):return None
+        if isinstance(content.get('jobCardMsg'),dict):return None
+    raise pages.Unverified('牛客消息方向、时间或正文类型待核验')
+
+
 def events(data,row,since=None):
     d=flow.read_api(data)
     s=summary(row)
@@ -70,10 +93,15 @@ def events(data,row,since=None):
         seen.add(mid)
         if m.get('conversationId') is not None and str(m['conversationId'])!=s.conversation_id:
             raise pages.Unverified('牛客消息属于其他会话')
-        sender=m.get('sender');stamp=m.get('createTime');body=m.get('content')
-        if (not flow.identifier(sender) or str(sender) not in {str(row['hrId']),str(data['owner_id'])}
-            or type(stamp) not in (int,float) or not math.isfinite(stamp) or stamp<=0
-            or not isinstance(body,str)):
+        sender=m.get('sender');stamp=m.get('createTime')
+        if type(stamp) not in (int,float) or not math.isfinite(stamp) or stamp<=0:
+            raise pages.Unverified('牛客消息方向、时间或正文类型待核验')
+        if sender==0 or str(sender)=='0':continue
+        if not flow.identifier(sender) or str(sender) not in {str(row['hrId']),str(data['owner_id'])}:
+            raise pages.Unverified('牛客消息方向、时间或正文类型待核验')
+        body=_extract_body(m.get('content'))
+        if body is None:continue
+        if not isinstance(body,str):
             raise pages.Unverified('牛客消息方向、时间或正文类型待核验')
         if since is not None and stamp/1000<=since:continue
         out.append(ReplyEvent('nowcoder',s.conversation_id+':'+mid,str(row['jobId']),
