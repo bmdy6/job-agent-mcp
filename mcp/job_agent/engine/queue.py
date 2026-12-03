@@ -60,8 +60,7 @@ class DeliveryEngine:
                 or type(self.spaces) is not FakeTaskSpaces
                 or any(type(a) is not FakeAdapter for a in self.adapters.values())):
             raise ValueError('Dry-run accepts only built-in offline fake dependencies')
-        with self.store.exclusive(), ExitStack() as locks:
-            locked_platforms=set()
+        with self.store.exclusive():
             busy_platforms=set()
             busy_attempts={}
             greetings = {p: prepare_greeting(p, s.greeting, s.greeting_newline_separator,
@@ -111,40 +110,6 @@ class DeliveryEngine:
                     # No browser, attempt timestamp or external effect for a capability hold.
                     self.store.update(job, Status.PENDING, resume_hold)
                     continue
-                if live:
-                    if job.platform not in locked_platforms and job.platform not in busy_platforms:
-                        try:
-                            locks.enter_context(platform_lock(job.platform))
-                            locked_platforms.add(job.platform)
-                            busy_attempts.pop(job.platform, None)
-                        except PlatformBusy:
-                            attempts = busy_attempts.get(job.platform, 0) + 1
-                            busy_attempts[job.platform] = attempts
-                            if attempts < 5:
-                                self._retry.append(record)
-                                self._retry_due[job.platform] = self.clock() + 3.0
-                                continue
-                            busy_platforms.add(job.platform)
-                    if job.platform in busy_platforms:
-                        self._inactive_platforms.add(job.platform)
-                        self.store.update(job,Status.PENDING,Reason.PLATFORM_BUSY)
-                        continue
-                    if self.safety is None: raise ValueError('Live delivery requires session safety preflight')
-                    if job.platform not in checked:
-                        try:
-                            self.safety.require(job.platform)
-                            checked[job.platform]=''
-                        except RateDeferred as error:
-                            checked[job.platform]=error.code
-                    if checked[job.platform]:
-                        self._inactive_platforms.add(job.platform)
-                        code=checked[job.platform]
-                        self.store.update(job,Status.PENDING,Reason(code))
-                        continue
-                rows = [r for r in self.store.records() if r.job.platform == job.platform]
-                if any(((cfg.stop_on_unverified and r.status == Status.UNVERIFIED) or r.reason == Reason.RISK_CONTROL or (r.reason == Reason.LOGIN_REQUIRED and r.status != Status.PENDING))
-                       and (not batch_token or r.job in self.store.batch_jobs(batch_token)) for r in rows):
-                    continue
                 attempted = self.store.attempt_times(job.platform)
                 # Persisted interval survives restarts; defer until the next platform deadline.
                 deadline = 0 if live else max(attempted, default=0) + pcfg.interval_seconds
@@ -152,28 +117,62 @@ class DeliveryEngine:
                     self._retry.append(record)
                     self._retry_due[job.platform] = deadline
                     continue
-                if should_stop():
-                    break
-                from job_agent.engine.freshness import check as check_freshness
-                if not check_freshness(self, job, cfg.task_space_name):
-                    continue
-                day = lambda ts: datetime.fromtimestamp(ts, ZoneInfo(cfg.timezone)).date()
-                limit = effective_limit(cfg, job.platform, self.clock())
-                if limit is not None and sum(day(at) == day(self.clock()) for at in attempted) >= limit:
-                    self.store.update(job, Status.PENDING, Reason.DAILY_LIMIT)
-                    continue
-                if live:
-                    try:
-                        limiter.acquire(job.platform,'delivery',delivery_policy(cfg, job.platform, self.clock()),history=attempted,block=False)
-                    except RateDeferred as error:
-                        if error.code=='stopped':break
-                        if error.code=='cooldown':
-                            self._retry.append(record)
-                            self._retry_due[job.platform] = error.retry_at if error.retry_at is not None else self.clock() + 2.0
+                with ExitStack() as locks:
+                    if live:
+                        if job.platform not in busy_platforms:
+                            try:
+                                locks.enter_context(platform_lock(job.platform))
+                                busy_attempts.pop(job.platform, None)
+                            except PlatformBusy:
+                                attempts = busy_attempts.get(job.platform, 0) + 1
+                                busy_attempts[job.platform] = attempts
+                                if attempts < 20:
+                                    self._retry.append(record)
+                                    self._retry_due[job.platform] = self.clock() + 3.0
+                                    continue
+                                busy_platforms.add(job.platform)
+                        if job.platform in busy_platforms:
+                            self._inactive_platforms.add(job.platform)
+                            self.store.update(job,Status.PENDING,Reason.PLATFORM_BUSY)
                             continue
-                        self.store.update(job,Status.PENDING,Reason(error.code))
+                        if self.safety is None: raise ValueError('Live delivery requires session safety preflight')
+                        if job.platform not in checked:
+                            try:
+                                self.safety.require(job.platform)
+                                checked[job.platform]=''
+                            except RateDeferred as error:
+                                checked[job.platform]=error.code
+                        if checked[job.platform]:
+                            self._inactive_platforms.add(job.platform)
+                            code=checked[job.platform]
+                            self.store.update(job,Status.PENDING,Reason(code))
+                            continue
+                    rows = [r for r in self.store.records() if r.job.platform == job.platform]
+                    if any(((cfg.stop_on_unverified and r.status == Status.UNVERIFIED) or r.reason == Reason.RISK_CONTROL or (r.reason == Reason.LOGIN_REQUIRED and r.status != Status.PENDING))
+                           and (not batch_token or r.job in self.store.batch_jobs(batch_token)) for r in rows):
                         continue
-                self._deliver(job, pcfg, cfg.task_space_name)
+                    if should_stop():
+                        break
+                    from job_agent.engine.freshness import check as check_freshness
+                    if not check_freshness(self, job, cfg.task_space_name):
+                        continue
+                    day = lambda ts: datetime.fromtimestamp(ts, ZoneInfo(cfg.timezone)).date()
+                    limit = effective_limit(cfg, job.platform, self.clock())
+                    if limit is not None and sum(day(at) == day(self.clock()) for at in attempted) >= limit:
+                        self.store.update(job, Status.PENDING, Reason.DAILY_LIMIT)
+                        continue
+                    if live:
+                        try:
+                            limiter.acquire(job.platform,'delivery',delivery_policy(cfg, job.platform, self.clock()),history=attempted,block=False)
+                        except RateDeferred as error:
+                            if error.code=='stopped':break
+                            if error.code=='cooldown':
+                                self._retry.append(record)
+                                self._retry_due[job.platform] = error.retry_at if error.retry_at is not None else self.clock() + 2.0
+                                continue
+                            self.store.update(job,Status.PENDING,Reason(error.code))
+                            continue
+                    self._deliver(job, pcfg, cfg.task_space_name)
             return self.store.records()
 
     def _rounds(self, should_stop, batch_token=None):

@@ -35,6 +35,7 @@ class RateLimiter:
         self.should_stop=should_stop
 
     def acquire(self,platform,scope,policy,*,history=(), block=True):
+        pacing_scope = 'monitor_pacing' if scope == 'monitor' else 'pacing'
         started=self.clock()
         while True:
             if self.should_stop():
@@ -46,7 +47,7 @@ class RateLimiter:
                     raise RateDeferred('risk_control')
                 if not policy.allowed(now):
                     raise RateDeferred('outside_hours')
-                state=self.repo.state(platform,'pacing')
+                state=self.repo.state(platform,pacing_scope)
                 operations=self.repo.operations(platform,scope)
                 times=operation_times(operations, history)
                 if policy.daily_limit is not None and daily_usage(times, now, policy.timezone)>=policy.daily_limit:
@@ -56,7 +57,7 @@ class RateLimiter:
                 due=state.get('due',0)
                 if not state and times:
                     due=max(times)+self.random.uniform(*policy.interval_seconds)
-                    self.repo.set_state(platform,'pacing',{'due':due,'count':0,'target':self.random.randint(*policy.rest_every)})
+                    self.repo.set_state(platform,pacing_scope,{'due':due,'count':0,'target':self.random.randint(*policy.rest_every)})
                 if now>=due:
                     count=state.get('count',0)+1
                     target=state.get('target') or self.random.randint(*policy.rest_every)

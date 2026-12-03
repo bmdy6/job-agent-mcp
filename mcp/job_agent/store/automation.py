@@ -34,6 +34,6 @@ class AutomationRepository:
         return [r[0] for r in self.db.execute('SELECT at FROM operation_rate WHERE platform=? AND scope=?',(platform,scope))]
     def record(self,platform,scope,at,state):
         self.db.execute('INSERT INTO operation_rate VALUES(?,?,?)',(platform,scope,at))
-        self.set_state(platform,'pacing',state)
+        self.set_state(platform,'monitor_pacing' if scope == 'monitor' else 'pacing',state)
         # Only today's/recent history is needed; keep a bounded rolling retention.
         self.db.execute('DELETE FROM operation_rate WHERE at<?',(at-172800,))
