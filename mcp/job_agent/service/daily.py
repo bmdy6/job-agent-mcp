@@ -245,6 +245,15 @@ def _daily_once(*, result, previous, config=None, max_per_platform=None, collect
         result['current_step']='collection'
         logging.getLogger(__name__).info('daily stage=collection run_id=%s',current_run_id())
         with SQLiteDeliveryStore(home/'jobs.sqlite3',dry_run=False) as store:
+            if not config.engine.dry_run:
+                try:
+                    from job_agent.service.safety import try_auto_resume_paused_platforms
+                    probed = try_auto_resume_paused_platforms(store, config)
+                    if probed:
+                        result['auto_resume'] = probed
+                        logging.getLogger(__name__).info('daily auto-resume results=%s', probed)
+                except Exception:
+                    logging.getLogger(__name__).exception('daily auto-resume unavailable')
             if config.daily.deliver_enabled and config.notify.delivery_summary:
                 store.result_notification_hook = lambda: delivery_checkpoint(store, result, config)
             cutoff=store.connection.execute('SELECT COALESCE(MAX(id),0) FROM jobs').fetchone()[0]
