@@ -258,16 +258,18 @@ class DeliveryEngine:
                 if not execution_allowed(self.store,job,self.settings,self.clock(),self._batch_token):
                     self.store.update(job,Status.SKIPPED,Reason.FOLLOWUP_INELIGIBLE)
                     return
+            greeting = (self.store.execution_greeting(job) if hasattr(self.store, 'execution_greeting')
+                                  else prepare_greeting(job.platform, cfg.greeting, cfg.greeting_newline_separator, paragraph_separator=cfg.greeting_paragraph_separator))
+            if self.settings.prepend_hr_name and cfg.greeting_mode == 'send_message' and greeting:
+                hr_name = getattr(job, 'hr_name', '') or (getattr(job, 'extra', None) or {}).get('hr_name', '')
+                if not hr_name and hasattr(self.store, 'identity'):
+                    hr_name = (self.store.identity(job) or {}).get('hr_name', '')
+                greeting = apply_hr_salutation(greeting, hr_name, max_length=cfg.greeting_max_length)
             # Commit BEFORE the first possible external effect. Crash cannot become a retry.
             self.store.update(job, Status.UNVERIFIED, Reason.INTERRUPTED, self.clock())
             effect = True
             if hasattr(adapter,'bind_resume_recorder'):
                 adapter.bind_resume_recorder(lambda selection:self.store.record_resume_selection(job,selection))
-            greeting = (self.store.execution_greeting(job) if hasattr(self.store, 'execution_greeting')
-                                  else prepare_greeting(job.platform, cfg.greeting, cfg.greeting_newline_separator, paragraph_separator=cfg.greeting_paragraph_separator))
-            if self.settings.prepend_hr_name and cfg.greeting_mode == 'send_message' and greeting:
-                greeting = apply_hr_salutation(greeting, job.extra.get('hr_name', '') or getattr(job, 'hr_name', ''),
-                                               max_length=cfg.greeting_max_length)
             adapter.send_greeting(greeting)
             if cfg.attachment_name and adapter.choose_attachment(cfg.attachment_name) is not True:
                 if spec_for(job.platform).supports_application_receipt and getattr(adapter, 'application_receipt_at', None):
