@@ -43,20 +43,8 @@ class RateLimiter:
             # Check and reserve atomically across collection/monitor/delivery processes.
             with self.repo.store.transaction():
                 now=self.clock()
-                if platform in self.repo.pauses():
-                    raise RateDeferred('risk_control')
-                if not policy.allowed(now):
-                    raise RateDeferred('outside_hours')
-                state=self.repo.state(platform,pacing_scope)
-                operations=self.repo.operations(platform,scope)
-                times=operation_times(operations, history)
-                if policy.daily_limit is not None and daily_usage(times, now, policy.timezone)>=policy.daily_limit:
-                    raise RateDeferred('daily_limit')
-                if sum(now-3600<t<=now for t in times)>=policy.hourly_limit:
-                    raise RateDeferred('hourly_limit')
-                due=state.get('due',0)
+                state,times,due=self._guards(platform,scope,policy,history,now)
                 if not state and times:
-                    due=max(times)+self.random.uniform(*policy.interval_seconds)
                     self.repo.set_state(platform,pacing_scope,{'due':due,'count':0,'target':self.random.randint(*policy.rest_every)})
                 if now>=due:
                     count=state.get('count',0)+1
@@ -71,3 +59,35 @@ class RateLimiter:
             if not block:
                 raise RateDeferred('cooldown', retry_at=due)
             self.sleep(min(.25,max(0,due-self.clock())))
+
+    def _guards(self, platform, scope, policy, history, now):
+        pacing_scope = 'monitor_pacing' if scope == 'monitor' else 'pacing'
+        if platform in self.repo.pauses():
+            raise RateDeferred('risk_control')
+        if not policy.allowed(now):
+            raise RateDeferred('outside_hours')
+        state=self.repo.state(platform,pacing_scope)
+        operations=self.repo.operations(platform,scope)
+        times=operation_times(operations, history)
+        if policy.daily_limit is not None and daily_usage(times, now, policy.timezone)>=policy.daily_limit:
+            raise RateDeferred('daily_limit')
+        if sum(now-3600<t<=now for t in times)>=policy.hourly_limit:
+            raise RateDeferred('hourly_limit')
+        due=state.get('due',0)
+        if not state and times:
+            due=max(times)+self.random.uniform(*policy.interval_seconds)
+        return state, times, due
+
+    def peek(self, platform, scope, policy, *, history=()):
+        """Check readiness without reserving quota or changing pacing state."""
+        with self.repo.store.transaction():
+            if self.should_stop():
+                raise RateDeferred('stopped')
+            random_state = self.random.getstate()
+            try:
+                now = self.clock()
+                _, _, due = self._guards(platform, scope, policy, history, now)
+            finally:
+                self.random.setstate(random_state)
+            if now < due:
+                raise RateDeferred('cooldown', retry_at=due)
