@@ -78,14 +78,16 @@ class Collector:
 
     def _platform(self, source, space, result):
         name = source.platform
-        self.repo.begin_cycle(name, self.settings.keywords, self.settings.cities, refresh_daily=self.settings.refresh_daily)
+        options = self.settings.platforms.get(name)
+        keywords = options.keywords if options and options.keywords else self.settings.keywords
+        self.repo.begin_cycle(name, keywords, self.settings.cities, refresh_daily=self.settings.refresh_daily)
         details = DetailBudget(self.settings, name)
         result['detail_budget'] = details.bounds
         limited = False
         limit = self.settings.platforms[name].daily_page_limit
         policy = self.settings.rate_policy(name)
         list_operation_limit = max(1, min(policy.hourly_limit, policy.daily_limit if policy.daily_limit is not None else policy.hourly_limit) // 2)
-        for keyword in self.settings.keywords:
+        for keyword in keywords:
             for city in self.settings.cities:
                 while True:
                     # Reserve part of a bounded cycle for JD reads after saving lists.

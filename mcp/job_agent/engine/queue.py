@@ -153,17 +153,9 @@ class DeliveryEngine:
                         continue
                     if should_stop():
                         break
-                    from job_agent.engine.freshness import check as check_freshness
-                    if not check_freshness(self, job, cfg.task_space_name):
-                        continue
-                    day = lambda ts: datetime.fromtimestamp(ts, ZoneInfo(cfg.timezone)).date()
-                    limit = effective_limit(cfg, job.platform, self.clock())
-                    if limit is not None and sum(day(at) == day(self.clock()) for at in attempted) >= limit:
-                        self.store.update(job, Status.PENDING, Reason.DAILY_LIMIT)
-                        continue
                     if live:
                         try:
-                            limiter.acquire(job.platform,'delivery',delivery_policy(cfg, job.platform, self.clock()),history=attempted,block=False)
+                            limiter.peek(job.platform,'delivery',delivery_policy(cfg, job.platform, self.clock()),history=attempted)
                         except RateDeferred as error:
                             if error.code=='stopped':break
                             if error.code=='cooldown':
@@ -172,7 +164,38 @@ class DeliveryEngine:
                                 continue
                             self.store.update(job,Status.PENDING,Reason(error.code))
                             continue
-                    self._deliver(job, pcfg, cfg.task_space_name)
+                    from job_agent.engine.freshness import check as check_freshness
+                    ok = check_freshness(self, job, cfg.task_space_name, keep_open=live)
+                    kept_open = live and ok and getattr(self.adapters.get(job.platform), "page", None) is not None
+                    if not ok:
+                        continue
+                    delivery_owns_page = False
+                    try:
+                        day = lambda ts: datetime.fromtimestamp(ts, ZoneInfo(cfg.timezone)).date()
+                        limit = effective_limit(cfg, job.platform, self.clock())
+                        if limit is not None and sum(day(at) == day(self.clock()) for at in attempted) >= limit:
+                            self.store.update(job, Status.PENDING, Reason.DAILY_LIMIT)
+                            continue
+                        if live:
+                            try:
+                                limiter.acquire(job.platform,'delivery',delivery_policy(cfg, job.platform, self.clock()),history=attempted,block=False)
+                            except RateDeferred as error:
+                                if error.code=='stopped':break
+                                if error.code=='cooldown':
+                                    self._retry.append(record)
+                                    self._retry_due[job.platform] = error.retry_at if error.retry_at is not None else self.clock() + 2.0
+                                    continue
+                                self.store.update(job,Status.PENDING,Reason(error.code))
+                                continue
+                        delivery_owns_page = True
+                        if kept_open:
+                            self._deliver(job, pcfg, cfg.task_space_name, already_open=True)
+                        else:
+                            self._deliver(job, pcfg, cfg.task_space_name)
+                    finally:
+                        if kept_open and not delivery_owns_page:
+                            self.adapters[job.platform].close()
+
             return self.store.records()
 
     def _rounds(self, should_stop, batch_token=None):
@@ -198,10 +221,10 @@ class DeliveryEngine:
                 if nearest is not None and nearest > now:
                     self.sleep(min(2.0, nearest - now))
 
-    def _deliver(self, job, cfg, space_name):
+    def _deliver(self, job, cfg, space_name, *, already_open=False):
         adapter = self.adapters.get(job.platform)
         effect = False
-        opened = False
+        opened = already_open and not self.settings.dry_run
         checking_applied = False
         try:
             if adapter is None:
@@ -213,7 +236,8 @@ class DeliveryEngine:
                 return
             if not self.settings.dry_run:
                 opened = True
-                adapter.open_job(job, space)
+                if not already_open:
+                    adapter.open_job(job, space)
                 if hasattr(adapter, "page") and hasattr(adapter.page,"read_detail"): adapter.page.read_detail()
             if self.preflight.logged_in(job.platform, space) is not True:
                 self.store.update(job, Status.FAILED, Reason.LOGIN_REQUIRED)

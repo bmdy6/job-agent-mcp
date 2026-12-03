@@ -11,6 +11,17 @@ class Model(BaseModel):
 
 
 class PlatformSettings(Model):
+    keywords: list[str] | None = None
+
+    @field_validator('keywords')
+    @classmethod
+    def nonempty_keywords(cls, values):
+        if values is None:
+            return None
+        if any(not value.strip() for value in values):
+            raise ValueError('blank keywords are forbidden')
+        return list(dict.fromkeys(value.strip() for value in values))
+
     rate: RatePolicy = Field(default_factory=RatePolicy)
     enabled: bool = False
     daily_page_limit: int = Field(default=20, ge=0, strict=True)
