@@ -77,6 +77,13 @@ class Collector:
         self._due[platform]=self.clock()+self.random.uniform(*self.settings.interval_seconds)
 
     def _platform(self, source, space, result):
+        if hasattr(source, 'search_session'):
+            with source.search_session() as session:
+                yield from self._platform_pages(session, space, result)
+        else:
+            yield from self._platform_pages(source, space, result)
+
+    def _platform_pages(self, source, space, result):
         name = source.platform
         options = self.settings.platforms.get(name)
         keywords = options.keywords if options and options.keywords else self.settings.keywords
