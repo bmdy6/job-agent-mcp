@@ -16,17 +16,28 @@ from job_agent.applications import SENT, REPLIED
 from job_agent.store.readonly import ReadStore, snapshot
 
 
-def jobs_from(store):
+def jobs_from(store, job_id=None):
     from job_agent.store.scoring import scores
-    native_scores = scores(store)
-    rows = store.list_jobs()
+    if job_id is None:
+        native_scores = scores(store)
+        rows = store.list_jobs()
+    else:
+        from job_agent.store.scoring import trace
+        row = store.get_job(job_id)
+        if row is None or row['deleted_at'] is not None or str(row['id']) != str(job_id):
+            return []
+        rows = [row]
+        native = trace(store, row['id'])
+        native_scores = {row['id']: native} if native else {}
     deliveries = {}
-    for row in store.list_deliveries():
+    for row in store.list_deliveries(job_id):
         if row['kind'] in {'attempt', 'reconcile'}:
             deliveries[row['job_id']] = row
-    queues = {r['job_id']: r for r in store.connection.execute('SELECT * FROM delivery_queue')}
+    queues = {r['job_id']: r for r in store.connection.execute(
+        'SELECT * FROM delivery_queue' + (' WHERE job_id=?' if job_id is not None else ''),
+        (job_id,) if job_id is not None else ())}
     replies = {}
-    for row in store.list_replies():
+    for row in store.list_replies(job_id):
         if row['direction'] == 'inbound':
             replies[row['job_id']] = row
     result = []
@@ -74,7 +85,8 @@ def read_events():
 
 
 def get_job(job_id):
-    job = next((j for j in all_jobs() if j['id'] == str(job_id)), None)
+    with snapshot() as store:
+        job = next(iter(jobs_from(store, job_id)), None)
     if job is None:
         raise ValueError('Own job not found: '+str(job_id))
     return job

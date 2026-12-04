@@ -106,12 +106,15 @@ class SQLiteDeliveryStore(DailyQueue, Store):
             FROM delivery_queue q JOIN jobs j ON j.id=q.job_id
             WHERE j.deleted_at IS NULL AND j.url<>'' ORDER BY j.id""")
         result = []
+        batch_jobs = {}
         for r in rows:
             job = Job(r['platform'], r['platform_job_id'], r['url'])
             if r['batch_id']:
                 # Collection may refresh jobs.url after preview; execution uses the approved URL.
-                job = next(j for j in self.batch_jobs(r['batch_id'])
-                           if (j.platform,j.job_id)==(job.platform,job.job_id))
+                token = r['batch_id']
+                if token not in batch_jobs:
+                    batch_jobs[token] = {(j.platform, j.job_id): j for j in self.batch_jobs(token)}
+                job = batch_jobs[token][job.platform, job.job_id]
             reason = Reason(r['reason_code'])
             result.append(Record(job, Status(r['status']), reason, r['attempted_at'], r['error_detail']))
         return result
