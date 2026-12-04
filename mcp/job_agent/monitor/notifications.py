@@ -84,7 +84,7 @@ def poll_replies(store, config, *, wait_for_classification=False):
                 from zoneinfo import ZoneInfo
                 zone = ZoneInfo(config.engine.timezone)
                 body = '\n'.join(f"[{item[2].astimezone(zone):%H:%M}] {item[0]['body']}" for item in group)
-            if not is_status and not prior:
+            if not is_status and not prior and category != 'rejection':
                 from job_agent.service.draft_reply import suggest
                 draft_key = tuple(item[0]['id'] for item in group)
                 if draft_key not in drafts:
@@ -94,27 +94,31 @@ def poll_replies(store, config, *, wait_for_classification=False):
                 if draft:
                     body += '\n\n建议回复（未发送）：\n' + draft['text']
             invitation = category == 'interview'
-            label = ('📋 51job 状态：' + reply['message_id'].rsplit(':', 1)[-1]) if is_status else '🎯 面试邀约（待确认）' if invitation else '💬 HR 回复'
+            label = ('📋 51job 状态：' + reply['message_id'].rsplit(':', 1)[-1]) if is_status else {
+                'interview': '🎯 面试邀约（待确认）', 'resume_request': '📄 HR 要简历',
+                'question': '💬 HR 提问', 'rejection': '🚫 暂不合适',
+            }.get(category, '💬 HR 回复')
             if merged:
                 label += f'（合并 {len(group)} 条）'
             title = f"{label} · {job['company']} · {job['title']}"
             link = reply.get('chat_url') or links.get(json.dumps(list(identity))) or job['url'] or ''
             from zoneinfo import ZoneInfo
             when = stamp.astimezone(ZoneInfo(config.engine.timezone)).strftime('%m-%d %H:%M')
-            from job_agent.textfmt import kv
             from job_agent.platforms.spec import PLATFORM_LABELS
-            rows = [('平台', PLATFORM_LABELS.get(job['platform'], job['platform'])),
-                    ('公司', job['company'][:100]), ('岗位', job['title'][:100])]
+            rows = [('平台', PLATFORM_LABELS.get(job['platform'], job['platform']))]
             if is_status:
                 rows += [('申请状态', reply['message_id'].rsplit(':', 1)[-1]), ('观测时间', when)]
             else:
-                rows += job_context_rows(job)
+                context = job_context_rows(job)
+                if category == 'rejection':
+                    context = [(label, value) for label, value in context if label in ('薪资', '薪资结构', '城市', '是否双休')]
+                rows += context
                 rows.append(('回复时间', when))
             if invitation:
                 interview_reply = next((item[0] for item in group if item[3] == 'interview'), reply)
                 item = invitation_rows.get(interview_reply['id'], {})
-                rows += [('面试时间', item.get('time_text') or '未说明'), ('形式', item.get('form', 'unknown'))]
-            text_prefix = kv(rows) + '\n'
+                rows += [('面试时间', item.get('time_text') or '未说明'), ('形式', {'online': '线上', 'onsite': '线下', 'phone': '电话'}.get(item.get('form'), '待确认'))]
+            text_prefix = '\n'.join(f'{label}：{value}' for label, value in rows) + '\n'
             if is_status:
                 # Status rows carry no HR text; the stored body only repeats the table.
                 body = '原站没有正文；首次抓取可能是已有状态。'
