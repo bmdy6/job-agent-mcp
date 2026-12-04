@@ -185,10 +185,10 @@ def funnel_stats(group_by='platform', days=None):
         return funnel_from_store(store, load_config(), group_by, days)
 
 
-def funnel_from_store(store, config, group_by='platform', days=None):
+def funnel_from_store(store, config, group_by='platform', days=None, *, population=None):
     """The funnel_stats projection on an existing read-only snapshot."""
     from job_agent.analytics import merged_stats
-    jobs, events = funnel_population(store)
+    jobs, events = population if population is not None else funnel_population(store)
     upstream = store.funnel_stats()  # exact import-compatible early stages
     from job_agent.store.scoring import scores
     upstream['AI评分'] += len(scores(store))

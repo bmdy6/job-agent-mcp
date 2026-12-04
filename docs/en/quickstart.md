@@ -26,6 +26,18 @@ and notifications each need their own configuration and authorization.
 These are project capability levels, not official platform approval or guaranteed
 live compatibility. Unknown outcomes stay unknown and are never automatically resent.
 
+### Capability overview
+
+| Platform | Collect | Apply | Reply Monitor | Status |
+| --- | --- | --- | --- | --- |
+| BOSS (`boss`) | Yes | Communication receipt | Yes | verified |
+| Zhilian (`zhilian`) | Yes | Application; message/attachment tracked separately | Yes | verified |
+| 51job (`51job`) | Yes | Application + specified attachment; no greeting | Yes | verified |
+| Nowcoder (`nowcoder`) | Yes | Default online resume; formal receipt, no greeting | Yes | verified |
+| Liepin (`liepin`) | Yes | Blocked: formal resume flow unverified | Yes | blocked |
+
+Reply monitoring support does not imply a live session; explicitly configure and probe each platform.
+
 ## 2. Install and run the synthetic demo
 
 Prerequisites: Git, Python 3.10+ and [uv](https://docs.astral.sh/uv/getting-started/installation/).
