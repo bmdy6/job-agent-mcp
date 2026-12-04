@@ -90,8 +90,9 @@ class EngineSettings(BaseModel):
     monitor: MonitorSettings = Field(default_factory=MonitorSettings)
     live_send_enabled: bool = Field(default=False, strict=True)
     # true: an unverified (unknown) outcome stops that platform for the rest of the batch.
-    # false: skip just that job (never retried) and keep delivering the others.
+    # false: skip that job (never retried), subject to the consecutive failure breaker.
     stop_on_unverified: bool = Field(default=False, strict=True)
+    max_consecutive_unverified: int = Field(default=3, ge=1, strict=True)
     max_job_age_hours: float = Field(default=48.0, gt=0, allow_inf_nan=False)
     dry_run: bool = Field(default=True, strict=True)
     task_space_name: str = Field(default='job-agent 投递', min_length=1)
