@@ -140,7 +140,7 @@ MESSAGES_JS = '''() => { /* boss.messages */
  const pins=[...document.querySelectorAll('.friend-top')];
  const s=node?.__vue__?.$props?.source || owner?.topList?.[pins.indexOf(selected)];
  return {current_job_id:s?.encryptJobId,current_conversation_id:s?.uniqueId,rows:[...document.querySelectorAll('.message-item[data-mid]')].map(e=>({
- id:e.getAttribute('data-mid'),job_id:s?.encryptJobId,boss_id:s?.encryptBossId,company:s?.brandName,job_title:s?.title||s?.jobName,
+ id:e.getAttribute('data-mid'),job_id:s?.encryptJobId,boss_id:s?.encryptBossId,company:s?.brandName,job_title:s?.jobName||document.querySelector('.position-name')?.innerText.trim()||s?.title,
  direction:e.classList.contains('item-myself')?'outgoing':e.classList.contains('item-friend')?'incoming':'system',
  body:e.querySelector('.text-content')?.textContent||'',message_type:e.__vue__?.$props?.message?.messageType,
  system_text:e.classList.contains('item-system')?(e.querySelector('.hyper-link')?.textContent||e.__vue__?.$props?.message?.text||''):'',card:!!e.querySelector('.message-card-wrap'),
@@ -457,7 +457,7 @@ CHAT_IDENTITY_JS = """() => { /* boss.chat_identity */
  const owner=document.querySelector('[role=listitem]')?.__vue__?.$parent?.$parent;
  const pins=[...document.querySelectorAll('.friend-top')];
  const s=node?.__vue__?.$props?.source || owner?.topList?.[pins.indexOf(selected)];
- return {job_id:s?.encryptJobId,conversation_id:s?.uniqueId,company:s?.brandName,title:s?.jobName,
+ return {job_id:s?.encryptJobId,conversation_id:s?.uniqueId,company:s?.brandName,title:s?.jobName||document.querySelector('.position-name')?.innerText.trim(),
  header_title:document.querySelector('.position-name')?.innerText.trim()};
 }"""
 
