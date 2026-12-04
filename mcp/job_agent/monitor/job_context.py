@@ -2,15 +2,33 @@
 import re
 
 
-_SCHEDULE = (
+_REST_DAYS = (
     ('双休', r'双休|周末双休|做五休二|五天工作制|双休日'),
     ('大小周', r'大小周'), ('单休', r'单休'), ('排班/轮休', r'排班|轮休'),
+)
+_SCHEDULE = (
     ('弹性工作', r'弹性工作|弹性打卡|不打卡'),
     ('远程办公', r'远程办公|居家办公|全远程|\bRemote\b'),
     ('混合办公', r'混合办公|部分远程'),
     ('六险一金', r'六险一金'), ('五险一金', r'五险一金'),
     ('补充医疗', r'补充医疗'), ('年终奖', r'年终奖'),
 )
+_SALARY_MONTHS = re.compile(
+    r'(?<!\d)(1[0-9]|2[0-4])(?:\s*([-~～–—至到])\s*(1[0-9]|2[0-4]))?'
+    r'\s*(?:薪|个?月(?:薪资|工资|薪酬))')
+
+
+def _salary_structure(text):
+    tags = []
+    for match in _SALARY_MONTHS.finditer(text):
+        tag = match[1] + (match[2] + match[3] if match[3] else '') + '薪'
+        if tag not in tags:
+            tags.append(tag)
+    if not tags and '年底双薪' in text:
+        tags.append('13薪')
+    return ' / '.join(tags)
+
+
 _TECH = (
     ('Agent', r'\bagents?\b|智能体'), ('LLM/大模型', r'\bLLMs?\b|大模型'),
     ('RAG', r'\bRAG\b'), ('LangChain/LangGraph', r'\b(?:LangChain|LangGraph)\b'),
@@ -39,10 +57,16 @@ def _snippet(jd):
 
 
 def job_context_rows(job: dict) -> list[tuple[str, str]]:
-    """Return only supplied metadata; schedule absence is explicit for a supplied JD."""
+    """Return supplied metadata, with an explicit rest-day status even without a JD."""
     values = {key: str(job.get(key) or '').strip()
               for key in ('salary', 'city', 'experience', 'education', 'jd')}
     rows = []
+    salary_structure = _salary_structure(values['jd'])
+    if salary_structure and not _salary_structure(values['salary']):
+        if values['salary']:
+            values['salary'] += f'（{salary_structure}）'
+        else:
+            rows.append(('薪资结构', salary_structure))
     for key, label in (('salary', '薪资'), ('city', '城市')):
         if values[key]:
             rows.append((label, values[key]))
@@ -50,11 +74,14 @@ def job_context_rows(job: dict) -> list[tuple[str, str]]:
     if requirements:
         rows.append(('要求', ' / '.join(requirements)))
     jd = values['jd']
+    rest_days = [label for label, pattern in _REST_DAYS if re.search(pattern, jd, re.I)]
+    rows.append(('是否双休', rest_days[0] if len(rest_days) == 1 else '不确定'))
     if jd:
         tags = [label for label, pattern in _SCHEDULE if re.search(pattern, jd, re.I)]
         hours = re.findall(r'(?<!\d)(?:[01]?\d|2[0-3])[:：][0-5]\d\s*[-–—~～至到]\s*(?:[01]?\d|2[0-3])[:：][0-5]\d|[朝早]九晚六', jd)
         tags.extend(dict.fromkeys(re.sub(r'\s+', '', hour) for hour in hours))
-        rows.append(('作息/福利', ' / '.join(tags) or 'JD 未写明（建议直接问 HR）'))
+        if tags:
+            rows.append(('作息/福利', ' / '.join(tags)))
         tech = [label for label, pattern in _TECH if re.search(pattern, jd, re.I)][:6]
         summary = ('[' + ' / '.join(tech) + '] ' if tech else '') + _snippet(jd)
         if summary:
