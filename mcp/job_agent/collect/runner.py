@@ -5,7 +5,7 @@ from job_agent.browser.platform_lock import platform_lock, PlatformBusy
 import random
 import logging
 import time
-from job_agent.browser.base import Browser, BrowserError, SpaceUnavailable
+from job_agent.browser.base import Browser, BrowserError, SpaceUnavailable, PageTimeout
 from job_agent.platforms.base import JobSource, SearchQuery, search_skip_counts
 from job_agent.platforms.spec import spec_for
 from job_agent.collect.filters import filter_reasons
@@ -166,9 +166,20 @@ class Collector:
             # Fresh candidates first; catch-up spends only the same remaining cap.
             details.backlog(backlog)
         result['details_selected'] = len(details.selected)
+        consecutive_timeouts = 0
         for listing in details.selected.values():
             yield
-            jd = source.detail(space, listing)
+            try:
+                jd = source.detail(space, listing)
+            except PageTimeout:
+                result['detail_timeouts'] = result.get('detail_timeouts', 0) + 1
+                consecutive_timeouts += 1
+                log.warning('detail timeout platform=%s job=%s consecutive=%s',
+                            name, listing.platform_job_id, consecutive_timeouts)
+                if consecutive_timeouts >= 3:
+                    break
+                continue
+            consecutive_timeouts = 0
             if jd:
                 self.repo.set_jd(listing, jd)
                 result['details'] += 1

@@ -136,6 +136,8 @@ class Monitor:
             # A persisted pause belongs to the platform, not just the collection
             # or delivery worker. Snapshot before obtaining a browser space; a
             # pause present at the start stays effective for this whole poll.
+            from job_agent.service.safety import try_auto_resume_paused_platforms
+            try_auto_resume_paused_platforms(self.store, self.config)
             shared_pauses = self.store.paused_platforms()
             sources = [s for s in self.sources if self.settings.enabled(s.platform)]
             now = time.time()

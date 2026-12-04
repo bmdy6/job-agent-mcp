@@ -13,7 +13,7 @@ from job_agent.user_action import (
     PAUSE_REASONS, SESSION_REASONS, account_action, account_reason, rearm_account_actions,
 )
 
-AUTO_RESUME_REASONS = frozenset({'risk_control', 'unexpected_redirect'})
+AUTO_RESUME_REASONS = frozenset({'risk_control', 'unexpected_redirect', 'login_required'})
 AUTO_RESUME_BACKOFF_SECONDS = (7200, 14400, 28800, 86400)
 
 
@@ -24,7 +24,7 @@ def pause_probe_due(pause_token, probe_state, now_ts):
     paused_at = pause_token[1]
     try:
         paused_at_ts = datetime.fromisoformat(paused_at.replace('Z', '+00:00')).timestamp()
-        next_probe_at = paused_at_ts + AUTO_RESUME_BACKOFF_SECONDS[0]
+        next_probe_at = paused_at_ts + (1800 if pause_token[0] == 'login_required' else AUTO_RESUME_BACKOFF_SECONDS[0])
         if probe_state.get('paused_at') == paused_at:
             next_probe_at = float(probe_state.get('next_probe_at', next_probe_at))
         return math.isfinite(next_probe_at) and now_ts >= next_probe_at
@@ -149,6 +149,8 @@ class PlatformSafety:
             return {**res, 'probed': True, 'auto': True}
         attempts += 1
         backoff = AUTO_RESUME_BACKOFF_SECONDS[min(attempts, len(AUTO_RESUME_BACKOFF_SECONDS) - 1)]
+        if res.get('reason') == 'login_required':
+            backoff = min(backoff, 1800)
         # inspect() refreshes a blocked pause. Bind backoff to that new token,
         # but never attach it to a concurrent pause that defeated the resume CAS.
         current = self.repo.pause_token(platform)
