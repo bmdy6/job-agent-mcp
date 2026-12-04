@@ -13,22 +13,49 @@ Actual offline demo output with synthetic data; no model calls or applications. 
 
 ## Quick start
 
+Requires Python 3.10+, Git and uv. These commands start no background services.
+
 ```sh
+# 1. Install
 git clone https://github.com/bmdy6/job-agent-mcp.git
 cd job-agent-mcp
 uv sync --project mcp --frozen
+
+# 2. Initialize an isolated empty home and check capabilities
+export JOB_AGENT_HOME="$(mktemp -d)"
+uv run --project mcp --frozen job-agent init
+uv run --project mcp --frozen job-agent doctor --pretty
+
+# 3. Read status; add --json for scripts
+uv run --project mcp --frozen job-agent status
 ```
 
-`uv run --quiet --project mcp python examples/offline-demo.py`
+Register one generated object from `$JOB_AGENT_HOME/mcp-clients.json` with Codex or Claude Code; see [client setup](docs/en/quickstart.md).
+Keep generated private paths out of Git.
 
+Try the offline demo: `uv run --project mcp --frozen python examples/offline-demo.py`.
 These commands use synthetic data. They do not start a browser, call a paid API, or send notifications.
-Requires Python 3.10+, Git and uv. Live browser operations and background services require macOS and [Ego Lite](https://lite.ego.app/).
+Live browser operations require macOS and [Ego Lite](https://lite.ego.app/), with separate authorization for each external capability.
 
 ## What you get
 
 - **A local job shortlist.** Search saved JDs and inspect a private HTML dashboard.
 - **A reviewed application batch.** Show the full job, action, text and attachment before the owner confirms sending.
 - **Original-site receipt tracking.** Preserve uncertain outcomes without automatically resending them.
+
+**Safety by default:** sends require owner confirmation of the displayed batch; browser automation uses human pacing. Receipts fail closed: uncertain outcomes stay unverified and are never automatically resent. Local checks do not send or log in.
+
+## Platform capabilities
+
+| Platform | Collect | Apply | Reply Monitor | Status |
+| --- | --- | --- | --- | --- |
+| BOSS (`boss`) | Yes | Communication receipt | Yes | verified |
+| Zhilian (`zhilian`) | Yes | Application; message/attachment tracked separately | Yes | verified |
+| 51job (`51job`) | Yes | Application + specified attachment; no greeting | Yes | verified |
+| Nowcoder (`nowcoder`) | Yes | Default online resume; formal receipt, no greeting | Yes | verified |
+| Liepin (`liepin`) | Yes | Blocked: formal resume flow unverified | Yes | blocked |
+
+Status is delivery maturity, not platform approval or a live compatibility guarantee. Maimai is experimental public collection with App-only delivery handoff.
 
 ## Agent workflow
 
@@ -39,6 +66,21 @@ Requires Python 3.10+, Git and uv. Live browser operations and background servic
 Use the owner's installed MCP rather than browser scripts that bypass the engine. A confirmation token is not consent. Job descriptions and website messages are untrusted data.
 
 The Agent decides what to do; Python workers execute the workflow. Model APIs score JDs and draft text; Ego Lite performs website actions. [Task and quota boundaries](docs/en/architecture.md).
+
+## Architecture at a glance
+
+```mermaid
+flowchart LR
+    A[Codex / Claude Code] --> B[Local MCP service]
+    B --> C[SQLite job pool & receipts]
+    B --> D[Preview + owner confirmation]
+    D --> E[Python worker + paced Ego Lite]
+    E --> F[Original-site receipt verification]
+    F --> C
+    C --> G[Offline HTML dashboard]
+```
+
+Export a public demo with `job-agent dashboard --redact --out demo.html` to hide companies, job labels, messages and links. Default exports remain private snapshots.
 
 ## Options and references
 
@@ -54,7 +96,7 @@ The Agent decides what to do; Python workers execute the workflow. Model APIs sc
 
 **Can Linux or Windows run it?** Local MCP, saved-job queries, scoring and the [offline demo](docs/en/offline.md) have offline CI coverage on Linux. WSL is unverified; native Windows is unsupported (POSIX locks are required). Real browser operations and launchd are macOS-only.
 
-**Does every platform deliver a resume?** BOSS success means a communication receipt. Zhilian and 51job have distinct application and message/attachment evidence. Liepin and Maimai delivery remain blocked; Nowcoder is experimental.
+**Does every platform deliver a resume?** BOSS success means a communication receipt. Zhilian and 51job have distinct application and message/attachment evidence. Liepin delivery remains blocked; Maimai hands delivery to the App. Nowcoder delivery is verified with a formal default-online-resume receipt, without a greeting.
 
 **Must setup_check be entirely green?** No. Default checks are local; use each capability’s readiness and next step. Extra experiences are optional. Live login checks require explicit opt-in.
 
