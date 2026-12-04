@@ -26,6 +26,7 @@ REASON_LABELS = {
     'platform_paused':'平台已暂停，待核实原因',
     'agency_identity_unverified':'猎头/代招身份未验收，已排除重复挑选',
     'risk_control_paused':'原站风控暂停，需本人处理', 'login_paused':'登录暂停，需本人处理',
+    'consecutive_unverified_stop':'连续投递失败，本批次停止该平台',
     'collection_error_or_previous_batch_stop':'采集或此前批次异常，本轮暂停',
     'unverified_cooldown':'结果不明冷却中', 'unverified_daily_stop':'今日不明结果达上限，明天继续',
     'delivery_disabled':'本轮未启用投递','platform_disabled':'平台未启用',

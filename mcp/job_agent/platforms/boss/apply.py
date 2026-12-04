@@ -112,7 +112,7 @@ class BossAdapter:
         An editable form can be submitted once through its verified visible
         input and button. Other dialogs and unresolved states are not replayed.
         """
-        deadline=monotonic()+10
+        deadline=monotonic()+15
         while True:
             self._guard()
             tabs=self.space.tabs()
@@ -121,10 +121,14 @@ class BossAdapter:
             if not pages.is_chat_url(self.page.url()):
                 state=self.page.evaluate(pages.CONTACT_STATE_JS)
                 kind=state.get('kind') if isinstance(state,dict) else 'unknown'
+                if kind=='daily_limit':
+                    raise pages.DailyLimit('原站沟通限额已达上限；不重试')
+                if kind=='contact_blocked':
+                    raise pages.PlatformStateError('原站会员或简历提示阻止沟通；不自动确认')
                 if kind=='editable_contact':
                     if not self.modal_submitted:
                         self._submit_editable_contact(prior)
-                        deadline=monotonic()+10
+                        deadline=monotonic()+15
                         continue
                     # A submit that has not navigated yet is observed, never pressed again.
                 elif kind!='none':

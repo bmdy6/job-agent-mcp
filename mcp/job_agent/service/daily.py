@@ -143,8 +143,13 @@ def delivery_checkpoint(store, result, config):
 
 # Both only mean collection ended early today; saved jobs stay deliverable.
 NON_BLOCKING_COLLECTION_ERRORS = frozenset({'collection_timeout', 'daily_limit', 'hourly_limit'})
-# Another worker (usually the monitor) held the platform lock. The platform is
-# skipped this round and resumes on the next periodic trigger; it is not an error.
+# Only auth, safety and unavailable-browser failures block saved candidates.
+BLOCKING_COLLECTION_ERRORS = frozenset({
+    'risk_control', 'unexpected_redirect', 'login_required', 'login_paused',
+    'not_logged_in', 'login_expired', 'auth_required', 'account_type',
+    'space_unavailable', 'ego_cli_unavailable', 'ego_connection_error', 'ego_startup_failed',
+})
+# Preserve lock contention as a separate scheduling deferral, not a hard error.
 BUSY_COLLECTION_ERRORS = frozenset({'platform_busy'})
 
 
@@ -294,7 +299,7 @@ def _daily_once(*, result, previous, config=None, max_per_platform=None, collect
                 # A collection timeout only means collection stopped early: jobs already saved
                 # (and older candidates) stay deliverable. Risk/login/space errors still block.
                 blocked={p for p,s in result['collection'].get('platforms',{}).items()
-                         if s.get('error') and s.get('error') not in NON_BLOCKING_COLLECTION_ERRORS} | paused.keys()
+                         if s.get('error') in BLOCKING_COLLECTION_ERRORS | BUSY_COLLECTION_ERRORS} | paused.keys()
                 resume_blocks={p:reason.value for p,cfg in config.engine.platforms.items() if cfg.enabled
                                and (reason:=resume_block_reason(p,cfg))}
                 blocked.update(resume_blocks)
@@ -394,6 +399,9 @@ def _daily_once(*, result, previous, config=None, max_per_platform=None, collect
                                 reasons=Counter(stats['reasons'])
                                 reasons.update(r.reason.value for r in records if r.reason.value)
                                 stats['reasons']=dict(reasons)
+                                if any('consecutive_unverified_stop' in r.error_detail for r in records):
+                                    stats['stop_reason']='consecutive_unverified_stop'
+                                    blocked.add(p)
                                 hard_stop=any(r.reason.value in {'risk_control','login_required','task_space'} for r in records)
                                 unknown=[r for r in records if r.status==Status.UNVERIFIED and r.reason.value not in {'risk_control','login_required','task_space'}]
                                 if unknown and not hard_stop and not config.engine.stop_on_unverified:
