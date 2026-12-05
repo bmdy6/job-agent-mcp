@@ -1,9 +1,38 @@
 """Bounded, opt-in tab reuse for consecutive infinite-scroll search pages."""
 from contextlib import contextmanager
 from copy import copy
+import random
+import time
+
+from job_agent.browser.base import PageTimeout
+
+
+def read_projection(page, projection, ready, guard):
+    # DOM hydration can lag navigation. Poll only reads, never retry navigation.
+    deadline = time.monotonic() + 10
+    while True:
+        data = page.evaluate(projection)
+        guard(data)
+        if ready(data):
+            return data
+        if time.monotonic() >= deadline:
+            raise PageTimeout('采集页面尚未加载')
+        time.sleep(0.5)
 
 
 class ScrollSearchSession:
+    def search(self, space, query):
+        steps=self.search_steps(space,query)
+        try:
+            while True:
+                try: next(steps)
+                except StopIteration as done: return done.value
+                before=getattr(self,'before_operation',None)
+                if before: before()
+                else: time.sleep(random.uniform(*getattr(self,'interval_seconds',(8,15))))
+        finally:
+            steps.close()
+
     @contextmanager
     def search_session(self):
         # Runtime configuration is shared, tab state belongs only to this collection.
