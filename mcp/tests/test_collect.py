@@ -170,9 +170,10 @@ class MoreCollectTest(unittest.TestCase):
         self.assertFalse(bad.calls + good.calls)
 
     def test_detail_error_keeps_listing_and_stops_only_platform(self):
+        from job_agent.browser.base import RiskControl
         bad, good = Source(), Source('liepin')
         def fail(*a):
-            raise BrowserError('risk')
+            raise RiskControl('risk')
         bad.detail = fail
         result = self.run_collect([bad, good])
         self.assertEqual(result['failed'], 1)

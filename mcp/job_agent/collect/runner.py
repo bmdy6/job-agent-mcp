@@ -9,7 +9,11 @@ from job_agent.browser.base import Browser, BrowserError, SpaceUnavailable, Page
 from job_agent.platforms.base import JobSource, SearchQuery, search_skip_counts
 from job_agent.platforms.spec import spec_for
 from job_agent.collect.filters import filter_reasons
-from job_agent.collect.deadline import platform_deadline
+from job_agent.collect.deadline import platform_deadline, CollectionTimeout
+from job_agent.platforms.boss.pages import CollectionError as BossCollectionError
+from job_agent.platforms.liepin.pages import CollectionError as LiepinCollectionError
+from job_agent.platforms.job51.pages import CollectionError as Job51CollectionError
+from job_agent.platforms.zhilian.pages import CollectionError as ZhilianCollectionError
 from job_agent.engine.rate import RateDeferred
 
 
@@ -166,20 +170,33 @@ class Collector:
             # Fresh candidates first; catch-up spends only the same remaining cap.
             details.backlog(backlog)
         result['details_selected'] = len(details.selected)
-        consecutive_timeouts = 0
+        consecutive_errors = 0
         for listing in details.selected.values():
             yield
             try:
                 jd = source.detail(space, listing)
-            except PageTimeout:
-                result['detail_timeouts'] = result.get('detail_timeouts', 0) + 1
-                consecutive_timeouts += 1
-                log.warning('detail timeout platform=%s job=%s consecutive=%s',
-                            name, listing.platform_job_id, consecutive_timeouts)
-                if consecutive_timeouts >= 3:
+            except BrowserError as error:
+                # Authentication, safety, structure and infrastructure failures
+                # still propagate to the platform-level handler.
+                if isinstance(error, (SpaceUnavailable, CollectionTimeout,
+                                      BossCollectionError, LiepinCollectionError,
+                                      Job51CollectionError, ZhilianCollectionError)) or error.code in {
+                        'risk_control', 'unexpected_redirect', 'login_required',
+                        'login_expired', 'auth_required', 'space_unavailable',
+                        'task_space', 'ego_cli_unavailable', 'ego_connection_error',
+                        'ego_startup_failed'}:
+                    raise
+                result['detail_errors'] = result.get('detail_errors', 0) + 1
+                if isinstance(error, PageTimeout):
+                    result['detail_timeouts'] = result.get('detail_timeouts', 0) + 1
+                self.repo.defer_detail(listing, error.code)
+                consecutive_errors += 1
+                log.warning('detail error platform=%s job=%s code=%s consecutive=%s',
+                            name, listing.platform_job_id, error.code, consecutive_errors)
+                if consecutive_errors >= 3:
                     break
                 continue
-            consecutive_timeouts = 0
+            consecutive_errors = 0
             if jd:
                 self.repo.set_jd(listing, jd)
                 result['details'] += 1
