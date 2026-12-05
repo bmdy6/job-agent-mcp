@@ -6,6 +6,35 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from job_agent.platforms.spec import PLATFORMS, Platform
 
 
+# Search identifiers are strings so leading zeroes survive YAML round trips.
+# Existing entries match pages.CITY_CODES and the legacy example.
+DEFAULT_CITY_CODES = {
+    'boss': {
+        '全国': '100010000', '上海': '101020100', '北京': '101010100',
+        '深圳': '101280600', '广州': '101280100', '杭州': '101210100',
+        '苏州': '101190400', '南京': '101190100', '无锡': '101190200',
+        '合肥': '101220100', '成都': '101270100', '武汉': '101200100',
+    },
+    'zhilian': {
+        '全国': '489', '上海': '538', '北京': '530', '深圳': '765',
+        '广州': '763', '杭州': '653', '苏州': '639', '南京': '635',
+        '无锡': '636', '合肥': '664', '成都': '801', '武汉': '736',
+    },
+    '51job': {
+        '全国': '000000', '上海': '020000', '北京': '010000',
+        '深圳': '040000', '广州': '030200', '杭州': '080200',
+        '苏州': '070300', '南京': '070200', '无锡': '070400',
+        '合肥': '150200', '成都': '090200', '武汉': '180200',
+    },
+    'liepin': {
+        '全国': '410', '上海': '020', '北京': '010', '深圳': '050090',
+        '广州': '050020', '杭州': '070020', '苏州': '060080',
+        '南京': '060020', '无锡': '060100', '合肥': '080020',
+        '成都': '280020', '武汉': '170020',
+    },
+}
+
+
 class Model(BaseModel):
     model_config = ConfigDict(extra='forbid')
 
@@ -83,6 +112,15 @@ class CollectSettings(Model):
             migrated[name]=options
         data['platforms']=migrated
         return data
+
+    @model_validator(mode='after')
+    def city_defaults(self):
+        self.platforms = {
+            name: options.model_copy(update={
+                'city_codes': {**DEFAULT_CITY_CODES.get(name, {}), **options.city_codes}})
+            for name, options in self.platforms.items()
+        }
+        return self
 
     def timeout_seconds(self, platform):
         if self.platform_timeout_seconds is not None:
