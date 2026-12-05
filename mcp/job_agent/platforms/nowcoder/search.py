@@ -1,4 +1,5 @@
 """Read-only Nowcoder JobSource; all scheduling is owned by collect/."""
+from contextlib import closing
 import json
 
 from job_agent.platforms.nowcoder import pages
@@ -25,8 +26,7 @@ class NowcoderJobSource:
         self.skipped_rows = 0
         self.skip_reasons = dict.fromkeys(pages.SEARCH_SKIP_REASONS, 0)
         url=pages.search_url(query)
-        page=space.new_page()
-        try:
+        with closing(space.new_page()) as page:
             page.goto(url,wait_ms=15000)
             pages.guard(page.evaluate(pages.GUARD_JS))
             yield
@@ -50,17 +50,14 @@ class NowcoderJobSource:
             self.skip_reasons = counts
             self.skipped_rows=len(data['items'])-len(rows)
             return rows
-        finally:page.close()
 
     def detail(self,space,listing):
         if listing.platform!=self.platform:raise ValueError('岗位平台不匹配')
         url=pages.clean_job_url(listing.url)
-        page=space.new_page()
-        try:
+        with closing(space.new_page()) as page:
             page.goto(url,wait_ms=15000)
             pages.guard(page.evaluate(pages.GUARD_JS))
             page.wait_for('.job-detail-word')
             return pages.parse_detail(page.evaluate(pages.DETAIL_JS),listing)
-        finally:page.close()
 
 JobSource=NowcoderJobSource
