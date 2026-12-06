@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from job_agent.config.layers import deep_merge, expand_shorthand
 from job_agent.config.llm import LLMSettings, ProfileSettings, PromptSettings, DeploySettings
 from job_agent.config.followup import FollowupSettings
 from job_agent.config.ops import OpsSettings
@@ -197,6 +198,11 @@ class Settings(ConfigModel):
     platforms: list[Platform] = Field(default_factory=list)
     browser: BrowserSettings = Field(default_factory=BrowserSettings)
 
+    @model_validator(mode='before')
+    @classmethod
+    def expand_layers(cls, data):
+        return expand_shorthand(data)
+
     @model_validator(mode='after')
     def model_references(self):
         for purpose in ('scoring','greetings','reply_classification','draft_reply'):
@@ -231,9 +237,10 @@ def job_agent_home() -> Path:
     return path
 
 
-def load_config_data(*, select=None) -> dict:
+def load_config_data(path=None, *, select=None) -> dict:
     """Read effective YAML, with an optional consumer scope for both sources."""
-    path = job_agent_home() / 'config.yaml'
+    path = Path(path).expanduser() if path is not None else job_agent_home() / 'config.yaml'
+    reject_test_production_path(path)
     try:
         data = yaml.safe_load(path.read_text(encoding='utf-8')) if path.exists() else {}
     except yaml.YAMLError as exc:
@@ -242,11 +249,25 @@ def load_config_data(*, select=None) -> dict:
         data = {}
     if not isinstance(data, dict):
         raise ValueError('config.yaml must be a mapping')
+    override = path.with_name('config.override.yaml')
+    reject_test_production_path(override)
+    if override.exists():
+        try:
+            extra = yaml.safe_load(override.read_text(encoding='utf-8'))
+        except yaml.YAMLError as exc:
+            raise ValueError('Invalid config.override.yaml YAML') from exc
+        if extra is None:
+            extra = {}
+        if not isinstance(extra, dict):
+            raise ValueError('config.override.yaml must be a mapping')
+        data = deep_merge(data, extra)
+    data = expand_shorthand(data)
     if select is not None:
         data = select(data)
     # Optional additive settings live separately while older monitor runtimes
     # still validate config.yaml with extra='forbid'. Main config wins if upgraded.
-    extension = job_agent_home() / 'daily.yaml'
+    extension = path.with_name('daily.yaml')
+    reject_test_production_path(extension)
     if extension.exists():
         try:
             extra = yaml.safe_load(extension.read_text(encoding='utf-8')) or {}
@@ -267,5 +288,5 @@ def load_config_data(*, select=None) -> dict:
     return data
 
 
-def load_config() -> Settings:
-    return Settings.model_validate(load_config_data())
+def load_config(path=None) -> Settings:
+    return Settings.model_validate(load_config_data(path))

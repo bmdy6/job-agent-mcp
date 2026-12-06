@@ -141,7 +141,7 @@ def _destination(channel, resolve_secret):
 
 
 def prepare_group(store, entries, *, prefix, suffix, name, channel, resolve_secret,
-                  title, text_prefix, body, url, reply, is_status):
+                  title, text_prefix, body, url, reply, is_status, burst_members=()):
     transport = 'telegram' if channel.type == 'telegram' else channel.format
     indexed = {}
     for entry in entries:
@@ -215,5 +215,6 @@ def prepare_group(store, entries, *, prefix, suffix, name, channel, resolve_secr
             indexed[index] = {'id': ident, 'title': part_title, 'body': part_body,
                               'url': part_url, 'status': 'pending'}
         store.notification_receipt(indexed[0]['id'], {'reply_group': manifest(parts),
-            'reply_destination': destination, 'reply_group_error': None})
+            'reply_destination': destination, 'reply_group_error': None,
+            **({'reply_burst': list(burst_members)} if burst_members else {})})
     return [indexed[i] for i in range(len(parts))]

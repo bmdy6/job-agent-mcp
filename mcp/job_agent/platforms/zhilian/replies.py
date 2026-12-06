@@ -1,4 +1,5 @@
 """Read existing sessions only; latest loaded messages, not a full-history export."""
+from contextlib import closing
 import time
 from job_agent.platforms.zhilian import pages
 
@@ -7,8 +8,7 @@ class ZhilianReplySource:
     platform = 'zhilian'
 
     def fetch(self, space, *, since=None, cursor=None):
-        page = space.new_page()
-        try:
+        with closing(space.new_page()) as page:
             page.goto(pages.CHAT_URL, wait_ms=10000)
             pages.guard(page.evaluate(pages.STATE_JS))
             page.wait_for(pages.LIST)
@@ -60,8 +60,6 @@ class ZhilianReplySource:
                 if cursor is not None:
                     cursor.acknowledge(summary)
             return result
-        finally:
-            page.close()
 
 
 ReplySource = ZhilianReplySource

@@ -21,10 +21,10 @@ class PartialReceiptTests(unittest.TestCase):
             self.engine.run();self.engine.run()
         send.assert_called_once()
         row=self.store.records()[0]
-        self.assertEqual(row.status,Status.UNVERIFIED)
+        self.assertEqual(row.status,Status.SENT)
         self.assertEqual(row.reason.value,'application_confirmed_attachment_unknown')
         text=summary([row],dry_run=False)
-        self.assertIn('待核验',text.splitlines()[0])
+        self.assertIn('完成',text.splitlines()[0])
         self.assertIn('申请已确认',text)
         self.assertIn('附件未确认',text)
 

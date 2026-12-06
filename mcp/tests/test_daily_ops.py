@@ -119,7 +119,7 @@ class QueueOpsTest(unittest.TestCase):
 
 
 class DailyCollectionResumeTest(unittest.TestCase):
-    def test_budget_deferred_collection_is_not_marked_completed_for_today(self):
+    def test_budget_bounded_collection_is_completed_for_today(self):
         from job_agent.service.daily import daily_once
         cfg=Settings(daily={'enabled':True,'deliver_enabled':False})
         with tempfile.TemporaryDirectory() as tmp,patch.dict(os.environ,JOB_AGENT_HOME=tmp):
@@ -129,11 +129,11 @@ class DailyCollectionResumeTest(unittest.TestCase):
                 return {'failed':0,'platforms':{'boss':{'pages':2,'jobs':60,'lists_deferred':True,'budget_exhausted':True}}}
             first=daily_once(config=cfg,collect_fn=collect)
             second=daily_once(config=cfg,collect_fn=collect)
-            self.assertFalse(first['collection_complete'])
-            self.assertEqual(first['status'],'deferred')
-            self.assertEqual(first['reason_code'],'collection_pending')
-            self.assertFalse(second.get('already_completed',False))
-            self.assertEqual(len(calls),2)
+            self.assertTrue(first['collection_complete'])
+            self.assertEqual(first['status'],'completed')
+            self.assertEqual(first['reason_code'],'ok')
+            self.assertTrue(second.get('already_completed',False))
+            self.assertEqual(len(calls),1)
 
 class ReasonCodeAuditTest(unittest.TestCase):
     def test_audit_counts_window_and_hides_unrecognized_error_tokens(self):

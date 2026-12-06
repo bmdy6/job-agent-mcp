@@ -54,8 +54,8 @@
 | zhilian | verified | required | reject | yes |
 | liepin | blocked | required | reject | no |
 | 51job | verified | required | reject | no |
-| nowcoder | experimental | required | reject | no |
-| maimai | blocked | optional | reject | no |
+| nowcoder | verified | required | reject | no |
+| maimai | experimental | optional | reject | no |
 
 `verified` 只允许进入既有安全检查，不保证投递成功。blocked / experimental 在创建任务空间、平台锁、attempted_at 和发送之前返回能力 hold。dry-run 继续仅接受内置 FakeAdapter、FakePreflight、FakeTaskSpaces；实时组装继续检查注册的精确具体类型，结构化协议不授予发送权限。
 

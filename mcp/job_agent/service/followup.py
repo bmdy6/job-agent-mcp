@@ -157,6 +157,10 @@ def notify_report(store, config, report):
     """Daily stable preview key; freeze and retry only the user Telegram notice."""
     if not config.notify.enabled:
         return []
+    if report.get('mode') != 'auto' and (
+            report.get('mode') != 'preview' or not report.get('preview_key')
+            or not report.get('items')):
+        return []
     from job_agent.service.deliver import notification_channels
     if report['mode']=='auto':
         from job_agent.service.deliver import drain_notifications

@@ -1,3 +1,4 @@
+from contextlib import closing
 from job_agent.platforms.hr import detail as with_hr, listing_hr
 """Read-only 51job source. Scheduling/rate limits belong to collect/."""
 import random
@@ -30,8 +31,7 @@ class Job51JobSource:
 
     def search_steps(self, space, query):
         url = pages.search_url(query, getattr(self,'city_codes',None))
-        page = space.new_page()
-        try:
+        with closing(space.new_page()) as page:
             page.goto(url, wait_ms=15000)
             data = page.evaluate(pages.SEARCH_JS)
             pages.collection_guard(data)
@@ -41,19 +41,14 @@ class Job51JobSource:
             rows = pages.parse_search(data,query)
             self.skipped_rows = len(data['items']) - len(rows)
             return listing_hr(page, self.platform, rows)
-        finally:
-            page.close()
 
     def detail(self, space, listing):
         if listing.platform != self.platform:
             raise ValueError('岗位平台不匹配')
         url = pages.clean_job_url(listing.url)
-        page = space.new_page()
-        try:
+        with closing(space.new_page()) as page:
             page.goto(url, wait_ms=15000)
             if hasattr(page,'read_detail'): page.read_detail()
             return with_hr(page, self.platform, pages.parse_detail(page.evaluate(pages.DETAIL_JS),listing))
-        finally:
-            page.close()
 
 JobSource = Job51JobSource

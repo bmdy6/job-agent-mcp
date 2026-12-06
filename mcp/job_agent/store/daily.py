@@ -4,9 +4,22 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 from job_agent.engine.cooldown import duplicate, CooldownSettings
 from job_agent.config.calendar import effective_limit
+from job_agent.domain.eligibility import eligibility_reasons, parse_monthly_salary_lower_k
 
 
 class DailyQueue:
+    def precheck_retry_exhausted(self, job_id):
+        """Two persisted pre-effect failures exhaust the single automatic retry."""
+        return self.connection.execute("""SELECT COUNT(*)>=2 FROM deliveries
+            WHERE job_id=? AND status='failed' AND reason_code='precheck_error'""",
+            (job_id,)).fetchone()[0] == 1
+
+    def freshness_retry_exhausted(self, job_id):
+        """An unreadable stale vacancy gets one automatic retry, without sending."""
+        return self.connection.execute("""SELECT COUNT(*)>=2 FROM deliveries
+            WHERE job_id=? AND status='pending' AND reason_code='freshness_unknown'""",
+            (job_id,)).fetchone()[0] == 1
+
     def attempt_times(self, platform):
         return [r[0] for r in self.connection.execute("""SELECT a.attempted_at FROM delivery_attempts a
             JOIN jobs j ON j.id=a.job_id WHERE j.platform=?""",(platform,))]
@@ -93,11 +106,12 @@ class DailyQueue:
                 continue  # An audit outcome never authorizes another application.
             if p not in settings.platforms or not settings.platforms[p].enabled:
                 continue
-            if any(w.strip() and w.casefold() in (j['company'] or '').casefold() for w in settings.company_exclude):
-                exclude(p,'company_excluded')
-                continue
-            if any(w.strip() and w.casefold() in (j['title'] or '').casefold() for w in settings.title_exclude):
-                exclude(p,'title_excluded')
+            reasons = eligibility_reasons(j, salary_min_k=settings.salary_min_k,
+                                          title_include=settings.title_include,
+                                          title_exclude=settings.title_exclude,
+                                          company_exclude=settings.company_exclude)
+            if reasons:
+                exclude(p, reasons[0])
                 continue
             if settings.jd_exclude:
                 jd=(j.get('jd') or '').casefold()
@@ -108,8 +122,7 @@ class DailyQueue:
                     exclude(p,'jd_excluded')
                     continue
             if settings.salary_floor_max_k is not None:
-                from job_agent.collect.filters import salary_lower_k
-                floor=salary_lower_k(j['salary'] or '')
+                floor=parse_monthly_salary_lower_k(j['salary'] or '')
                 if floor is not None and floor>settings.salary_floor_max_k:
                     exclude(p,'salary_floor_too_high')
                     continue
@@ -133,6 +146,12 @@ class DailyQueue:
             if status in {'pending','failed'} and j['attempted_at'] is not None:
                 exclude(p,'attempted_pending')
                 continue
+            if status=='failed' and j['reason_code']=='precheck_error' and self.precheck_retry_exhausted(j['id']):
+                exclude(p,'precheck_retry_exhausted')
+                continue
+            if status=='pending' and j['reason_code']=='freshness_unknown' and self.freshness_retry_exhausted(j['id']):
+                exclude(p,'freshness_retry_exhausted')
+                continue
             job=Job(p,j['platform_job_id'],j['url'])
             # Frozen send history is authoritative even when a legacy queue snapshot
             # still says pending. If another job has no HR metadata, leave it for
@@ -145,7 +164,7 @@ class DailyQueue:
             eligible.append(j)
         old=[j for j in eligible if j['id']<=cutoff]
         new=[j for j in eligible if j['id']>cutoff]
-        # Keep the old/new cutoff; within each cohort activity precedes experience and score.
+        # Keep the old/new cutoff; within each cohort city precedes activity, experience and score.
         from job_agent.store.scoring import scores
         native=scores(self)
         from job_agent.engine.job_ranking import rank_jobs
@@ -177,6 +196,10 @@ class DailyQueue:
             return False
         if not row:
             return True
+        if row['status']=='pending' and row['reason_code']=='freshness_unknown' and self.freshness_retry_exhausted(self.identity(job)['id']):
+            return False
+        if row['status']=='failed' and row['reason_code']=='precheck_error' and self.precheck_retry_exhausted(self.identity(job)['id']):
+            return False
         if row['status']=='skipped' and row['reason_code']=='agency_identity_unverified':
             from job_agent.platforms.boss.identity import agency_quarantined
             if agency_quarantined(self.identity(job),row['error_detail']):

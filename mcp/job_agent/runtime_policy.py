@@ -68,7 +68,7 @@ _GROUPS = (
     }),
 )
 NON_ALERT_CODES = frozenset({'collection_timeout', 'daily_limit', 'not_started', 'agency_identity_unverified', 'terminated'})
-NON_BLOCKING_COLLECTION_ERRORS = frozenset({'collection_timeout', 'daily_limit'})
+NON_BLOCKING_COLLECTION_ERRORS = frozenset({'collection_timeout', 'daily_limit', 'hourly_limit'})
 
 
 # The driver emits finite operation/step names; namespace matches alone cannot

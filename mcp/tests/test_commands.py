@@ -23,6 +23,33 @@ class CommandsTest(unittest.TestCase):
         from job_agent.service.commands import command
         return command(action, config=self.config)
 
+    def test_top_level_status_matches_legacy_and_never_sets_up_logging(self):
+        from job_agent.cli import main
+        with patch('job_agent.service.commands.load_config', return_value=self.config), patch('job_agent.cli._setup_logging') as logging:
+            outputs = []
+            for argv in (['status'], ['command', 'status'], ['status', '--json'], ['command', 'status', '--json']):
+                with contextlib.redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(main(argv), 0)
+                outputs.append(output.getvalue())
+            self.assertEqual(outputs[0], outputs[1])
+            self.assertEqual(json.loads(outputs[2]), json.loads(outputs[3]))
+            logging.assert_not_called()
+
+    def test_doctor_default_json_and_pretty_capabilities(self):
+        from job_agent.cli import main
+        result = {'ok': False, 'capabilities': {
+            'local_query': {'ready': True, 'next_step': 'Ready'},
+            'delivery': {'ready': False, 'next_step': 'Configure and explicitly probe platforms'}}}
+        with patch('job_agent.service.onboarding.doctor', return_value=result):
+            for argv in (['doctor'], ['doctor', '--json']):
+                with contextlib.redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(main(argv), 0)
+                self.assertEqual(json.loads(output.getvalue()), result)
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(main(['doctor', '--pretty']), 0)
+            self.assertIn('READY   local_query', output.getvalue())
+            self.assertIn('BLOCKED delivery: Configure and explicitly probe platforms', output.getvalue())
+
     def test_modes_persist_and_resume_preserves_risk_pause(self):
         from job_agent.service.automation import allowed
         self.store.connection.execute("INSERT INTO platform_pauses VALUES('boss','risk_control','fixture')")
