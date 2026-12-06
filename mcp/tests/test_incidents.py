@@ -301,6 +301,23 @@ class IncidentTests(unittest.TestCase):
         self.assertEqual(f['platform'],'unknown')
         self.assertEqual(f['location'],'unknown')
 
+    def test_github_skips_label_network_when_listing_already_matches(self):
+        from job_agent.ops.github import GitHub
+        gh=GitHub('owner/repo'); gh.api=Mock(side_effect=AssertionError('unnecessary label request'))
+        gh.incident_labels(40,'codex-deep',known_labels=[
+            {'name':'auto-ops'},{'name':'needs-deep'},{'name':'bug'}])
+        gh.api.assert_not_called()
+
+    def test_github_changed_labels_refresh_before_preserving_unrelated_labels(self):
+        from job_agent.ops.github import GitHub
+        gh=GitHub('owner/repo'); gh._labels_ready=True
+        gh.api=Mock(side_effect=[[{'name':'auto-ops'},{'name':'needs-deep'},
+                                {'name':'concurrently-added'}],{}])
+        gh.incident_labels(40,'user',known_labels=[{'name':'auto-ops'},{'name':'needs-deep'}])
+        self.assertEqual(gh.api.call_args_list[0].args,('issues/40/labels',))
+        self.assertEqual(set(gh.api.call_args_list[1].kwargs['data']['labels']),
+                         {'auto-ops','needs-user','concurrently-added'})
+
     def test_github_provisions_stable_labels_and_preserves_unrelated_labels(self):
         from job_agent.ops.github import GitHub
         gh=GitHub('owner/repo'); gh.api=Mock()

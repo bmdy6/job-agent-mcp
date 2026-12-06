@@ -3,7 +3,7 @@ import logging
 import json
 import time
 from dataclasses import asdict, dataclass
-from job_agent.browser.base import SpaceUnavailable
+from job_agent.browser.base import BrowserError, SpaceUnavailable
 
 from job_agent.platforms.spec import SPECS, spec_for
 
@@ -16,8 +16,11 @@ SESSION_JS=r'''(async () => { /* session.preflight */
   const visible=e=>!!e && !!e.getClientRects().length && getComputedStyle(e).visibility!=='hidden';
   const text=document.body?.innerText||'';
   const challenges=[...document.querySelectorAll('[role=dialog],[role=alert],.geetest_panel,.nc-container,[class*=captcha],iframe[src*=captcha],.verify-wrap')].filter(visible);
-  const risk=challenges.some(e=>/验证码|安全验证|人机验证|频繁|异常|访问受限/.test(e.innerText)||e.matches('.geetest_panel,.nc-container,iframe[src*=captcha]')) || /\/verify|captcha/.test(location.pathname);
-  const login=/passport|login|signin/.test(location.hostname+location.pathname) || [...document.querySelectorAll('input[type=password],.login-dialog,.sign-form')].some(visible);
+  const login=/passport|login|signin/.test(location.hostname+location.pathname) || [...document.querySelectorAll('input[type=password],.login-dialog,.sign-form')].some(visible)
+    || challenges.some(e=>/登录|登入|手机|密码/.test(e.innerText)&&/验证码|登录|密码/.test(e.innerText));
+  const risk=challenges.some(e=>e.matches('.geetest_panel,.nc-container,[class*=captcha],iframe[src*=captcha],.verify-wrap')
+    || /安全验证|人机验证|滑块|点选|行为验证|访问受限|操作频繁|请求过于频繁|账号异常/.test(e.innerText)
+    || (!login&&/验证码/.test(e.innerText))) || /\/verify|captcha/.test(location.pathname);
   const platform=PLATFORM;
   let logged_in=false,account_type='unknown';
   SESSION_PROJECTION
@@ -50,7 +53,15 @@ def check_session(browser,platform,space_name='job-agent 采集',expected_accoun
     try:
         page=browser.space(space_name).new_page()
         page.goto(spec.session_url,wait_ms=15000)
-        data=page.evaluate(SESSION_JS.replace('PLATFORM',json.dumps(platform)).replace('HOSTS',json.dumps(sorted(spec.session_hosts))).replace('SESSION_PROJECTION',spec.session_projection))
+        script=SESSION_JS.replace('PLATFORM',json.dumps(platform)).replace('HOSTS',json.dumps(sorted(spec.session_hosts))).replace('SESSION_PROJECTION',spec.session_projection)
+        for attempt in range(3):
+            try:
+                data=page.evaluate(script)
+                break
+            except BrowserError as exc:
+                if exc.code != 'browser_evaluate_page_operation' or attempt == 2:
+                    raise
+                time.sleep(1.0)
         if not isinstance(data,dict):
             return SessionResult(platform,False,'session_unknown')
         logged=data.get('logged_in') is True
@@ -65,7 +76,6 @@ def check_session(browser,platform,space_name='job-agent 采集',expected_accoun
     except Exception as exc:
         from job_agent.collect.deadline import CollectionTimeout
         if isinstance(exc,CollectionTimeout):raise
-        from job_agent.browser.base import BrowserError
         from job_agent.runtime_policy import describe
         code = getattr(exc, 'code', '')
         return SessionResult(platform, False, describe(code).code if isinstance(exc, BrowserError) else 'session_unknown')

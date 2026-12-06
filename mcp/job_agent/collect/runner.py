@@ -1,15 +1,19 @@
 """Coordinate JobSource calls. Browser driver and SQLite are opaque interfaces."""
+from job_agent.platforms.pause import pause_status
 from job_agent.observability import observed, report_error
-from contextlib import ExitStack
 from job_agent.browser.platform_lock import platform_lock, PlatformBusy
 import random
 import logging
 import time
-from job_agent.browser.base import Browser, BrowserError, SpaceUnavailable
-from job_agent.platforms.base import JobSource, SearchQuery
+from job_agent.browser.base import Browser, BrowserError, SpaceUnavailable, PageTimeout
+from job_agent.platforms.base import JobSource, SearchQuery, search_skip_counts
 from job_agent.platforms.spec import spec_for
 from job_agent.collect.filters import filter_reasons
-from job_agent.collect.deadline import platform_deadline
+from job_agent.collect.deadline import platform_deadline, CollectionTimeout
+from job_agent.platforms.boss.pages import CollectionError as BossCollectionError
+from job_agent.platforms.liepin.pages import CollectionError as LiepinCollectionError
+from job_agent.platforms.job51.pages import CollectionError as Job51CollectionError
+from job_agent.platforms.zhilian.pages import CollectionError as ZhilianCollectionError
 from job_agent.engine.rate import RateDeferred
 
 
@@ -77,15 +81,24 @@ class Collector:
         self._due[platform]=self.clock()+self.random.uniform(*self.settings.interval_seconds)
 
     def _platform(self, source, space, result):
+        if hasattr(source, 'search_session'):
+            with source.search_session() as session:
+                yield from self._platform_pages(session, space, result)
+        else:
+            yield from self._platform_pages(source, space, result)
+
+    def _platform_pages(self, source, space, result):
         name = source.platform
-        self.repo.begin_cycle(name, self.settings.keywords, self.settings.cities, refresh_daily=self.settings.refresh_daily)
+        options = self.settings.platforms.get(name)
+        keywords = options.keywords if options and options.keywords else self.settings.keywords
+        self.repo.begin_cycle(name, keywords, self.settings.cities, refresh_daily=self.settings.refresh_daily)
         details = DetailBudget(self.settings, name)
         result['detail_budget'] = details.bounds
         limited = False
         limit = self.settings.platforms[name].daily_page_limit
         policy = self.settings.rate_policy(name)
         list_operation_limit = max(1, min(policy.hourly_limit, policy.daily_limit if policy.daily_limit is not None else policy.hourly_limit) // 2)
-        for keyword in self.settings.keywords:
+        for keyword in keywords:
             for city in self.settings.cities:
                 while True:
                     # Reserve part of a bounded cycle for JD reads after saving lists.
@@ -124,6 +137,13 @@ class Collector:
                         # Internal pagination may have visited again after _visit.
                         self.repo.visited(name)
                     result['skipped_rows'] = result.get('skipped_rows', 0) + getattr(source, 'skipped_rows', 0)
+                    counts = search_skip_counts(source)
+                    if counts is not None:
+                        totals = result.setdefault('skip_reasons', dict.fromkeys(counts, 0))
+                        for reason, count in counts.items():
+                            totals[reason] += count
+                        log.info('collection_page platform=%s stage=parse_search skipped_rows=%s skip_reasons=%s',
+                                 spec_for(name).name, sum(counts.values()), counts)
                     self.repo.error(name, '')
                     details.begin_page()
                     for listing in listings:
@@ -150,9 +170,33 @@ class Collector:
             # Fresh candidates first; catch-up spends only the same remaining cap.
             details.backlog(backlog)
         result['details_selected'] = len(details.selected)
+        consecutive_errors = 0
         for listing in details.selected.values():
             yield
-            jd = source.detail(space, listing)
+            try:
+                jd = source.detail(space, listing)
+            except BrowserError as error:
+                # Authentication, safety, structure and infrastructure failures
+                # still propagate to the platform-level handler.
+                if isinstance(error, (SpaceUnavailable, CollectionTimeout,
+                                      BossCollectionError, LiepinCollectionError,
+                                      Job51CollectionError, ZhilianCollectionError)) or error.code in {
+                        'risk_control', 'unexpected_redirect', 'login_required',
+                        'login_expired', 'auth_required', 'space_unavailable',
+                        'task_space', 'ego_cli_unavailable', 'ego_connection_error',
+                        'ego_startup_failed'}:
+                    raise
+                result['detail_errors'] = result.get('detail_errors', 0) + 1
+                if isinstance(error, PageTimeout):
+                    result['detail_timeouts'] = result.get('detail_timeouts', 0) + 1
+                self.repo.defer_detail(listing, error.code)
+                consecutive_errors += 1
+                log.warning('detail error platform=%s job=%s code=%s consecutive=%s',
+                            name, listing.platform_job_id, error.code, consecutive_errors)
+                if consecutive_errors >= 3:
+                    break
+                continue
+            consecutive_errors = 0
             if jd:
                 self.repo.set_jd(listing, jd)
                 result['details'] += 1
@@ -164,6 +208,11 @@ class Collector:
         if deferred := hold('collect'):
             return {**result, **deferred, 'stopped': True}
         active = {}
+        platform_locks = {}
+        def release_lock(name):
+            lock = platform_locks.pop(name, None)
+            if lock is not None:
+                lock.__exit__(None, None, None)
         def failed(name, stats, error):
             report_error(error,platform=name,stage='collection',alert=False)
             code=getattr(error,'code',type(error).__name__)
@@ -181,7 +230,7 @@ class Collector:
                     pass  # Stopped early, not stopped: jobs already saved are still delivered.
                 elif not isinstance(error,RateDeferred) or code=='risk_control': self.alert(name,code)
             except Exception: stats['alert_failed']=True
-        with self.repo.exclusive() as acquired, ExitStack() as locks:
+        with self.repo.exclusive() as acquired:
             if not acquired: return {**result,'busy':True}
             try:
                 for source in self.sources:
@@ -191,14 +240,17 @@ class Collector:
                     options=self.settings.platforms.get(name)
                     if not options or not options.enabled: continue
                     stats=result['platforms'][name]=dict(pages=0,jobs=0,new=0,refreshed=0,filtered=0,details=0,operations=0)
-                    if name in self.repo.store.paused_platforms():
-                        stats['error']='risk_control_paused'
+                    pauses = self.repo.store.paused_platforms()
+                    if name in pauses:
+                        stats['error']=pause_status(pauses[name])
                         result['failed']+=1
                         continue
                     budget=self.settings.timeout_seconds(name)
                     stats["timeout_seconds"]=budget
                     try:
-                        locks.enter_context(platform_lock(name))
+                        lock = platform_lock(name)
+                        lock.__enter__()
+                        platform_locks[name] = lock
                     except PlatformBusy:
                         stats["error"]="platform_busy"
                         continue
@@ -211,8 +263,10 @@ class Collector:
                             gen=self._platform(source,space,stats)
                             next(gen)
                             active[name]=(gen,stats,budget-(time.monotonic()-started))
-                    except StopIteration: pass
+                    except StopIteration:
+                        release_lock(name)
                     except Exception as error:
+                        release_lock(name)
                         failed(name,stats,error)
                         if isinstance(error,SpaceUnavailable):
                             result['stopped']=True
@@ -234,6 +288,7 @@ class Collector:
                                 stats['budget_exhausted'] = True
                                 gen.close()
                                 active.pop(name)
+                                release_lock(name)
                                 progressed = True
                                 continue
                             with platform_deadline(budget):
@@ -244,6 +299,7 @@ class Collector:
                             progressed=True
                         except StopIteration:
                             active.pop(name)
+                            release_lock(name)
                             progressed=True
                         except RateDeferred as error:
                             if error.code=='cooldown':
@@ -252,14 +308,19 @@ class Collector:
                             failed(name,stats,error)
                             gen.close()
                             active.pop(name)
+                            release_lock(name)
                         except Exception as error:
                             failed(name,stats,error)
                             gen.close()
                             active.pop(name)
+                            release_lock(name)
                             if isinstance(error,SpaceUnavailable):
                                 result['stopped']=True
                                 return result
                     if active and not progressed: self.sleep(.25)
             finally:
-                for gen,_,_ in active.values(): gen.close()
+                try:
+                    for gen,_,_ in active.values(): gen.close()
+                finally:
+                    for name in list(platform_locks): release_lock(name)
         return result

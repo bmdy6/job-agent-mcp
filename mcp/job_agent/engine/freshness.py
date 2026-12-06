@@ -12,7 +12,7 @@ def needs_check(collected_at, max_hours, clock):
         return True
 
 
-def check(engine, job, space_name):
+def check(engine, job, space_name, *, keep_open=False):
     """Read-only open must verify readiness. No quota, check_applied, input or send."""
     from job_agent.engine.models import Status, Reason
     identity = engine.store.identity(job) if hasattr(engine.store,'identity') else {}
@@ -54,11 +54,12 @@ def check(engine, job, space_name):
                 else:
                     engine.store.pause_platform(job.platform)
     finally:
-        try:
-            adapter.close()
-        except Exception:
-            result = False
-            engine._inactive_platforms.add(job.platform)
+        if not result or not keep_open:
+            try:
+                adapter.close()
+            except Exception:
+                result = False
+                engine._inactive_platforms.add(job.platform)
     if not result:
         engine.store.update(job,status,reason)
     return result

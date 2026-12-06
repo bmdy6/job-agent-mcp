@@ -145,7 +145,6 @@ class ReplyChannelTests(unittest.TestCase):
         self.assertEqual({n['status'] for n in after}, {'sent'})
 
     def test_tiny_wecom_budget_rejects_whole_group_before_empty_or_partial_send(self):
-        from job_agent.textfmt import kv
         self.config.notify.channels = {'wecom': self.config.notify.channels['wecom']}
         # Match the ordinary non-invitation prefix, leaving exactly one byte.
         title = '💬 HR 回复 · 示例公司 · 示例岗位'
@@ -153,7 +152,7 @@ class ReplyChannelTests(unittest.TestCase):
         from datetime import datetime
         from zoneinfo import ZoneInfo
         when = datetime.fromisoformat(self.stamp).astimezone(ZoneInfo(self.config.engine.timezone)).strftime('%m-%d %H:%M')
-        prefix = kv([('平台', 'BOSS'), ('公司', '示例公司'), ('岗位', '示例岗位'), ('回复时间', when)]) + '\n\nHR 回复：\n'
+        prefix = f'平台：BOSS\n回复时间：{when}\n\nHR 回复：\n'
         suffix = '\n\n运行编号：' + '0' * 8
         base = title + '\n\n' + prefix + '\n\n' + suffix
         for body, budget in [('😀', 1), ('a😀', 1), ('😀', 0), ('😀', -1)]:

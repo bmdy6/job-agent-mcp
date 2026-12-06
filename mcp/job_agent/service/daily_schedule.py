@@ -2,7 +2,6 @@ from job_agent.store.state import read_run
 """Local-day completion and shared rate-window gates; no browser effects."""
 from datetime import datetime
 import time
-from job_agent.service.tasks import read
 from job_agent.config.calendar import delivery_policy
 
 
@@ -37,12 +36,20 @@ def active(config, now):
     return '09:00' <= current < '21:00'
 
 
-def wait_until_active(config, *, clock=time.time, sleep=time.sleep):
+def wait_until_active(config, *, clock=time.time, sleep=time.sleep, reload=None):
+    """Wait without owning business state; refresh persisted gates on every poll."""
     from job_agent.service.automation import allowed
-    while not active(config, clock()):
-        if not allowed('daily'):
+    from job_agent.config import job_agent_home
+    while True:
+        if reload is not None:
+            config = reload()
+        now = clock()
+        if (not config.daily.enabled or not allowed('daily') or
+                completed_today(job_agent_home(), now) or active(config, now)):
             return
-        sleep(30)
+        # Retain the existing bounded poll, but land on exact minute boundaries
+        # (including timezone/DST transitions) rather than drifting past opening.
+        sleep(min(30, 60 - now % 60))
 
 
 def active_start(config, now):

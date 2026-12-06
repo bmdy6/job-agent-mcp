@@ -1,4 +1,4 @@
-from job_agent.platforms.availability import wait_job_ready
+from job_agent.platforms.availability import JobUnavailable, wait_job_ready
 """One visible application effect; verify the official history independently of chat UI."""
 from time import time
 from job_agent.browser.base import Browser, Page, PageTimeout, BrowserError
@@ -46,13 +46,9 @@ class ZhilianAdapter:
                 # A document can navigate during the read-only readiness poll.
                 # Reobserve once on the same page; never replay navigation/input.
                 try:
-                    self._guard()
-                    if observation and pages.job_id(self.page.url()) != job.job_id:
-                        raise pages.PlatformStateError('岗位跳转后 ID 不一致')
+                    self._guard_job_url(job.job_id)
                     wait_job_ready(self.page, pages.JOB_READY)
-                    self._guard()
-                    if pages.job_id(self.page.url()) != job.job_id:
-                        raise pages.PlatformStateError('岗位跳转后 ID 不一致')
+                    self._guard_job_url(job.job_id)
                     break
                 except BrowserError as exc:
                     if (observation or type(exc) is not BrowserError
@@ -61,6 +57,15 @@ class ZhilianAdapter:
         except Exception:
             self.close()
             raise
+
+    def _guard_job_url(self, expected_id):
+        self._guard()  # Login/risk controls take priority over redirect classification.
+        try:
+            current_id = pages.job_id(self.page.url())
+        except ValueError:
+            raise JobUnavailable('岗位已跳转到非岗位页面') from None
+        if current_id != expected_id:
+            raise pages.PlatformStateError('岗位跳转后 ID 不一致')
 
     def bind_identity(self, identity):
         # Treat the immutable owned job identity as the receipt matching scope.
@@ -143,11 +148,15 @@ class ZhilianAdapter:
         try:
             self.application_receipt_at=receipt_reader.read_application(self.space,evidence)
         except PageTimeout:
+            receipt_reader.diagnostic('application_receipt_timeout')
             return False
         if not self.application_receipt_at:
+            receipt_reader.diagnostic('application_receipt_unconfirmed')
             return False
         try:
-            return receipt_reader.read_greeting(self.space,evidence)
+            from job_agent.observability import run_scope
+            with run_scope('application_confirmed_greeting_receipt', platform=self.platform):
+                return receipt_reader.read_greeting(self.space,evidence)
         except PageTimeout:
             # Preserve the positive application evidence; full greeting remains unknown.
             return False

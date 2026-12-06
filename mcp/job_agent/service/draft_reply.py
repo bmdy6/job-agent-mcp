@@ -40,14 +40,18 @@ def load_answers(config):
         return {}
 
 
+def _placeholder(text):
+    return isinstance(text, str) and '这个我确认下再回你' in re.sub(r'\s+', '', text)
+
+
 def suggest(store, reply, config, *, job=None, category=None, use_model=True):
-    if not config.notify.draft_reply:
+    if category == 'rejection' or not config.notify.draft_reply:
         return None
     key = 'reply-draft:'+str(reply['id'])
     prior = store.connection.execute('SELECT summary FROM events WHERE source_key=?',(key,)).fetchone()
     if prior:
         cached = json.loads(prior[0])
-        return cached if cached.get('text') else None
+        return cached if cached.get('text') and not _placeholder(cached['text']) else None
     answers = load_answers(config)
     matches = {k:v for k,v in answers.items() if re.search(ALIASES.get(k,re.escape(k)),reply['body'])}
     if not matches and category not in config.notify.draft_reply_categories:
@@ -64,10 +68,14 @@ def suggest(store, reply, config, *, job=None, category=None, use_model=True):
             raise ValueError('deterministic_draft')
         provider = provider_settings(config,'draft_reply')
         profile = {k:v for k,v in config.profile.model_dump().items() if k in ('name','role','availability') and v}
+        from job_agent.monitor.job_context import job_context_rows
+        job_info = {key: (job or {}).get(key, '') for key in ('company', 'title', 'salary', 'city')}
+        if (job or {}).get('jd'):
+            job_info['summary'] = dict(job_context_rows(job)).get('岗位要点', '')
         content = json.dumps({'message':reply['body'],'standard_answers':matches,
             'other_answers':{k:v for k,v in answers.items() if k not in matches},
             'experience':experience,'profile':profile,
-            'job':{'company':(job or {}).get('company',''),'title':(job or {}).get('title','')}},ensure_ascii=False)
+            'job':job_info},ensure_ascii=False)
         if len(content)>config.scoring.max_input_chars:
             raise ValueError('input_too_large')
         payload = {'model':model.model,'service_tier':model.service_tier,
@@ -87,11 +95,14 @@ def suggest(store, reply, config, *, job=None, category=None, use_model=True):
         if choice.get('finish_reason','stop')!='stop' or choice['message'].get('refusal'):
             raise ValueError('invalid_response')
         text = json.loads(choice['message']['content'])['text']
-        if (not isinstance(text,str) or not text.strip() or len(text)>1000 or _numbers(text)-_numbers(grounded)
+        if isinstance(text, str) and (not text.strip() or _placeholder(text)):
+            out.update(text='', source='none')
+        elif (not isinstance(text,str) or not text.strip() or len(text)>1000 or _numbers(text)-_numbers(grounded)
                 or re.search(r'https?://|@|1[3-9]\d{9}',text)):
             raise ValueError('invalid_draft')
-        out.update(text=text.strip(),source='generated')
+        else:
+            out.update(text=text.strip(),source='generated')
     except Exception:
         pass  # Exact user-authored standard answers remain useful without a model.
     store.append_event(out,source_key=key)
-    return out if out['text'] else None
+    return out if out['text'] and not _placeholder(out['text']) else None

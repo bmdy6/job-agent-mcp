@@ -112,7 +112,7 @@ class BossAdapter:
         An editable form can be submitted once through its verified visible
         input and button. Other dialogs and unresolved states are not replayed.
         """
-        deadline=monotonic()+10
+        deadline=monotonic()+15
         while True:
             self._guard()
             tabs=self.space.tabs()
@@ -121,10 +121,14 @@ class BossAdapter:
             if not pages.is_chat_url(self.page.url()):
                 state=self.page.evaluate(pages.CONTACT_STATE_JS)
                 kind=state.get('kind') if isinstance(state,dict) else 'unknown'
+                if kind=='daily_limit':
+                    raise pages.DailyLimit('原站沟通限额已达上限；不重试')
+                if kind=='contact_blocked':
+                    raise pages.PlatformStateError('原站会员或简历提示阻止沟通；不自动确认')
                 if kind=='editable_contact':
                     if not self.modal_submitted:
                         self._submit_editable_contact(prior)
-                        deadline=monotonic()+10
+                        deadline=monotonic()+15
                         continue
                     # A submit that has not navigated yet is observed, never pressed again.
                 elif kind!='none':
@@ -204,6 +208,8 @@ class BossAdapter:
         if self.check_applied():
             raise pages.PlatformStateError('已沟通，禁止重复申请')
         self.target = self.page.evaluate(pages.JOB_IDENTITY_JS)
+        if isinstance(self.target,dict) and self.target.get('agency') is True:
+            raise pages.AgencyIdentityUnverified('猎头/代招岗位的客户公司与聊天身份对应关系未核验；不开始沟通')
         if not isinstance(self.target,dict) or not self.target.get('company') or not self.target.get('title'):
             raise pages.NotStarted('目标公司和岗位不可读；不开始沟通')
         prior={t.label for t in self.space.tabs()}

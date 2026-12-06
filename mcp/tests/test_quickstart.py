@@ -23,6 +23,19 @@ class QuickstartTest(unittest.IsolatedAsyncioTestCase):
                                    (ROOT / name).read_text(), re.M))
             self.assertEqual(rows, {key: spec.delivery_maturity for key, spec in SPECS.items()})
 
+    def test_readme_capability_matrices_match_quickstart_and_runtime(self):
+        from job_agent.platforms.spec import SPECS
+        matrices = []
+        for name in ('README.md', 'README.zh-CN.md', 'docs/en/quickstart.md'):
+            rows = re.findall(r'^\| (?:BOSS|Zhilian|51job|Nowcoder|Liepin) .*$', (ROOT / name).read_text(), re.M)
+            self.assertEqual(len(rows), 5)
+            for row in rows:
+                platform = re.search(r'`([^`]+)`', row)[1]
+                self.assertEqual(row.split('|')[-2].strip(), SPECS[platform].delivery_maturity)
+            matrices.append(rows)
+        self.assertEqual(matrices[0], matrices[1])
+        self.assertEqual(matrices[0], matrices[2])
+
     async def test_both_languages_reach_empty_local_mcp_without_live_services(self):
         for language in ('docs/quickstart.md', 'docs/en/quickstart.md'):
             with self.subTest(language=language), tempfile.TemporaryDirectory() as tmp:

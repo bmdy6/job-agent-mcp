@@ -3,15 +3,17 @@
 Only this explicit daily opt-in can confirm a batch without an interactive preview.
 The run lock covers selection and effects. Reports survive interrupted processes.
 """
+from job_agent.platforms.pause import PAUSED_STATUSES, pause_status
 from job_agent.notification_topics import classify
 from job_agent.lifecycle import Terminated
 from job_agent.observability import run_scope, current_run_id, report_error
 import logging
 from collections import Counter
 import random
+import time
 from contextlib import contextmanager
 from datetime import datetime
-from job_agent.service.daily_schedule import same_day, wait_until_active
+from job_agent.service.daily_schedule import same_day, wait_until_active, active
 from job_agent.store.state import read_run
 import fcntl
 import json
@@ -84,6 +86,32 @@ def send_summary(store, result, config, title, text, *, topic=None):
         return previous + sent
 
 
+def should_notify_delivery(report, previous):
+    """Idle periodic deferrals are quiet; actions, errors and changed holds matter."""
+    # Collection failures have their own summary. With no delivery work or
+    # delivery error, they must not become a red delivery-failure notification.
+    if (report.get('status') == 'failed' and not report.get('errors') and not report.get('error')
+            and any(s.get('error') for s in report.get('collection', {}).get('platforms', {}).values())
+            and not report.get('selected')
+            and not any(stats.get(key, 0) or stats.get('stop_reason')
+                        for stats in report.get('delivery', {}).values()
+                        for key in ('sent', 'failed', 'unverified', 'skipped', 'pending'))):
+        return False
+    if report.get('status') == 'completed' or report.get('errors') or report.get('error'):
+        return True
+    if any(stats.get(key, 0) for stats in report.get('delivery', {}).values()
+           for key in ('sent', 'failed', 'unverified', 'skipped')):
+        return True
+    def holds(value):
+        return ({p: s['stop_reason'] for p, s in value.get('delivery', {}).items() if s.get('stop_reason')},
+                {p: s['error'] for p, s in value.get('collection', {}).get('platforms', {}).items() if s.get('error')})
+    prior = previous if same_day(previous) else {}
+    current_holds, current_errors = holds(report)
+    old_holds, old_errors = holds(prior)
+    return (any(old_holds.get(p) != reason for p, reason in current_holds.items()) or
+            any(old_errors.get(p) != error for p, error in current_errors.items()))
+
+
 def delivery_checkpoint(store, result, config):
     """Called inside the delivery-result transaction, before a process can crash."""
     from copy import deepcopy
@@ -109,6 +137,7 @@ def delivery_checkpoint(store, result, config):
         from job_agent.service.delivery_report import today_success_counts, next_resume
         from job_agent.store.reporting import hourly_times
         report['today_success'] = today_success_counts(store)
+        report.update(receipt_context(store, config, report))
         report['next_resume_at'] = next_resume(config,report['delivery'],datetime.now().astimezone(),
             hourly_times=hourly_times(store.connection,report['delivery'],datetime.now().astimezone()))
         title, text = delivery_message(report)
@@ -122,10 +151,26 @@ def delivery_checkpoint(store, result, config):
 
 
 # Both only mean collection ended early today; saved jobs stay deliverable.
-NON_BLOCKING_COLLECTION_ERRORS = frozenset({'collection_timeout', 'daily_limit'})
-# Another worker (usually the monitor) held the platform lock. The platform is
-# skipped this round and resumes on the next periodic trigger; it is not an error.
+NON_BLOCKING_COLLECTION_ERRORS = frozenset({'collection_timeout', 'daily_limit', 'hourly_limit'})
+# Only auth, safety and unavailable-browser failures block saved candidates.
+BLOCKING_COLLECTION_ERRORS = frozenset({
+    'risk_control', 'unexpected_redirect', 'login_required', 'login_paused',
+    'not_logged_in', 'login_expired', 'auth_required', 'account_type',
+    'space_unavailable', 'ego_cli_unavailable', 'ego_connection_error', 'ego_startup_failed',
+})
+# Preserve lock contention as a separate scheduling deferral, not a hard error.
 BUSY_COLLECTION_ERRORS = frozenset({'platform_busy'})
+
+
+def receipt_context(store, config, report):
+    from zoneinfo import ZoneInfo
+    from job_agent.store.reporting import receipt_counts, receipt_projection
+    when = datetime.now(ZoneInfo(config.engine.timezone))
+    batches = {token for values in report.get('batches', {}).values() for token in values}
+    projection = receipt_projection(store.connection, when, batches)
+    return dict(receipt_date=when.date().isoformat(), receipt_timezone=config.engine.timezone,
+                today_receipts=receipt_counts(store.connection, when, _projection=projection),
+                round_receipts=receipt_counts(store.connection, when, batch_ids=batches, _projection=projection))
 
 
 def delivery_message(report):
@@ -144,7 +189,9 @@ def delivery_message(report):
     if report.get('greeting_generation'):
         extra_lines.append('招呼语生成：' + '、'.join(f'{k} {v}' for k, v in sorted(report['greeting_generation'].items())))
     title, text = render(report.get('delivery', {}), state='failed' if report.get('errors') else report.get('status', 'completed'),
-                  today_success=report.get('today_success'), next_resume_at=report.get('next_resume_at'),
+                  today_success=report.get('today_success'), today_receipts=report.get('today_receipts'),
+                  round_receipts=report.get('round_receipts'), receipt_date=report.get('receipt_date'),
+                  receipt_timezone=report.get('receipt_timezone'), next_resume_at=report.get('next_resume_at'),
                   items=report.get('delivery_items', []), legacy_details=report.get('delivery_details', []),extra_lines=extra_lines,kind='每日投递')
     if report.get('followup'):
         section=report['followup']
@@ -203,11 +250,6 @@ def _daily_once(*, result, previous, config=None, max_per_platform=None, collect
         collect_fn=collect_once
     confirm_fn=confirm_fn or confirm
     with run_scope('daily'):
-        if scheduled:
-            wait_until_active(config)
-            if deferred := hold('daily'):
-                result.update(deferred)
-                return result
         result['resumed']=same_day(previous) and previous.get('status') != 'completed'
         result['started_at']=(previous['started_at'] if result['resumed'] else datetime.now().astimezone().isoformat())
         result['last_progress_at']=previous.get('last_progress_at',result['started_at']) if result['resumed'] else result['started_at']
@@ -217,6 +259,15 @@ def _daily_once(*, result, previous, config=None, max_per_platform=None, collect
         result['current_step']='collection'
         logging.getLogger(__name__).info('daily stage=collection run_id=%s',current_run_id())
         with SQLiteDeliveryStore(home/'jobs.sqlite3',dry_run=False) as store:
+            if not config.engine.dry_run:
+                try:
+                    from job_agent.service.safety import try_auto_resume_paused_platforms
+                    probed = try_auto_resume_paused_platforms(store, config)
+                    if probed:
+                        result['auto_resume'] = probed
+                        logging.getLogger(__name__).info('daily auto-resume results=%s', probed)
+                except Exception:
+                    logging.getLogger(__name__).exception('daily auto-resume unavailable')
             if config.daily.deliver_enabled and config.notify.delivery_summary:
                 store.result_notification_hook = lambda: delivery_checkpoint(store, result, config)
             cutoff=store.connection.execute('SELECT COALESCE(MAX(id),0) FROM jobs').fetchone()[0]
@@ -230,9 +281,14 @@ def _daily_once(*, result, previous, config=None, max_per_platform=None, collect
                     if deferred := hold('daily'):
                         result.update(deferred)
                         return result
+                    # Page/detail/time caps finish this cycle; durable cursors resume next cycle.
                     result['collection_complete']=not (result['collection'].get('busy') or result['collection'].get('stopped') or any(
-                        s.get('budget_exhausted') or s.get('lists_deferred') or (s.get('error') and s['error'] not in NON_BLOCKING_COLLECTION_ERRORS) for s in result['collection'].get('platforms',{}).values()))
-                    if not result['collection'].get('failed') and not result['collection'].get('busy'):
+                        s.get('error') and s['error'] not in NON_BLOCKING_COLLECTION_ERRORS for s in result['collection'].get('platforms',{}).values()))
+                    collected_work = any(
+                        type(stats.get(key)) in (int, float) and stats[key] > 0
+                        for stats in result['collection'].get('platforms', {}).values()
+                        for key in ('pages', 'details', 'new', 'refreshed'))
+                    if collected_work or (not result['collection'].get('failed') and not result['collection'].get('busy')):
                         result['last_progress_at']=datetime.now().astimezone().isoformat()
                     from job_agent.service.delivery_report import collection_lines
                     lines=collection_lines(result['collection'].get('platforms',{}))
@@ -252,7 +308,7 @@ def _daily_once(*, result, previous, config=None, max_per_platform=None, collect
                 # A collection timeout only means collection stopped early: jobs already saved
                 # (and older candidates) stay deliverable. Risk/login/space errors still block.
                 blocked={p for p,s in result['collection'].get('platforms',{}).items()
-                         if s.get('error') and s.get('error') not in NON_BLOCKING_COLLECTION_ERRORS} | paused.keys()
+                         if s.get('error') in BLOCKING_COLLECTION_ERRORS | BUSY_COLLECTION_ERRORS} | paused.keys()
                 resume_blocks={p:reason.value for p,cfg in config.engine.platforms.items() if cfg.enabled
                                and (reason:=resume_block_reason(p,cfg))}
                 blocked.update(resume_blocks)
@@ -277,7 +333,7 @@ def _daily_once(*, result, previous, config=None, max_per_platform=None, collect
                     result['delivery']={p:{**dict.fromkeys(('sent','failed','unverified','skipped','pending'),0),'reasons':{}} for p in PLATFORMS}
                     for p in blocked:
                         stats=result['delivery'][p]
-                        stats['stop_reason']=('risk_control_paused' if p in paused else cooling[p] if p in cooling
+                        stats['stop_reason']=(pause_status(paused[p]) if p in paused else cooling[p] if p in cooling
                                               else resume_blocks.get(p) or ('platform_busy' if result['collection'].get('platforms',{}).get(p,{}).get('error') in BUSY_COLLECTION_ERRORS
                                                                             else 'collection_error_or_previous_batch_stop'))
                         if p in resume_blocks:
@@ -286,9 +342,11 @@ def _daily_once(*, result, previous, config=None, max_per_platform=None, collect
                         selected=store.daily_candidates(config.engine,cutoff=cutoff,max_per_platform=max_per_platform,blocked=blocked,
                             planning_exclusions=result['planning_exclusions'] if stage=='old' else None,
                             candidate_counts=result['candidate_counts'] if stage=='old' else None)
-                        if stage=='new' and any(j['id']<=cutoff for j in selected):
-                            break
-                        selected=[j for j in selected if (j['id']<=cutoff)==(stage=='old')]
+                        if stage=='old':
+                            selected=[j for j in selected if j['id']<=cutoff]
+                        else:
+                            platforms_with_old={j['platform'] for j in selected if j['id']<=cutoff}
+                            selected=[j for j in selected if j['id']>cutoff and j['platform'] not in platforms_with_old]
                         # Engine owns pacing and randomized platform rounds. Keep compatible
                         # attachments in one batch so a cooling platform yields to another.
                         groups={}
@@ -350,6 +408,9 @@ def _daily_once(*, result, previous, config=None, max_per_platform=None, collect
                                 reasons=Counter(stats['reasons'])
                                 reasons.update(r.reason.value for r in records if r.reason.value)
                                 stats['reasons']=dict(reasons)
+                                if any('consecutive_unverified_stop' in r.error_detail for r in records):
+                                    stats['stop_reason']='consecutive_unverified_stop'
+                                    blocked.add(p)
                                 hard_stop=any(r.reason.value in {'risk_control','login_required','task_space'} for r in records)
                                 unknown=[r for r in records if r.status==Status.UNVERIFIED and r.reason.value not in {'risk_control','login_required','task_space'}]
                                 if unknown and not hard_stop and not config.engine.stop_on_unverified:
@@ -388,32 +449,32 @@ def _daily_once(*, result, previous, config=None, max_per_platform=None, collect
                 summarize(result,config)
                 retry_errors=[s.get('error') for s in result['collection'].get('platforms',{}).values()
                               if s.get('error') and s.get('error') not in NON_BLOCKING_COLLECTION_ERRORS | BUSY_COLLECTION_ERRORS
-                              and s.get('error') not in {'risk_control','risk_control_paused','login_required','login_paused'}]
+                              # A schedule cutoff blocks collection, but is not a run failure.
+                              and s.get('error') not in PAUSED_STATUSES | {'risk_control','login_required','outside_hours'}]
                 if result['collection'].get('busy') or result['collection'].get('stopped'):
                     retry_errors.append('collection_busy_or_stopped')
-                retry_pending=any((r.status==Status.FAILED and r.reason==Reason.PRECHECK_ERROR) or (r.status==Status.SKIPPED and r.reason==Reason.NOT_STARTED) or r.status==Status.PENDING and r.reason.value not in
-                    {'daily_limit','risk_control','disabled','resume_flow_unverified','resume_attachment_required'}
+                retry_pending=any((r.status==Status.FAILED and r.reason==Reason.PRECHECK_ERROR
+                    and not store.precheck_retry_exhausted(store.identity(r.job)['id'])) or (r.status==Status.SKIPPED and r.reason==Reason.NOT_STARTED) or (r.status==Status.PENDING
+                    and not (r.reason==Reason.FRESHNESS_UNKNOWN and store.freshness_retry_exhausted(store.identity(r.job)['id']))
+                    and r.reason.value not in
+                    {'daily_limit','risk_control','disabled','resume_flow_unverified','resume_attachment_required'})
                     for r in store.records() if store.identity(r.job).get('id') in result.get('selected',[]))
-                collection_pending=config.daily.collect_enabled and any(
-                    s.get('budget_exhausted') or s.get('lists_deferred')
-                    for s in result['collection'].get('platforms',{}).values())
-                if collection_pending:
-                    retry_pending=True
                 if any(s.get('error') in BUSY_COLLECTION_ERRORS for s in result['collection'].get('platforms',{}).values()):
                     retry_pending=True
                 if config.daily.deliver_enabled and any(v=='unverified_cooldown' for v in cooling.values()):
                     # Not finished: the cooled platform resumes on the next periodic trigger.
                     retry_pending=True
-                result['reason_code']=(retry_errors[0] if retry_errors else 'collection_pending' if collection_pending else 'delivery_pending' if retry_pending else
+                result['reason_code']=(retry_errors[0] if retry_errors else 'delivery_pending' if retry_pending else
                                        result['errors'][0]['error'] if result.get('errors') else 'ok')
                 result['status']='failed' if result.get('errors') or retry_errors else 'deferred' if retry_pending else 'completed'
                 result['current_step']='complete' if result['status']=='completed' else result['current_step']
                 from job_agent.service.delivery_report import today_success_counts, next_resume
                 from job_agent.store.reporting import hourly_times
                 result['today_success']=today_success_counts(store)
+                result.update(receipt_context(store, config, result))
                 hourly=hourly_times(store.connection,result.get('delivery',{}),datetime.now().astimezone())
                 result['next_resume_at']=next_resume(config,result.get('delivery',{}),datetime.now().astimezone(),hourly_times=hourly)
-                if config.daily.deliver_enabled and config.notify.delivery_summary:
+                if config.daily.deliver_enabled and config.notify.delivery_summary and should_notify_delivery(result, previous):
                     try:
                         title,text=delivery_message(result)
                         result['notifications']['delivery']=send_summary(store,result,config,title,text,topic='delivery')
@@ -433,52 +494,69 @@ def _daily_once(*, result, previous, config=None, max_per_platform=None, collect
 
 
 def daily_once(*, config=None, max_per_platform=None, collect_fn=None, confirm_fn=None, collection_page_limit=None, scheduled=False):
-    """Own state under the daily lock, including config validation and store startup."""
+    """Wait outside the lock; own validation, state and effects only while active."""
     from job_agent.service.automation import hold
     if deferred := hold('daily'):
         return deferred
-    with run_scope('daily') as run_id:
-        home=job_agent_home()
-        try:
-            with run_lock(home):
-                result=dict(started_at=datetime.now().astimezone().isoformat(),status='running',
-                            run_id=run_id,reason_code='running',current_step='startup',
-                            collection={},delivery={},notifications={})
-                started=False
-                try:
-                    previous=read_run('daily', home) or {}
-                    if previous.get('last_failure'):
-                        result['last_failure']=previous['last_failure']
-                    if previous.get('status') in {'failed','interrupted'}:
-                        result['last_failure']={k:previous[k] for k in ('run_id','reason_code','error_type','error_message','platform','stage','frames','finished_at') if k in previous}
-                    if previous.get('status')=='completed' and same_day(previous):
-                        return {**previous,'already_completed':True}
-                    save(home,result)
-                    started=True
-                    output=_daily_once(result=result,previous=previous,config=config,
-                        max_per_platform=max_per_platform,collect_fn=collect_fn,confirm_fn=confirm_fn,
-                        collection_page_limit=collection_page_limit,scheduled=scheduled)
-                    if output.get('status')=='failed':
-                        result['last_failure']={k:result[k] for k in ('run_id','reason_code','error_type','error_message','platform','stage','frames') if k in result}
-                        result['last_failure']['finished_at']=datetime.now().astimezone().isoformat()
-                    if output.get('disabled'):
-                        result.update(status='deferred',reason_code='daily_disabled')
-                        output.update(status='deferred',reason_code='daily_disabled',run_id=run_id)
-                    return output
-                except BaseException as error:
-                    step=result.get('current_step','startup')
-                    platform=step.split(':',1)[1] if ':' in step else 'all'
-                    details=report_error(error,platform=platform,stage=step.split(':',1)[0],config=config)
-                    result.update(details,status='terminated' if isinstance(error,Terminated) else 'interrupted' if isinstance(error,(KeyboardInterrupt,SystemExit)) else 'failed',error=details['error_type'])
-                    if not isinstance(error,Terminated):
-                        result['last_failure']={**details,'finished_at':datetime.now().astimezone().isoformat()}
-                    raise
-                finally:
-                    if started or result['status'] in {'failed','interrupted'}:
-                        result['finished_at']=datetime.now().astimezone().isoformat()
+    home=job_agent_home()
+    while True:
+        if scheduled:
+            wait_until_active(config or load_config(), reload=load_config if config is None else None)
+        with run_scope('daily') as run_id:
+            try:
+                with run_lock(home):
+                    if deferred := hold('daily'):
+                        return deferred
+                    current_config = config
+                    if scheduled:
+                        current_config = config or load_config()
+                        previous = read_run('daily', home) or {}
+                        if (previous.get('status') == 'completed' and same_day(previous)
+                                and not current_config.daily.continuous):
+                            return {**previous, 'already_completed': True}
+                        if not current_config.daily.enabled:
+                            return {'disabled': True, 'status': 'deferred', 'reason_code': 'daily_disabled'}
+                        if not active(current_config, time.time()):
+                            continue  # Release ownership before waiting for a changed window.
+                    result=dict(started_at=datetime.now().astimezone().isoformat(),status='running',
+                                run_id=run_id,reason_code='running',current_step='startup',
+                                collection={},delivery={},notifications={})
+                    started=False
+                    try:
+                        previous=read_run('daily', home) or {}
+                        if previous.get('last_failure'):
+                            result['last_failure']=previous['last_failure']
+                        if previous.get('status') in {'failed','interrupted'}:
+                            result['last_failure']={k:previous[k] for k in ('run_id','reason_code','error_type','error_message','platform','stage','frames','finished_at') if k in previous}
+                        if (previous.get('status')=='completed' and same_day(previous)
+                                and not (current_config or load_config()).daily.continuous):
+                            return {**previous,'already_completed':True}
                         save(home,result)
-        except DailyAlreadyRunning:
-            raise
-        except Exception as error:
-            report_error(error,stage='daily')
-            raise
+                        started=True
+                        output=_daily_once(result=result,previous=previous,config=current_config,
+                            max_per_platform=max_per_platform,collect_fn=collect_fn,confirm_fn=confirm_fn,
+                            collection_page_limit=collection_page_limit,scheduled=scheduled)
+                        if output.get('status')=='failed':
+                            result['last_failure']={k:result[k] for k in ('run_id','reason_code','error_type','error_message','platform','stage','frames') if k in result}
+                            result['last_failure']['finished_at']=datetime.now().astimezone().isoformat()
+                        if output.get('disabled'):
+                            result.update(status='deferred',reason_code='daily_disabled')
+                            output.update(status='deferred',reason_code='daily_disabled',run_id=run_id)
+                        return output
+                    except BaseException as error:
+                        step=result.get('current_step','startup')
+                        platform=step.split(':',1)[1] if ':' in step else 'all'
+                        details=report_error(error,platform=platform,stage=step.split(':',1)[0],config=config)
+                        result.update(details,status='terminated' if isinstance(error,Terminated) else 'interrupted' if isinstance(error,(KeyboardInterrupt,SystemExit)) else 'failed',error=details['error_type'])
+                        if not isinstance(error,Terminated):
+                            result['last_failure']={**details,'finished_at':datetime.now().astimezone().isoformat()}
+                        raise
+                    finally:
+                        if started or result['status'] in {'failed','interrupted'}:
+                            result['finished_at']=datetime.now().astimezone().isoformat()
+                            save(home,result)
+            except DailyAlreadyRunning:
+                raise
+            except Exception as error:
+                report_error(error,stage='daily')
+                raise

@@ -124,13 +124,30 @@ class CollectionRepository:
         from job_agent.platforms.base import JobListing
         rows = self.db.execute("""SELECT j.* FROM jobs j
             JOIN collection_filters f ON f.job_id=j.id
+            LEFT JOIN source_history retry ON retry.source_key='collection:detail_retry:' || j.id
             WHERE j.platform=? AND j.deleted_at IS NULL AND j.jd=''
-                AND (? OR f.reasons='[]') ORDER BY j.id DESC LIMIT ?""",
+                AND (? OR f.reasons='[]') ORDER BY retry.occurred_at ASC, j.id DESC LIMIT ?""",
             (platform, include_filtered, limit))
         return [JobListing(**{key:row[key] for key in
             ('platform','platform_job_id','url','company','title','city','salary',
              'hr_name','hr_title','hr_id','hr_activity','hr_activity_raw','experience','education')})
             for row in rows]
+
+    def defer_detail(self, listing, code):
+        """Rotate an isolated failed read behind untried/older retries, durably.
+
+        Reuse one namespaced history marker per job; never alter job or delivery
+        state. Ordinary listing refreshes leave this retry order intact.
+        """
+        with self.store.transaction():
+            self.db.execute("""INSERT INTO source_history
+                (source_key,job_id,action,detail,occurred_at)
+                SELECT 'collection:detail_retry:' || id,id,'collection_detail_retry',?,?
+                FROM jobs WHERE platform=? AND platform_job_id=?
+                ON CONFLICT(source_key) DO UPDATE SET
+                    detail=excluded.detail,occurred_at=excluded.occurred_at""",
+                (code, datetime.fromtimestamp(self.clock(), self.zone).isoformat(),
+                 listing.platform, listing.platform_job_id))
 
     def set_jd(self, listing, jd):
         self.store.upsert_job(platform=listing.platform, platform_job_id=listing.platform_job_id, jd=str(jd),

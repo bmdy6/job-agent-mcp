@@ -89,3 +89,21 @@ Later live acceptance on 11-25 used only new candidates. Uncertain records were 
 ## Telegram samples
 
 Screenshots of third-party chats and of private pages have been removed. The aggregate counts and the acceptance limits above remain.
+
+
+## Daily receipt counts
+
+Daily reports persist `today_receipts` and `round_receipts` from the append-only
+ledger. The former covers the configured timezone's current date; the latter
+restricts that same cohort to this invocation's batches. Both deduplicate jobs
+and attribute later reconciliation to the original attempt date. Native attempts
+establish the cohort; followups, imports, legacy snapshots and external manual
+records do not. Reconciliation must link to an owned native attempt.
+
+Formal applications, complete receipts and partial receipts are separate counts.
+BOSS confirms greetings only. Zhilian can confirm an application while its full
+greeting receipt remains uncertain. 51job's native complete receipt confirms the
+specified attachment; an application-record audit alone does not. The existing
+`today_success` field keeps its historical sent-only semantics. Older reports
+without these explicit receipt snapshots display “未记录”, not an inferred zero.
+These reporting fields never change quotas, retry eligibility or delivery state.

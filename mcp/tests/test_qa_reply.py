@@ -94,6 +94,42 @@ class DraftFromExperienceTests(unittest.TestCase):
     def reply(self, text):
         return {'choices':[{'finish_reason':'stop','message':{'content':json.dumps({'text':text})}}]}
 
+    def test_compact_job_context_and_number_guard(self):
+        from job_agent.service.draft_reply import suggest
+        job = {'company': '甲', 'title': 'AI工程师', 'salary': '15-25K', 'city': '杭州',
+               'jd': '负责 RAG 开发和知识库维护。' + '其他要求。' * 100}
+        with patch('job_agent.service.scoring.resolve_key', return_value='mock'), patch(
+                'job_agent.service.scoring.request_completion', return_value=(self.reply('了解，主要做 RAG 开发，我做过知识库问答。'), {})) as api:
+            out = suggest(self.store, {'id': 10, 'body': '对岗位职责有了解吗？'}, self.cfg, job=job, category='question')
+        self.assertIsNotNone(out)
+        context = json.loads(api.call_args.args[0]['messages'][1]['content'])['job']
+        self.assertEqual(context['salary'], '15-25K')
+        self.assertEqual(context['city'], '杭州')
+        self.assertIn('负责 RAG', context['summary'])
+        self.assertLess(len(context['summary']), 200)
+        with patch('job_agent.service.scoring.resolve_key', return_value='mock'), patch(
+                'job_agent.service.scoring.request_completion', return_value=(self.reply('我做过25个项目。'), {})):
+            self.assertIsNone(suggest(self.store, {'id': 11, 'body': '对岗位职责有了解吗？'}, self.cfg, job=job, category='question'))
+
+    def test_rejection_skips_even_cached_or_matching_answers(self):
+        from job_agent.service.draft_reply import suggest
+        self.store.append_event({'text': '随时可以到岗。'}, source_key='reply-draft:12')
+        with patch('job_agent.service.draft_reply.load_answers') as answers:
+            self.assertIsNone(suggest(self.store, {'id': 12, 'body': '不合适，到岗时间不匹配'}, self.cfg, category='rejection'))
+        answers.assert_not_called()
+
+    def test_empty_and_placeholder_drafts_are_suppressed_and_cached(self):
+        from job_agent.service.draft_reply import suggest
+        for ident, text in enumerate(('', '  ', '这个我确认下再回你', '这个我确认下再回你。'), 20):
+            with self.subTest(text=text), patch('job_agent.service.scoring.resolve_key', return_value='mock'), patch(
+                    'job_agent.service.scoring.request_completion', return_value=(self.reply(text), {})) as api:
+                reply = {'id': ident, 'body': '你目前住哪个小区？'}
+                self.assertIsNone(suggest(self.store, reply, self.cfg, category='question'))
+                self.assertIsNone(suggest(self.store, reply, self.cfg, category='question'))
+                api.assert_called_once()
+        self.store.append_event({'text': '这个我确认下再回你'}, source_key='reply-draft:30')
+        self.assertIsNone(suggest(self.store, {'id': 30, 'body': '你好'}, self.cfg, category='question'))
+
     def test_unmatched_question_drafts_from_experience(self):
         from job_agent.service.draft_reply import suggest
         with patch('job_agent.service.scoring.resolve_key',return_value='mock'),patch('job_agent.service.scoring.request_completion',return_value=(self.reply('做过，之前做了31个知识库的问答。'),{})) as api:
@@ -128,4 +164,4 @@ class DraftFromExperienceTests(unittest.TestCase):
         with patch('job_agent.notify.send_one',return_value={'success':True}) as send:
             poll_replies(self.store,cfg)
         local = (at+timedelta(hours=8)).strftime('%m-%d %H:%M')
-        self.assertRegex(send.call_args.args[2],'回复时间 +'+local)
+        self.assertRegex(send.call_args.args[2],'回复时间：'+local)

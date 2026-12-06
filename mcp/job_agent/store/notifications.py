@@ -85,15 +85,27 @@ class Notifications:
 
 
 from contextlib import contextmanager
+from contextvars import ContextVar
 import fcntl
 import os
 import time
+
+
+_sender_stores = ContextVar('notification_sender_stores', default=())
+
+
+def notification_sender_held(store):
+    """True only for this connection inside the current sender-lock scope."""
+    return any(held is store for held in _sender_stores.get())
 
 
 @contextmanager
 def notification_sender(deadline, store=None):
     """Serialize network sends without holding SQLite's write lock across I/O."""
     from job_agent.store.database import Store, default_path
+    if store is not None and notification_sender_held(store):
+        yield store
+        return
     path = store.path if store is not None else default_path()
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     fd = os.open(path.parent/'notify-outbox.lock', os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW, 0o600)
@@ -108,7 +120,11 @@ def notification_sender(deadline, store=None):
                     raise TimeoutError('outbox busy') from None
                 time.sleep(.05)
         database = store or Store()
-        yield database
+        token = _sender_stores.set((*_sender_stores.get(), database))
+        try:
+            yield database
+        finally:
+            _sender_stores.reset(token)
     finally:
         if database is not None and store is None:
             database.close()
