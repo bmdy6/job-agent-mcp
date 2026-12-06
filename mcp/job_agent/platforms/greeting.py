@@ -221,3 +221,15 @@ def lint_greeting(text: str, *, min_length: int = 70, max_length: int = 120,
     if company_context is not None and not _company_grounded(stripped, company_context, company_hook, candidate_facts, hook_prefixes, hook_suffixes):
         issues.append({'code': 'ungrounded_company', 'message': '切入段必须来自 JD/简介原句，不得添加产品或业务名'})
     return {'ok': not issues, 'length': length, 'issues': issues}
+
+
+def apply_hr_salutation(text: str, hr_name: str = '', *, max_length: int = 0) -> str:
+    """Add a deterministic salutation when the name and length permit it."""
+    name = hr_name.strip()
+    if (not name or name.casefold() in {'hr', '招聘者', '招聘专员', '未知', '匿名', '管理员', '系统'}
+            or len(name) > 10 or any(c.isdigit() for c in name)
+            or re.search(r'https?://|www\.|\.[a-z]{2,}(?:/|$)', name, re.I)
+            or text.startswith((name, '您好'))):
+        return text
+    prefixed = f'{name}您好，{text}'
+    return prefixed if max_length <= 0 or len(prefixed) <= max_length else text

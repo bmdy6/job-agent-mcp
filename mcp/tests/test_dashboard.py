@@ -98,6 +98,40 @@ class DashboardTests(unittest.TestCase):
         with read_tools.snapshot() as store:
             return collect(store, load_config(), self.home, now=NOW)
 
+    def test_cli_forwards_explicit_redaction(self):
+        from job_agent.cli import main
+        with patch('job_agent.service.dashboard.generate', return_value='demo.html') as export, patch('builtins.print'):
+            self.assertEqual(main(['dashboard', '--redact', '--out', 'demo.html']), 0)
+            export.assert_called_once_with('demo.html', redact=True)
+
+    def test_population_is_built_once_per_dashboard(self):
+        with patch.object(read_tools, 'funnel_population', wraps=read_tools.funnel_population) as population:
+            data = self.data()
+        population.assert_called_once()
+        self.assertEqual(data['funnel']['total'], read_tools.funnel_stats()['total'])
+
+    def test_public_demo_masks_all_visible_identity_and_preserves_input(self):
+        data = self.data()
+        private = render(data)
+        public = render(data, redact=True)
+        for secret in ('甲 公司', '乙公司', '旧公司', '失败公司', '&lt;工程师&gt;',
+                       'https://example.invalid', '面试字'):
+            self.assertNotIn(secret, public)
+        self.assertEqual(Document(public).links, [])
+        self.assertIn('公开演示 · 已脱敏', public)
+        self.assertEqual(Document(private).metrics, Document(public).metrics)
+        self.assertEqual(render(data), private)
+        output = generate(self.home / 'public.html', now=NOW, redact=True)
+        self.assertEqual(Path(output).read_text(), public)
+
+    def test_action_center_precedes_metrics_and_diagnostics_are_collapsed(self):
+        html = render(self.data())
+        self.assertLess(html.index('行动中心'), html.index('class="metrics"'))
+        self.assertIn('job-agent resume-platform boss', html)
+        self.assertIn('job-agent doctor --live-probe --platform zhilian', html)
+        for title in ('自动运维', '招呼语版本效果', '模型调用与费用'):
+            self.assertIn('<details><summary>' + title + '</summary>', html)
+
     def test_metrics_share_funnel_and_greeting_contract(self):
         data = self.data()
         expected = read_tools.funnel_stats()
@@ -167,6 +201,9 @@ class DashboardTests(unittest.TestCase):
             self.assertIn('暂无投递记录', html)
             self.assertIn('暂无 HR 回复', html)
             self.assertIn('monitor_missing', html)
+            self.assertIn('First run', html)
+            for command in ('job-agent doctor --pretty', 'job-agent collect --once --dry-run --platform boss', 'job-agent status'):
+                self.assertIn(command, html)
 
     def test_local_events_and_prior_invitation_still_share_funnel_population(self):
         with Store() as store:

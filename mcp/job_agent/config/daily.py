@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field
 class DailySettings(BaseModel):
     model_config = ConfigDict(extra='forbid')
     enabled: bool = False
+    continuous: bool = Field(default=False, strict=True)
     collect_enabled: bool = True
     deliver_enabled: bool = False
     hour: int = Field(default=8, ge=0, le=23, strict=True)

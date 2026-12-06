@@ -41,7 +41,11 @@ class BackfillTests(unittest.TestCase):
         self.add('recent', now-1)
         with patch('job_agent.monitor.notifications.time.time', return_value=now):
             result = poll_replies(self.store, self.config)
-        self.assertEqual(result['sent'], 2)
+        self.assertEqual(result['sent'], 1)  # Eligible same-job replies share one burst.
+        merged = self.sender.call_args.args[2].split('HR 回复：\n', 1)[1]
+        self.assertIn('boundary', merged)
+        self.assertIn('recent', merged)
+        self.assertNotIn('old', merged)
         self.assertEqual(result['suppressed'], 1)
         self.assertEqual(len(self.store.list_replies()), 3)
         self.assertEqual(poll_replies(self.store, self.config)['sent'], 0)

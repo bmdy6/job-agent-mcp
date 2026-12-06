@@ -41,6 +41,11 @@ def main(argv=None):
     sub = parser.add_subparsers(dest='command', required=True)
     sub.add_parser('init', help='Initialize an empty local home; existing files are only checked')
     doctor = sub.add_parser('doctor', help='Local capability checks; no browser by default')
+    doctor_output = doctor.add_mutually_exclusive_group()
+    doctor_output.add_argument('--json', action='store_true', help='JSON output (default)')
+    doctor_output.add_argument('--pretty', action='store_true', help='Readable capability checks and next steps')
+    status = sub.add_parser('status', help='Today’s status summary; read-only')
+    status.add_argument('--json', action='store_true')
     doctor.add_argument('--live-probe', action='store_true')
     doctor.add_argument('--platform', action='append')
     config_parser = sub.add_parser('settings', aliases=['config'], help='Show or preview/confirm model-validated settings')
@@ -97,6 +102,7 @@ def main(argv=None):
     heartbeat = sub.add_parser('heartbeat', help='Alert once when the monitor or daily run goes quiet; never opens a browser')
     heartbeat.add_argument('--once', action='store_true', required=True)
     dashboard = sub.add_parser('dashboard', help='Generate one private offline HTML from the read-only local database')
+    dashboard.add_argument('--redact', action='store_true', help='Mask private labels, messages and links for public demos')
     dashboard.add_argument('--out', help='Output HTML; default $JOB_AGENT_HOME/dashboard.html')
     watch = sub.add_parser('watch', help='Notify configured Telegram channels from owned saved replies')
     watch.add_argument('--once', action='store_true', help='Poll once and exit; default is every configured N minutes')
@@ -120,7 +126,12 @@ def main(argv=None):
         from job_agent.service.onboarding import initialize, doctor
         try:
             result = initialize() if args.command == 'init' else doctor(live_probe=args.live_probe, platforms=args.platform)
-            print(json.dumps(result, ensure_ascii=False))
+            if args.command == 'doctor' and args.pretty:
+                print('Local capability checks')
+                for name, row in result['capabilities'].items():
+                    print(f"{'READY' if row['ready'] else 'BLOCKED':7} {name}: {row['next_step']}")
+            else:
+                print(json.dumps(result, ensure_ascii=False))
             return 0 if result.get('doctor', result)['capabilities']['local_query']['ready'] else 1
         except (ValueError, OSError):
             print(json.dumps({'ok': False, 'reason': 'Local setup failed; check directory permissions and explicit probe platforms'}))
@@ -152,10 +163,10 @@ def main(argv=None):
             log.error('ops failed action=%s error_type=%s frames=%s',
                       args.ops_action,type(error).__name__,','.join(frames[-4:]) or 'external')
             return 1
-    if args.command == 'command':
+    if args.command in {'command', 'status'}:
         from job_agent.service.commands import command
         try:
-            result = command(args.action)
+            result = command('status' if args.command == 'status' else args.action)
             print(json.dumps(result, ensure_ascii=False) if args.json else result['message'])
             return 0
         except Exception:
@@ -194,7 +205,7 @@ def main(argv=None):
     if args.command == 'dashboard':
         from job_agent.service.dashboard import generate
         try:
-            print(json.dumps({'path': generate(args.out)}, ensure_ascii=False))
+            print(json.dumps({'path': generate(args.out, redact=True) if args.redact else generate(args.out)}, ensure_ascii=False))
             return 0
         except Exception as error:
             # No log/config/runtime writes; errors expose type only.

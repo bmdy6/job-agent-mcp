@@ -58,15 +58,22 @@ class PlatformSettings(BaseModel):
 
 class EngineSettings(BaseModel):
     model_config = ConfigDict(extra='forbid', validate_assignment=True)
+    default_greeting: str = ''
+    short_greeting: str = ''
+    prepend_hr_name: bool = False
     greeting: str = ''
     greeting_newline_separator: Literal['；', ' '] = '；'
     greeting_paragraph_separator: Literal['\n\n', ''] = '\n\n'
     minimum_hr_activity: Literal['now', 'today', 'three_days', 'week'] | None = None
+    city_priority: list[str] = Field(default_factory=list)
     experience_priority: list[str] = Field(default_factory=list)
     # Delivery-time filters for jobs already in the pool (collection filters only see new jobs).
     # company_exclude: case-insensitive substrings of the company name, e.g. big companies.
     company_exclude: list[str] = Field(default_factory=list)
-    # Same rule for job titles, e.g. 实习 / intern.
+    # Optional positive role rules and minimum monthly salary (K).
+    title_include: list[str] = Field(default_factory=list)
+    salary_min_k: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    # Case-insensitive title exclusions, e.g. 实习 / intern.
     title_exclude: list[str] = Field(default_factory=list)
     # Same rule for the JD body, e.g. 外包 / 驻场 / 人力外派. Phrases in jd_exclude_ignore
     # (e.g. 非外包) are removed first so a JD that denies the term is not excluded.
@@ -83,8 +90,9 @@ class EngineSettings(BaseModel):
     monitor: MonitorSettings = Field(default_factory=MonitorSettings)
     live_send_enabled: bool = Field(default=False, strict=True)
     # true: an unverified (unknown) outcome stops that platform for the rest of the batch.
-    # false: skip just that job (never retried) and keep delivering the others.
+    # false: skip that job (never retried), subject to the consecutive failure breaker.
     stop_on_unverified: bool = Field(default=False, strict=True)
+    max_consecutive_unverified: int = Field(default=3, ge=1, strict=True)
     max_job_age_hours: float = Field(default=48.0, gt=0, allow_inf_nan=False)
     dry_run: bool = Field(default=True, strict=True)
     task_space_name: str = Field(default='job-agent 投递', min_length=1)
@@ -106,6 +114,16 @@ class EngineSettings(BaseModel):
             elif isinstance(value, PlatformSettings):
                 inherited = {key: data[key] for key in ('greeting', 'greeting_newline_separator', 'greeting_paragraph_separator') if key in data and key not in value.model_fields_set}
                 platforms[name] = PlatformSettings.model_validate(value.model_dump() | inherited) if inherited else value
+        for name in PLATFORMS:
+            value = platforms.get(name, {})
+            values = value.model_dump() if isinstance(value, PlatformSettings) else dict(value)
+            if not values.get('greeting') and values.get('greeting_mode', 'send_message') != 'none':
+                text = data.get('default_greeting', '')
+                cap = values.get('greeting_max_length', 0)
+                if data.get('short_greeting') and cap > 0 and len(text) > cap:
+                    text = data['short_greeting']
+                if text:
+                    platforms[name] = values | {'greeting': text}
         for name, limit in {'boss': 140, 'zhilian': 90, 'nowcoder': 2, 'maimai': 2}.items():
             value = platforms.get(name, {})
             if isinstance(value, dict):

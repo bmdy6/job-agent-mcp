@@ -46,6 +46,30 @@ class SafetyTest(unittest.TestCase):
         for data,reason in [(None,'session_unknown'),({},'login_required'),({'risk':True,'login':True},'risk_control'),({'logged_in':True,'expected_host':False},'unexpected_redirect')]:
             browser=FakeBrowser({'test':FakeSpace('test',pages=[FakePage('p2',{'session.preflight':data})])})
             self.assertEqual(check_session(browser,'boss','test').reason,reason)
+    def test_session_retries_only_navigation_context_errors(self):
+        from unittest.mock import Mock
+        from job_agent.browser.base import BrowserError, PageTimeout
+        class RedirectError(BrowserError):
+            code = 'browser_evaluate_page_operation'
+        good = {'logged_in': True, 'expected_host': True}
+        for outcomes, attempts, ok in (([RedirectError(), good], 2, True),
+                                      ([RedirectError(), RedirectError(), good], 3, True),
+                                      ([RedirectError()] * 3, 3, False),
+                                      ([PageTimeout()], 1, False),
+                                      ([RuntimeError()], 1, False)):
+            with self.subTest(attempts=attempts, ok=ok):
+                page = Mock()
+                page.evaluate.side_effect = outcomes
+                browser = Mock()
+                browser.space.return_value.new_page.return_value = page
+                with patch('job_agent.platforms.session.time.sleep') as sleep:
+                    result = check_session(browser, 'boss')
+                self.assertEqual(result.ok, ok)
+                self.assertEqual(page.evaluate.call_count, attempts)
+                self.assertEqual(sleep.call_count, attempts - 1)
+                page.goto.assert_called_once()
+                page.close.assert_called_once()
+
     def test_resume_requires_fresh_login_and_never_auto_clears(self):
         alerts=[]
         safety=PlatformSafety(FakeBrowser(),self.store,self.config,alert=lambda *a:alerts.append(a),

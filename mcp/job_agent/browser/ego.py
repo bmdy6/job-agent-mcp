@@ -114,10 +114,14 @@ async function run() {
     const cfg=request.input,random=rng(request.seed);
     const total=cfg.detail_seconds[0]+random()*(cfg.detail_seconds[1]-cfg.detail_seconds[0]);
     const count=Math.floor(cfg.detail_scrolls[0]+random()*(cfg.detail_scrolls[1]-cfg.detail_scrolls[0]+1));
+    const viewport=(typeof page.evaluate==='function' && await page.evaluate(()=>({width:innerWidth,height:innerHeight}))) || {width:1280,height:800};
+    let x=viewport.width*(0.2+random()*0.6),y=viewport.height*(0.2+random()*0.6);
+    const drift=(value,size)=>Math.max(size*0.2,Math.min(size*0.8,value+(random()-0.5)*size*0.06));
     const started=Date.now();
     for(let i=0;i<count;i++) {
       await new Promise(r=>setTimeout(r,Math.max(0,total*1000-(Date.now()-started))/(count-i+1)));
-      await page.mouse.move(400,300);
+      x=drift(x,viewport.width);y=drift(y,viewport.height);
+      await page.mouse.move(x,y);
       await page.mouse.wheel(0,100+Math.floor(random()*300));
     }
     await new Promise(r=>setTimeout(r,Math.max(0,total*1000-(Date.now()-started))));

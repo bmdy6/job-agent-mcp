@@ -55,6 +55,30 @@ class TelegramSummaryTests(unittest.TestCase):
         self.assertIn('出错',title)
         self.assertNotIn('secret_TOKEN',text)
 
+    def test_partial_precheck_failure_and_platform_halts(self):
+        for sent, reason, expected in [
+            (9, 'precheck_error', '⚠️ 部分完成'),
+            (0, 'precheck_error', '🔴 出错'),
+            (9, 'risk_control', '🔴 出错'),
+            (9, 'login_required', '🔴 出错'),
+            (9, 'space_unavailable', '🔴 出错'),
+            (9, 'task_space', '🔴 出错'),
+        ]:
+            with self.subTest(sent=sent, reason=reason):
+                title, _ = delivery_message(dict(status='deferred', today_success={}, next_resume_at=None,
+                    delivery={'boss': stats(sent=sent, failed=1, reasons={reason: 1})}))
+                self.assertIn(expected, title)
+
+    def test_partial_success_does_not_hide_execution_failure_or_platform_pause(self):
+        for state, extra in [('failed', {}), ('interrupted', {}),
+                             ('completed', {'execution_error': 'PageTimeout'}),
+                             ('completed', {'stop_reason': 'risk_control_paused'}),
+                             ('completed', {'resume_block_reason': 'login_paused'})]:
+            with self.subTest(state=state, extra=extra):
+                title, _ = delivery_message(dict(status=state, today_success={}, next_resume_at=None,
+                    delivery={'boss': stats(sent=9, failed=1, reasons={'precheck_error': 1}, **extra)}))
+                self.assertIn('🔴 出错', title)
+
     def test_today_success_counts_distinct_confirmed_jobs_from_earlier_rounds(self):
         import tempfile
         from pathlib import Path

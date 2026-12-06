@@ -10,6 +10,10 @@ class PlatformStateError(RuntimeError):
     code = "receipt_unknown"
 
 
+class DailyLimit(PlatformStateError):
+    code = "daily_limit"
+
+
 class JobUnavailable(PlatformStateError):
     code = "job_unavailable"
 
@@ -38,6 +42,10 @@ def guard(data):
         raise RiskControl("验证码或风控提示，停止平台")
     if data.get("login_required"):
         raise LoginRequired("登录失效")
+    if data.get("daily_limit"):
+        raise DailyLimit("原站沟通限额已达上限")
+    if data.get("contact_blocked"):
+        raise PlatformStateError("原站沟通受阻：会员或简历提示；不自动确认")
     if data.get("unavailable"):
         evidence = data.get('unavailable_evidence') or {}
         raise JobUnavailable("原站明确显示岗位关闭/不存在；" +
@@ -110,10 +118,12 @@ STATE_JS = '''() => { /* boss.state */
  const missing=document.title==='您访问的页面不存在-BOSS直聘' && (document.body?.innerText||'').includes('您访问的页面不存在');
  const evidence=closed?{selector:'.job-banner .job-status',text:closed.innerText.trim()}:
    missing?{selector:'document.title + body',text:document.title+'；您访问的页面不存在'}:null;
- return {unavailable:!!evidence,unavailable_evidence:evidence,
+ return {daily_limit:/今日沟通.*上限|沟通.*已达上限/.test(alerts),
+ contact_blocked:/升级\s*VIP|简历未完善|完善简历|继续沟通/.test(alerts),
+ unavailable:!!evidence,unavailable_evidence:evidence,
  buttons:[...document.querySelectorAll('.job-banner .btn-startchat')].filter(visible).map(e=>({text:e.innerText.trim()})),
  login_required:!securityVerification&&(/passport|login/.test(location.pathname)||[...document.querySelectorAll('.login-dialog, .sign-form, input[type=password]')].some(visible)),
- risk:securityVerification||/验证码|安全验证|操作频繁|访问异常|访问受限|异常行为|请完成验证|今日沟通.*上限/.test(alerts)};
+ risk:securityVerification||/验证码|安全验证|操作频繁|访问异常|访问受限|异常行为|请完成验证/.test(alerts)};
 }'''
 LIST_JS = '''() => { /* boss.list */
  const nodes=[...document.querySelectorAll('[role=listitem]')];
@@ -130,7 +140,7 @@ MESSAGES_JS = '''() => { /* boss.messages */
  const pins=[...document.querySelectorAll('.friend-top')];
  const s=node?.__vue__?.$props?.source || owner?.topList?.[pins.indexOf(selected)];
  return {current_job_id:s?.encryptJobId,current_conversation_id:s?.uniqueId,rows:[...document.querySelectorAll('.message-item[data-mid]')].map(e=>({
- id:e.getAttribute('data-mid'),job_id:s?.encryptJobId,boss_id:s?.encryptBossId,company:s?.brandName,job_title:s?.title||s?.jobName,
+ id:e.getAttribute('data-mid'),job_id:s?.encryptJobId,boss_id:s?.encryptBossId,company:s?.brandName,job_title:s?.jobName||document.querySelector('.position-name')?.innerText.trim()||s?.title,
  direction:e.classList.contains('item-myself')?'outgoing':e.classList.contains('item-friend')?'incoming':'system',
  body:e.querySelector('.text-content')?.textContent||'',message_type:e.__vue__?.$props?.message?.messageType,
  system_text:e.classList.contains('item-system')?(e.querySelector('.hyper-link')?.textContent||e.__vue__?.$props?.message?.text||''):'',card:!!e.querySelector('.message-card-wrap'),
@@ -178,6 +188,9 @@ CONTACT_STATE_JS = r"""() => { /* boss.contact_state */
  const preset=[...document.querySelectorAll('.greet-boss-pop, .greet-pop')].filter(visible);
  const editable=[...document.querySelectorAll('.dialog-wrap.startchat-dialog')].filter(e=>visible(e));
  const other=[...document.querySelectorAll('.dialog-wrap, [role=dialog]')].filter(visible);
+ const alerts=[...document.querySelectorAll('.dialog-wrap, [role=dialog], [role=alert], .toast, .greet-boss-pop, .greet-pop')].filter(visible).map(e=>e.innerText).join(' ');
+ if(/今日沟通.*上限|沟通.*已达上限/.test(alerts)) return {kind:'daily_limit'};
+ if(/升级\s*VIP|简历未完善|完善简历|继续沟通/.test(alerts)) return {kind:'contact_blocked'};
  if(preset.length) return {kind:'preset_greeting'};
  if(editable.length!==1) return {kind:other.length?'unknown_dialog':'none'};
  const dialog=editable[0];
@@ -444,7 +457,7 @@ CHAT_IDENTITY_JS = """() => { /* boss.chat_identity */
  const owner=document.querySelector('[role=listitem]')?.__vue__?.$parent?.$parent;
  const pins=[...document.querySelectorAll('.friend-top')];
  const s=node?.__vue__?.$props?.source || owner?.topList?.[pins.indexOf(selected)];
- return {job_id:s?.encryptJobId,conversation_id:s?.uniqueId,company:s?.brandName,title:s?.jobName,
+ return {job_id:s?.encryptJobId,conversation_id:s?.uniqueId,company:s?.brandName,title:s?.jobName||document.querySelector('.position-name')?.innerText.trim(),
  header_title:document.querySelector('.position-name')?.innerText.trim()};
 }"""
 

@@ -69,7 +69,7 @@ class Adapters(unittest.TestCase):
         from unittest.mock import patch
         a,p=self.make(self.cases[0])
         p.click=lambda selector:FakePage.click(p,selector)
-        with patch('job_agent.platforms.boss.apply.monotonic',side_effect=[0,11]),self.assertRaisesRegex(PageTimeout,'boss.chat_navigation'):
+        with patch('job_agent.platforms.boss.apply.monotonic',side_effect=[0,16]),self.assertRaisesRegex(PageTimeout,'boss.chat_navigation'):
             a.send_greeting('全文')
         self.assertFalse(any(x[0] in ('fill','press') for x in p.actions))
 
@@ -431,7 +431,7 @@ class Adapters(unittest.TestCase):
             else:
                 click(selector)
         p.click=remains_on_job
-        with patch('job_agent.platforms.boss.apply.monotonic',side_effect=[0,0,11]):
+        with patch('job_agent.platforms.boss.apply.monotonic',side_effect=[0,0,16]):
             a.send_greeting('全文')
         self.assertTrue(a.confirm_receipt())
         self.assertEqual(p.url(),self.cases[0][4])

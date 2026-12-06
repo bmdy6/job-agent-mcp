@@ -66,7 +66,7 @@ def visible_platforms(config, funnel):
     return list(dict.fromkeys([*enabled, *(g['key'] for g in funnel['groups'])]))
 
 
-def platform_states(store, config, home, now):
+def platform_states(store, config, home, now, *, funnel=None):
     runtime = store.latest_run('monitor') or {}
     state = store.monitor_state()
     rows = (runtime.get('result') or {}).get('platforms') or {}
@@ -74,7 +74,7 @@ def platform_states(store, config, home, now):
     tables = {r[0] for r in store.connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     pauses = store.paused_platforms() if 'platform_pauses' in tables else {}
     result = []
-    shown = set(visible_platforms(config, read_tools.funnel_from_store(store, config, 'platform', 14)))
+    shown = set(visible_platforms(config, funnel if funnel is not None else read_tools.funnel_from_store(store, config, 'platform', 14)))
     for platform in PLATFORMS:
         if platform not in shown:
             continue
@@ -273,8 +273,8 @@ def collect(store, config, home, *, now=None):
     now = now or datetime.now(timezone.utc)
     zone = ZoneInfo(config.engine.timezone)
     today = now.astimezone(zone).date()
-    funnel = read_tools.funnel_from_store(store, config, 'platform', 14)
     jobs, events = read_tools.funnel_population(store)
+    funnel = read_tools.funnel_from_store(store, config, 'platform', 14, population=(jobs, events))
     by_id = {j['id']: j for j in jobs}
     records = records_for(jobs, events)
     dates = dated_stages(store, events, records)
@@ -315,13 +315,16 @@ def collect(store, config, home, *, now=None):
         llm_usage=llm_summary(config,now=now),funnel=funnel, greetings=funnel['greeting_stats'], companies=len(companies),
         today=sum(r['applied'] for r in trend if r['date'] == today.isoformat()),
         undated={s:sum(s in r['stages'] and (ident, s) not in dates for ident,r in records.items()) for s in ('applied', 'replied')},
-        trend=trend, platforms=platform_states(store, config, home, now),
+        trend=trend, platforms=platform_states(store, config, home, now, funnel=funnel),
         heartbeat=problems(config, home, now.timestamp()), deliveries=deliveries[:50],
         replies=replies[:30], now=now.astimezone(zone), timezone=config.engine.timezone)
 
 
-def generate(out=None, *, now=None):
-    """Write a private, atomic single HTML; input connections use mode=ro only."""
+def generate(out=None, *, now=None, redact=False):
+    """Write atomic offline HTML; redact=True masks identities, messages and links.
+
+    Input connections use mode=ro only; even demo exports retain private permissions.
+    """
     from job_agent.dashboard_html import render
     home = job_agent_home()
     path = Path(out).expanduser().absolute() if out is not None else home / 'dashboard.html'
@@ -332,7 +335,7 @@ def generate(out=None, *, now=None):
         raise ValueError('Dashboard output must differ from all inputs')
     config = load_config()
     with read_tools.snapshot() as store:
-        document = render(collect(store, config, home, now=now))
+        document = render(collect(store, config, home, now=now), redact=redact)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     fd, temporary = tempfile.mkstemp(prefix='.dashboard-', suffix='.tmp', dir=path.parent)
     try:

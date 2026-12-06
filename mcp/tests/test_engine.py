@@ -101,11 +101,11 @@ class EngineTest(unittest.TestCase):
         engine.enqueue([Job('zhilian','a','https://example.invalid/a'),Job('zhilian','b','https://example.invalid/b')])
         engine.run()
         records=self.store.records()
-        self.assertEqual(records[0].status,Status.UNVERIFIED)
+        self.assertEqual(records[0].status,Status.SENT)
         self.assertEqual(records[0].reason,Reason.APPLICATION_CONFIRMED)
-        self.assertEqual(records[1].status,Status.PENDING)
+        self.assertEqual(records[1].status,Status.SENT)
         engine.run()
-        self.assertEqual(adapter.calls.count('send_greeting'),1)
+        self.assertEqual(adapter.calls.count('send_greeting'),2)
 
     def test_daily_limit_defers_and_resumes_next_day(self):
         self.cfg.platforms['boss'].daily_limit = 1

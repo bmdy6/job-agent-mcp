@@ -6,6 +6,7 @@ import signal
 import json
 import logging
 import time
+import uuid
 from job_agent.store import Store
 from job_agent.config import job_agent_home
 from job_agent.monitor.config import load_settings
@@ -72,11 +73,13 @@ def run(*, once=False, should_stop=lambda: False):
             raise KeyboardInterrupt
         previous_term = signal.signal(signal.SIGTERM, terminate)
         store = Store()
-        runtime = {**(store.latest_run('monitor') or {}), 'pid': os.getpid(), 'state': 'running', 'started_at': time.time()}
+        runtime = {**(store.latest_run('monitor') or {}), 'pid': os.getpid(), 'state': 'running', 'started_at': time.time(),
+                   'run_id': 'monitor:' + uuid.uuid4().hex}
         from job_agent.service.deployment import status as deployment_status
         runtime['deployment'] = deployment_status()
         runtime.setdefault('first_started_at',runtime['started_at'])
-        runtime.pop('stopped_at', None)
+        for field in ('stopped_at', 'finished_at', 'status'):
+            runtime.pop(field, None)
         store.save_run('monitor', runtime)
         while not should_stop():
             if not allowed('monitor'):
@@ -100,7 +103,8 @@ def run(*, once=False, should_stop=lambda: False):
             result = monitor.poll_once(scheduled=not once)
             if any(row.get('status') == 'ok' for row in result.get('platforms', {}).values()):
                 runtime['last_success_at']=time.time()
-            runtime.update(last_poll_at=time.time(), result=result, run_id=result.get('run_id'), platforms=getattr(monitor, 'state', runtime.get('platforms', {})))
+            # Poll IDs correlate diagnostics; the daemon owns a separate stable ID.
+            runtime.update(last_poll_at=time.time(), result=result, platforms=getattr(monitor, 'state', runtime.get('platforms', {})))
             store.save_run('monitor', runtime)
             if monitor.stopped:
                 runtime['state'] = 'space_unavailable'
@@ -139,8 +143,8 @@ def run(*, once=False, should_stop=lambda: False):
 
         try:
             if runtime is not None:
-                runtime.update(stopped_at=time.time())
-                if runtime['state'] == 'running':
+                runtime.update(stopped_at=time.time(), finished_at=time.time())
+                if runtime['state'] in {'running', 'paused'}:
                     runtime['state'] = 'stopped'
                 store.save_run('monitor', runtime)
         finally:

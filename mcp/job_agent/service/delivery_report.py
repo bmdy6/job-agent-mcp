@@ -26,6 +26,7 @@ REASON_LABELS = {
     'platform_paused':'平台已暂停，待核实原因',
     'agency_identity_unverified':'猎头/代招身份未验收，已排除重复挑选',
     'risk_control_paused':'原站风控暂停，需本人处理', 'login_paused':'登录暂停，需本人处理',
+    'consecutive_unverified_stop':'连续投递失败，本批次停止该平台',
     'collection_error_or_previous_batch_stop':'采集或此前批次异常，本轮暂停',
     'unverified_cooldown':'结果不明冷却中', 'unverified_daily_stop':'今日不明结果达上限，明天继续',
     'delivery_disabled':'本轮未启用投递','platform_disabled':'平台未启用',
@@ -93,10 +94,12 @@ def short_reason(code):
     return reason_label(code).split('，')[0]
 
 
-def status_title(state, errors, pending, next_resume_at, dry_run, today_success, kind='投递', today_receipts=None):
-    # Title marks differ from the ✅/⚠️/❌ detail marks so rows stay countable.
+def status_title(state, errors, pending, next_resume_at, dry_run, today_success, kind='投递', today_receipts=None, partial=False):
+    # Completion and error marks differ from detail marks so rows stay countable.
     if dry_run:
         head='🧪 模拟（未投递）'
+    elif partial:
+        head='⚠️ 部分完成'
     elif errors:
         head='🔴 出错'
     elif state=='unverified':
@@ -142,9 +145,18 @@ def receipt_labels(counts):
 def render(stats, *, state='completed', today_success=None, next_resume_at=None, items=(), legacy_details=(), dry_run=False, extra_lines=(), kind='投递', today_receipts=None, round_receipts=None, receipt_date=None, receipt_timezone=None):
     pending=sum(s.get('pending',0) for s in stats.values())
     errors=state in {'failed','interrupted'} or any(s.get('execution_error') or s.get('failed') for s in stats.values())
+    blocking={'risk_control','login_required','space_unavailable','task_space','risk_control_paused','login_paused'}
+    halted=any(blocking.intersection(s.get('reasons', {})) or
+               any(s.get(k) in blocking for k in ('stop_reason','resume_block_reason','execution_error'))
+               for s in stats.values())
+    errors=errors or halted
+    partial=(errors and not halted and state not in {'failed','interrupted'}
+             and sum(s.get('sent',0) for s in stats.values())>0
+             and all(not s.get('execution_error') and
+                     s.get('failed',0)<=s.get('reasons',{}).get('precheck_error',0) for s in stats.values()))
     if not errors and not pending and any(s.get('unverified',0) for s in stats.values()):
         state='unverified'
-    title=status_title(state, errors, pending, next_resume_at, dry_run, today_success, kind, today_receipts)
+    title=status_title(state, errors, pending, next_resume_at, dry_run, today_success, kind, today_receipts, partial=partial)
     rows=[];empty=[]
     for p,s in stats.items():
         label=PLATFORM_LABELS.get(p,'其他平台')
@@ -172,14 +184,20 @@ def render(stats, *, state='completed', today_success=None, next_resume_at=None,
         date = ' '.join(str(v) for v in (receipt_date, receipt_timezone) if v)
         lines.append('今日累计'+(f'（{date}）' if date else '')+'：'+('；'.join(receipt_labels(today_receipts)) if today_receipts is not None else '未记录'))
         lines.append('本轮：'+('；'.join(receipt_labels(round_receipts)) if round_receipts is not None else '未记录'))
-        lines.append('本轮状态（成功列为完整回执，不等于正式申请数）：')
+        lines.append('本轮状态（成功列为已确认主动作，完整回执见上方）：')
     if kind == '每日投递' and today_receipts is None and today_success:
         lines.append('旧版今日成功（平台原有回执口径，申请拆分未知）：' +
                      '、'.join(f'{PLATFORM_LABELS.get(p,p)} {n}' for p,n in today_success.items()))
     if rows:
         lines.extend(table(['平台','成功','不明','跳过','待续','说明'],rows,numeric={1,2,3,4}))
     if empty:lines.append('本轮无动作：'+'、'.join(empty))
-    meaning=[f'{PLATFORM_LABELS[p]} 成功＝{SUCCESS_MEANING[p]}' for p,s in stats.items() if s.get('sent') and p in SUCCESS_MEANING]
+    partial_reasons = {'application_confirmed_greeting_unknown', 'application_confirmed_attachment_unknown'}
+    meaning = []
+    for p, s in stats.items():
+        if s.get('sent') and p in SUCCESS_MEANING:
+            detail = ('原站申请已确认，招呼语/附件以明细为准'
+                      if partial_reasons.intersection(s.get('reasons_by_status', {}).get('sent', s.get('reasons', {}))) else SUCCESS_MEANING[p])
+            meaning.append(f'{PLATFORM_LABELS[p]} 成功＝{detail}')
     if meaning:lines.append('口径：'+'；'.join(meaning))
     lines.extend(extra_lines)
     lines.append(DETAIL_MARK)

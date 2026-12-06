@@ -134,6 +134,8 @@ def summary(records, *, dry_run, details=None, today_success=None, config=None, 
         p, status = r.job.platform, r.status.value
         row = stats.setdefault(p, {**dict.fromkeys(STATUS_LABELS, 0), 'reasons_by_status': {}})
         row[status] += 1
+        if 'consecutive_unverified_stop' in r.error_detail:
+            row['stop_reason']='consecutive_unverified_stop'
         if r.reason.value:
             reasons = row['reasons_by_status'].setdefault(status, {})
             reasons[r.reason.value] = reasons.get(r.reason.value, 0) + 1
