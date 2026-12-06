@@ -54,12 +54,22 @@ class Adapters(unittest.TestCase):
             with self.assertRaises(boss.PlatformStateError):a.send_greeting('全文')
             self.assertFalse(any(x[0] in ('fill','press') for x in p.actions))
 
+    def test_boss_headhunter_identity_is_explicitly_unsupported_before_contact(self):
+        for company in (None,'Company'):
+            with self.subTest(company=company):
+                a,p=self.make(self.cases[0])
+                p.responses['boss.identity']={'company':company,'title':'Role','agency':True}
+                with self.assertRaisesRegex(boss.NotStarted,'猎头/代招岗位.*聊天身份.*未核验'):
+                    a.send_greeting('全文')
+                self.assertFalse(a.attempted)
+                self.assertFalse(any(x[0] in ('click','fill','press') for x in p.actions))
+
     def test_boss_redirect_timeout_never_types(self):
         from job_agent.browser.base import PageTimeout
         from unittest.mock import patch
         a,p=self.make(self.cases[0])
         p.click=lambda selector:FakePage.click(p,selector)
-        with patch('job_agent.platforms.boss.apply.monotonic',side_effect=[0,11]),self.assertRaisesRegex(PageTimeout,'boss.chat_navigation'):
+        with patch('job_agent.platforms.boss.apply.monotonic',side_effect=[0,16]),self.assertRaisesRegex(PageTimeout,'boss.chat_navigation'):
             a.send_greeting('全文')
         self.assertFalse(any(x[0] in ('fill','press') for x in p.actions))
 
@@ -421,7 +431,7 @@ class Adapters(unittest.TestCase):
             else:
                 click(selector)
         p.click=remains_on_job
-        with patch('job_agent.platforms.boss.apply.monotonic',side_effect=[0,0,11]):
+        with patch('job_agent.platforms.boss.apply.monotonic',side_effect=[0,0,16]):
             a.send_greeting('全文')
         self.assertTrue(a.confirm_receipt())
         self.assertEqual(p.url(),self.cases[0][4])

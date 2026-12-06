@@ -1,4 +1,5 @@
 """Roster first; read only changed conversations, never mount jobAssistant."""
+from contextlib import closing
 from . import pages, messages
 
 ROSTER_JS=messages.roster_js()
@@ -7,8 +8,7 @@ class NowcoderReplySource:
     platform='nowcoder'
 
     def fetch(self,space,*,since=None,cursor=None):
-        page=space.new_page()
-        try:
+        with closing(space.new_page()) as page:
             page.goto('https://www.nowcoder.com/jobs/school/jobs',wait_ms=15000)
             state=page.evaluate(pages.GUARD_JS)
             pages.guard(state)
@@ -33,6 +33,5 @@ class NowcoderReplySource:
                 result.extend(messages.events(page.evaluate(messages.messages_js(summary.conversation_id)),row,since))
                 cursor.acknowledge(summary)
             return result
-        finally:page.close()
 
 ReplySource=NowcoderReplySource

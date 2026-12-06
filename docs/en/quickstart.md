@@ -20,11 +20,23 @@ and notifications each need their own configuration and authorization.
 | `zhilian` | verified | Application and message/attachment evidence are separate |
 | `51job` | verified | Application plus specified attachment confirmed; no greeting sent |
 | `liepin` | blocked | Formal resume flow unverified; enabling cannot bypass the block |
-| `nowcoder` | experimental | Limited application flow; requires separate evaluation |
-| `maimai` | blocked | Public collection only; website hands delivery off to the App |
+| `nowcoder` | verified | Default online resume application; formal receipt required, no greeting |
+| `maimai` | experimental | Public collection only; website hands delivery off to the App |
 
 These are project capability levels, not official platform approval or guaranteed
 live compatibility. Unknown outcomes stay unknown and are never automatically resent.
+
+### Capability overview
+
+| Platform | Collect | Apply | Reply Monitor | Status |
+| --- | --- | --- | --- | --- |
+| BOSS (`boss`) | Yes | Communication receipt | Yes | verified |
+| Zhilian (`zhilian`) | Yes | Application; message/attachment tracked separately | Yes | verified |
+| 51job (`51job`) | Yes | Application + specified attachment; no greeting | Yes | verified |
+| Nowcoder (`nowcoder`) | Yes | Default online resume; formal receipt, no greeting | Yes | verified |
+| Liepin (`liepin`) | Yes | Blocked: formal resume flow unverified | Yes | blocked |
+
+Reply monitoring support does not imply a live session; explicitly configure and probe each platform.
 
 ## 2. Install and run the synthetic demo
 

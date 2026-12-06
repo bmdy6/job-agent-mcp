@@ -24,7 +24,9 @@ class TelegramSummaryTests(unittest.TestCase):
                               '⚠️ 某公司｜开发｜15K｜苏州 — 不明：回执未知','❌ 某公司｜开发｜15K｜苏州 — 失败：未登录'])
         title,text=delivery_message(report)
         self.assertIn('推迟到 11-28 09:00',title)
-        self.assertIn('今日成功 BOSS 25、智联 7',title)
+        self.assertIn('今日累计 未记录',title)
+        self.assertIn('本轮：未记录',text)
+        self.assertNotIn('今日成功',title)
         self.assertRegex(text,r'BOSS +15 +0 +15 +52 本小时额度已用完 32、不在投递时段 20')
         self.assertRegex(text,r'智联 +0 +1 +0 +48 今日额度已用完 48')
         self.assertIn('口径：BOSS 成功＝沟通回执',text)
@@ -52,6 +54,30 @@ class TelegramSummaryTests(unittest.TestCase):
         title,text=delivery_message(dict(status='failed',delivery={'boss':stats(failed=1,reasons={'secret_TOKEN':1})}))
         self.assertIn('出错',title)
         self.assertNotIn('secret_TOKEN',text)
+
+    def test_partial_precheck_failure_and_platform_halts(self):
+        for sent, reason, expected in [
+            (9, 'precheck_error', '⚠️ 部分完成'),
+            (0, 'precheck_error', '🔴 出错'),
+            (9, 'risk_control', '🔴 出错'),
+            (9, 'login_required', '🔴 出错'),
+            (9, 'space_unavailable', '🔴 出错'),
+            (9, 'task_space', '🔴 出错'),
+        ]:
+            with self.subTest(sent=sent, reason=reason):
+                title, _ = delivery_message(dict(status='deferred', today_success={}, next_resume_at=None,
+                    delivery={'boss': stats(sent=sent, failed=1, reasons={reason: 1})}))
+                self.assertIn(expected, title)
+
+    def test_partial_success_does_not_hide_execution_failure_or_platform_pause(self):
+        for state, extra in [('failed', {}), ('interrupted', {}),
+                             ('completed', {'execution_error': 'PageTimeout'}),
+                             ('completed', {'stop_reason': 'risk_control_paused'}),
+                             ('completed', {'resume_block_reason': 'login_paused'})]:
+            with self.subTest(state=state, extra=extra):
+                title, _ = delivery_message(dict(status=state, today_success={}, next_resume_at=None,
+                    delivery={'boss': stats(sent=9, failed=1, reasons={'precheck_error': 1}, **extra)}))
+                self.assertIn('🔴 出错', title)
 
     def test_today_success_counts_distinct_confirmed_jobs_from_earlier_rounds(self):
         import tempfile
@@ -125,7 +151,8 @@ class TelegramSummaryTests(unittest.TestCase):
                 return db
             with patch.dict(os.environ,JOB_AGENT_HOME=tmp),patch('job_agent.store.reporting.sqlite3.connect',side_effect=readonly):
                 title,text=delivery_message(report)
-            self.assertIn('今日成功 BOSS 1',title)
+            self.assertIn('今日累计 未记录',title)
+            self.assertIn('本轮：未记录',text)
             self.assertEqual(json.dumps(report),before)
 
     def test_zero_platform_holds_stay_in_the_single_collapsed_line(self):

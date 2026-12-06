@@ -90,7 +90,11 @@ class MonitorSettingsTests(unittest.TestCase):
         self.assertEqual(m.poll_once()['sent'],1)
         self.assertEqual(m.poll_once()['sent'],0)
         s.notify.resume_request=s.notify.reply=s.notify.rejection=True
-        self.assertEqual(m.poll_once()['sent'],3)
+        self.assertEqual(m.poll_once()['sent'],1)
+        merged=self.sender.call_args.args[2]
+        for text in ('请发一下简历','不合适','请问你在哪里？'):
+            self.assertIn(text,merged)
+        self.assertEqual(m.poll_once()['sent'],0)
 
     def test_notify_platform_override_and_status_invitation(self):
         self.config.engine.monitor=MonitorSettings(notify={'interview':False,'reply':False},

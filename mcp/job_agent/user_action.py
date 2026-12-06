@@ -1,4 +1,5 @@
 """Plain-language operator actions and shared account-incident identities."""
+from contextlib import nullcontext
 from datetime import datetime
 from hashlib import sha256
 import logging
@@ -57,8 +58,8 @@ def _sender_lock(store):
     # Network senders can write receipts. Always take their lock before
     # starting our own write transaction.
     from job_agent.notify import SEND_BUDGET_SECONDS
-    from job_agent.store.notifications import notification_sender
-    if store.connection.in_transaction:
+    from job_agent.store.notifications import notification_sender, notification_sender_held
+    if store.connection.in_transaction and not notification_sender_held(store):
         raise RuntimeError('account action sender lock requires no open write transaction')
     return notification_sender(time.monotonic()+SEND_BUDGET_SECONDS+5, store)
 
@@ -73,7 +74,9 @@ def account_action(config, store, platform, reason, *, impact, space=None, at=No
     session = canonical in SESSION_REASONS
     scope = (_space_id(space) if space else _UNSCOPED) if session else 'base'
     kind = f'ops_account_recovery:{platform}'
-    with _sender_lock(store), store.transaction():
+    # A scheduled check may already own both locks, in the required order.
+    # Join that transaction so its slot, lifecycle and outbox roll back together.
+    with _sender_lock(store), (nullcontext() if store.connection.in_transaction else store.transaction()):
         state = store.latest_run(kind) or {}
         scopes = state.setdefault(canonical, {})
         known = [value for name, value in scopes.items() if name != _UNSCOPED]

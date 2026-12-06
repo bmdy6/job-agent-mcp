@@ -24,6 +24,9 @@ section{background:var(--surface);border:1px solid var(--line);border-radius:4px
 .charts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.chart{min-width:0}.chart svg{width:100%;display:block}.gridline{stroke:var(--line);stroke-width:1}.axis{fill:var(--muted);font-size:10px}.applied{fill:var(--accent)}.reply-line{fill:none;stroke:var(--ink);stroke-width:2;stroke-dasharray:4 3}.reply-dot{fill:var(--surface);stroke:var(--ink);stroke-width:1.5}.legend{display:flex;gap:16px;font-size:12px;color:var(--muted)}.legend i{display:inline-block;width:14px;height:8px;background:var(--accent);margin-right:6px}.legend .dash{height:0;border-top:2px dashed var(--ink);background:none;vertical-align:middle}
 .ops code{overflow-wrap:anywhere}.ops td,.ops th{padding:6px 12px}.ops h3{margin-top:16px}.heartbeat{border-top:1px solid var(--line);margin-top:20px;padding-top:12px;font-size:12px}.heartbeat p{margin:4px 0}
 .scroll{overflow:auto;max-width:100%}table{width:100%;border-collapse:collapse;font-size:12px;text-align:left}caption{text-align:left;color:var(--muted);padding-bottom:8px}th{color:var(--muted);font-weight:500;background:var(--paper);white-space:nowrap}td,th{padding:12px;border-bottom:1px solid var(--line);vertical-align:top}td{overflow-wrap:anywhere;min-width:72px}td.company,td.title{min-width:120px;max-width:220px}.nowrap{white-space:nowrap}a{color:var(--accent);text-underline-offset:3px}a:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:4px}.empty{color:var(--muted);padding:20px 0}.excerpt{max-width:340px;min-width:160px}.pill{padding:2px 6px;background:var(--wash);border-radius:3px;white-space:nowrap}details{margin-top:12px}summary{cursor:pointer;color:var(--accent);font-size:12px;min-height:24px}footer{color:var(--muted);font-size:12px;padding-bottom:16px}
+.action-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}.action-card{padding:18px;background:var(--wash);border-radius:10px;display:flex;flex-direction:column;gap:6px}.action-card strong{font-size:36px;line-height:1.2;font-variant-numeric:tabular-nums}.recovery{padding:12px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}.attention{border-top:3px solid var(--accent)}.first-run code{overflow-wrap:anywhere}section{border-radius:12px}summary{font-size:14px;font-weight:600;padding:8px 0}details>h2{margin-top:12px}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--paper:#151c20;--surface:#1e282c;--ink:#e3ece8;--muted:#b1c2ba;--line:#3c4d48;--accent:#8dd9c2;--wash:#2a3b35}}
+@media(max-width:600px){.action-grid{grid-template-columns:1fr}.action-card strong{font-size:28px}}
 @media(max-width:1024px){.split{grid-template-columns:1fr}}
 @media(max-width:600px){main{padding:16px}header{align-items:flex-start;flex-direction:column;padding:16px 0}.stamp{text-align:left}h1{font-size:26px}.metrics{grid-template-columns:repeat(3,minmax(0,1fr))}.metric{padding:12px 8px;border-bottom:1px solid var(--line)}.metric strong{font-size:25px}.metric:nth-child(3n){border-right:0}.metric:nth-child(n+4){border-bottom:0}section{padding:16px;margin-bottom:16px}.split{gap:16px;margin-bottom:16px}.charts{grid-template-columns:1fr}h2{font-size:17px}}
 '''
@@ -133,7 +136,56 @@ def render_ops(data):
     return ''.join(parts)
 
 
-def render(data):
+def redacted_data(data):
+    """Copy the projection and remove identifying free text before HTML rendering."""
+    hidden = {'company', 'title', 'salary', 'city', 'excerpt', 'time_text', 'greeting_version',
+              'hr_name', 'description', 'jd', 'body', 'question'}
+    def mask(value):
+        if isinstance(value, dict):
+            return {key: ('' if key.endswith('url') else '已隐藏' if key in hidden else mask(item))
+                    for key, item in value.items()}
+        if isinstance(value, list):
+            return [mask(item) for item in value]
+        return value
+    return mask(data)
+
+
+def recovery_hint(row):
+    reason = row['pause'] or row['reason_code']
+    if reason in {'login_required', 'login_paused'}:
+        return '本人在原站完成登录，再显式运行 job-agent doctor --live-probe --platform ' + row['platform']
+    if row['pause']:
+        return '本人在原站解决风控或异常跳转后，运行 job-agent resume-platform ' + row['platform']
+    return '先运行 job-agent doctor --pretty；本人检查原站与 Ego Lite，勿自动重试或重投'
+
+
+def action_center(data):
+    pending = data['reply_details']['pending_count']
+    blocked = [r for r in data['platforms'] if r['pause'] or r['monitor_status'] in
+               {'browser_error', 'login_required', 'login_paused', 'risk_control_paused', 'platform_paused'}]
+    parts = ['<section class="attention" aria-labelledby="attention-title"><div class="section-head">'
+             '<h2 id="attention-title">行动中心 / Attention Needed</h2><span class="tag">只读快照 · 不会发送</span></div><div class="action-grid">',
+             f'<article class="action-card"><span>待本人回复 / Pending HR replies</span><strong>{pending}</strong><small>在下方「待本人回复」查看问题</small></article>',
+             f'<article class="action-card"><span>今天投递岗位</span><strong>{data["today"]}</strong><small>按岗位去重，沿用已记录漏斗口径</small></article>',
+             f'<article class="action-card"><span>需恢复的平台</span><strong>{len(blocked)}</strong><small>恢复前先处理原站原因</small></article></div>']
+    for row in blocked:
+        parts.append('<p class="recovery"><b>' + platform(row['platform']) + '</b> · ' + e(row['pause'] or row['reason_code']) + '<br>' + e(recovery_hint(row)) + '</p>')
+    if not blocked:
+        parts.append('<p class="note">暂无已记录的平台阻塞；登录状态需显式探测，未知状态不表示可投递。</p>')
+    parts.append('</section>')
+    if data['selection'].get('采集总数', 0) == 0 and not data['deliveries']:
+        parts.append('<section class="first-run"><h2>从第一个岗位开始 / First run</h2><p>岗位池还是空的。先检查本地能力，再用隔离演练熟悉流程。</p><ol>'
+                     '<li><code>job-agent doctor --pretty</code> — 查看能力和下一步</li>'
+                     '<li><code>job-agent collect --once --dry-run --platform boss</code> — 合成岗位写入独立演练库</li>'
+                     '<li><code>job-agent status</code> — 查看本地状态（真实岗位池仍为空）</li></ol>'
+                     '<p class="note">真实采集需先配置关键词、城市并授权平台；投递需单独审核确认。</p></section>')
+    return ''.join(parts)
+
+
+def render(data, *, redact=False):
+    if redact:
+        data = redacted_data(data)
+
     totals = data['funnel']['total']
     zone = data['timezone']
     metrics = [('applied', '累计投递岗位', totals['applied']), ('companies', '累计投递公司', data['companies']),
@@ -143,7 +195,7 @@ def render(data):
              '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'">',
              '<meta name="referrer" content="no-referrer"><title>求职数据看板</title><style>', CSS, '</style></head><body><main>',
              '<header><div><div class="eyebrow">JOB AGENT / 求职记录</div><h1>求职数据看板</h1><p class="muted">投递、回应与下一次机会</p></div>',
-             f'<div class="stamp"><span class="tag">静态数据快照</span><p>生成于 {e(data["now"].strftime("%Y-%m-%d %H:%M"))}<br>{e(zone)} · 重新生成以更新数据</p></div></header><div class="metrics">']
+             f'<div class="stamp"><span class="tag">静态数据快照</span><p>生成于 {e(data["now"].strftime("%Y-%m-%d %H:%M"))}<br>{e(zone)} · 重新生成以更新数据</p></div></header>', action_center(data), '<div class="metrics">']
     for key, label, value in metrics:
         parts.append(f'<div class="metric"><span>{label}</span><strong data-metric="{key}">{e(value)}</strong></div>')
     selection = data['selection']
@@ -177,7 +229,7 @@ def render(data):
         '<section><h2>拒绝原因</h2>' + table(['原文明确提及','岗位数'],
         [[e(reasons.get(k,reasons['unknown'])),str(v)] for k,v in sorted(details['rejections'].items())], '暂无拒绝记录') +
         '<p class="note">按每个岗位最后一条已分类拒绝消息的有限规则统计；不明确、多重匹配、仅有历史拒绝状态的归入未知。</p></section></div>')
-    parts.append(f'<section><h2>待本人回复 · {details["pending_count"]}</h2>' + table(['平台','公司','岗位','回复分类','问题摘要','链接'],
+    parts.append(f'<section id="pending-replies"><h2>待本人回复 · {details["pending_count"]}</h2>' + table(['平台','公司','岗位','回复分类','问题摘要','链接'],
         [[platform(r['platform']),e(r['company']),e(r['title']),e(CATEGORIES.get(r['category'],'待分类')),e(r['excerpt']),link(r['chat_url'],'聊天')] for r in details['pending']], '暂无待本人回复') +
         '<p class="note">最多展示 30 个岗位，仅含前 40 字；有更新的出站消息或后续拒绝的旧问题不再待回复。</p></section>')
     forms = {'online': '线上', 'onsite': '现场', 'phone': '电话', 'unknown': '未确认'}
@@ -207,4 +259,15 @@ def render(data):
     parts.append('<section><h2>招呼语版本效果</h2><p class="note">'+e(greetings['advice'])+'</p>' + table(['平台','版本','投递样本','回复','面试邀约','回复率','回复率 95% 区间','判断'],rows,'样本不足 · 暂无成功投递的招呼语样本') + f'<p class="note">最低样本数 {greetings["min_samples"]}；{e(greetings["semantics"])}</p></section>')
     parts.append(render_ops(data))
     parts.append('<footer>累计数字复用 funnel_stats；HR 回复数表示回复过的岗位数，不是消息条数。公司名按现有规则归一化去重，缺失名称不计。趋势只分配已有日期，不使用采集或导入时间。<br>个人求职数据 · HTML 快照 · 页面不自动联网；点击岗位或聊天链接后会打开对应网站。</footer></main></body></html>')
-    return ''.join(parts)
+    document = ''.join(parts)
+    import re
+    collapsed = {'各岗位类型回复率', 'HR 回复分类', '拒绝原因', '模型调用与费用', '招呼语版本效果', '自动运维', '全量求职漏斗'}
+    def fold(match):
+        opening, title, body = match.groups()
+        if title not in collapsed:
+            return match.group(0)
+        return opening + '<details><summary>' + title + '</summary><h2>' + title + '</h2>' + body + '</details></section>'
+    document = re.sub(r'(<section[^>]*>)<h2>([^<]+)</h2>(.*?)</section>', fold, document, flags=re.S)
+    if redact:
+        document = document.replace('静态数据快照', '公开演示 · 已脱敏')
+    return document

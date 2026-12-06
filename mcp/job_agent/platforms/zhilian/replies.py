@@ -1,4 +1,5 @@
 """Read existing sessions only; latest loaded messages, not a full-history export."""
+from contextlib import closing
 import time
 from job_agent.platforms.zhilian import pages
 
@@ -7,8 +8,7 @@ class ZhilianReplySource:
     platform = 'zhilian'
 
     def fetch(self, space, *, since=None, cursor=None):
-        page = space.new_page()
-        try:
+        with closing(space.new_page()) as page:
             page.goto(pages.CHAT_URL, wait_ms=10000)
             pages.guard(page.evaluate(pages.STATE_JS))
             page.wait_for(pages.LIST)
@@ -38,12 +38,18 @@ class ZhilianReplySource:
                     messages = data.get('messages', [])
                     latest_ready = (cursor is None or summary.last_time is None or any(
                         (pages.epoch(r.get('msg', {}).get('time')) or 0) >= summary.last_time for r in messages))
-                    if messages and latest_ready and all(
+                    identity_ready = bool(messages) and all(
                             r.get('session', {}).get('sessionId') == row['sessionId']
-                            and r.get('session', {}).get('jobNumber') == row['jobNumber'] for r in messages):
+                            and r.get('session', {}).get('jobNumber') == row['jobNumber'] for r in messages)
+                    if identity_ready and latest_ready:
                         break
                     if attempt == 29:
-                        raise pages.PlatformStateError('会话消息未完成加载')
+                        # Keep the existing failure/deduplication boundary. Only
+                        # expose fixed stage tokens, never IDs, times or bodies.
+                        error = pages.PlatformStateError('会话消息未完成加载')
+                        error.stage = ('message_projection_empty' if not messages else
+                                       'message_identity' if not identity_ready else 'message_freshness')
+                        raise error
                     time.sleep(0.1)
                 for event in pages.events(data, since):
                     if event.platform_job_id != row.get('jobNumber'):
@@ -54,8 +60,6 @@ class ZhilianReplySource:
                 if cursor is not None:
                     cursor.acknowledge(summary)
             return result
-        finally:
-            page.close()
 
 
 ReplySource = ZhilianReplySource

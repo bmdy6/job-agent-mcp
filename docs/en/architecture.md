@@ -1,4 +1,4 @@
-[简体中文](../ARCHITECTURE.md)
+[简体中文](../architecture.md)
 
 # job-agent self-built engine architecture
 
@@ -6,7 +6,7 @@ Agents maintain this project against actual call paths and the boundaries below.
 
 ## In one sentence
 
-job-agent consists of Python processes sharing local data. MCP, CLI, daily automation and monitoring reuse the owned service and platform adapters through Ego Lite. Main business state lives in `~/.job-agent/jobs.sqlite3`; notifications support Telegram and webhooks. Personal Weixin needs an external gateway and separate verification. See the source-backed diagram in the [Chinese architecture guide](../ARCHITECTURE.md).
+job-agent consists of Python processes sharing local data. MCP, CLI, daily automation and monitoring reuse the owned service and platform adapters through Ego Lite. Main business state lives in `~/.job-agent/jobs.sqlite3`; notifications support Telegram and webhooks. Personal Weixin needs an external gateway and separate verification. See the source-backed diagram in the [Chinese architecture guide](../architecture.md).
 
 ## Layers
 

@@ -86,6 +86,26 @@ class SearchQuery:
     salary_min_k: int | None = None
 
 
+# Optional source diagnostics use one bounded vocabulary, never external row text.
+SEARCH_SKIP_REASONS = ('invalid_job_link', 'missing_required_fields', 'keyword_mismatch', 'city_mismatch')
+
+
+def search_skip_counts(source):
+    """Return a sanitized page projection, or None for legacy/invalid sources.
+
+    Sources may expose skip_reasons alongside skipped_rows after each search;
+    JobSource implementations need not implement diagnostics.
+    """
+    counts = getattr(source, 'skip_reasons', None)
+    total = getattr(source, 'skipped_rows', None)
+    if (type(total) is not int or total < 0 or not isinstance(counts, dict)
+            or set(counts) != set(SEARCH_SKIP_REASONS)
+            or any(type(value) is not int or value < 0 for value in counts.values())
+            or sum(counts.values()) != total):
+        return None
+    return {reason: counts[reason] for reason in SEARCH_SKIP_REASONS}
+
+
 @runtime_checkable
 class JobSource(Protocol):
     platform: Platform

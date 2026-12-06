@@ -41,6 +41,11 @@ def main(argv=None):
     sub = parser.add_subparsers(dest='command', required=True)
     sub.add_parser('init', help='Initialize an empty local home; existing files are only checked')
     doctor = sub.add_parser('doctor', help='Local capability checks; no browser by default')
+    doctor_output = doctor.add_mutually_exclusive_group()
+    doctor_output.add_argument('--json', action='store_true', help='JSON output (default)')
+    doctor_output.add_argument('--pretty', action='store_true', help='Readable capability checks and next steps')
+    status = sub.add_parser('status', help='Today’s status summary; read-only')
+    status.add_argument('--json', action='store_true')
     doctor.add_argument('--live-probe', action='store_true')
     doctor.add_argument('--platform', action='append')
     config_parser = sub.add_parser('settings', aliases=['config'], help='Show or preview/confirm model-validated settings')
@@ -67,7 +72,7 @@ def main(argv=None):
     collect.add_argument('--platform', action='append', choices=('boss', 'zhilian', 'liepin', '51job', 'nowcoder', 'maimai'))
     collect.add_argument('--dry-run', action='store_true', help='Fake sources and a separate SQLite database; no browser or notifications')
     daily = sub.add_parser('daily', help='Run an explicitly authorized daily collection/delivery round')
-    daily.add_argument('--scheduled', action='store_true', help='Wait for active hours under daily lock')
+    daily.add_argument('--scheduled', action='store_true', help='Wait for active hours before acquiring daily lock')
     daily.add_argument('--once', action='store_true', required=True)
     daily.add_argument('--collection-page-limit', type=int, choices=range(1,21), help='Temporary lower collection page ceiling for acceptance')
     daily.add_argument('--max-per-platform', type=int, help='Acceptance-only cap, 1..3 jobs per platform')
@@ -79,6 +84,10 @@ def main(argv=None):
     reconcile.add_argument('--database', help='Existing schema-v7 database; always opened mode=ro')
     reconcile.add_argument('--output', required=True, help='New private JSON artifact outside production home')
     reconcile.add_argument('--retry-run', help='Recheck only latest still_unknown outcomes from this reconciliation run')
+    protected = sub.add_parser('review-zhilian-greetings', help='Read exact uncertain greetings under operations suspension; never sends')
+    protected.add_argument('--job-id', type=int, action='append', required=True)
+    protected.add_argument('--output', required=True)
+    protected.add_argument('--database')
     reconcile51 = sub.add_parser('reconcile-51job', help='Read official 51job applications and reconcile local evidence; never submits or writes history')
     reconcile51.add_argument('--database', help='Owned database to open read-only')
     receipt_status = sub.add_parser('resume-status', help='Read local resume evidence and the old-job review list; never sends')
@@ -93,6 +102,7 @@ def main(argv=None):
     heartbeat = sub.add_parser('heartbeat', help='Alert once when the monitor or daily run goes quiet; never opens a browser')
     heartbeat.add_argument('--once', action='store_true', required=True)
     dashboard = sub.add_parser('dashboard', help='Generate one private offline HTML from the read-only local database')
+    dashboard.add_argument('--redact', action='store_true', help='Mask private labels, messages and links for public demos')
     dashboard.add_argument('--out', help='Output HTML; default $JOB_AGENT_HOME/dashboard.html')
     watch = sub.add_parser('watch', help='Notify configured Telegram channels from owned saved replies')
     watch.add_argument('--once', action='store_true', help='Poll once and exit; default is every configured N minutes')
@@ -121,7 +131,12 @@ def main(argv=None):
         from job_agent.service.onboarding import initialize, doctor
         try:
             result = initialize() if args.command == 'init' else doctor(live_probe=args.live_probe, platforms=args.platform)
-            print(json.dumps(result, ensure_ascii=False))
+            if args.command == 'doctor' and args.pretty:
+                print('Local capability checks')
+                for name, row in result['capabilities'].items():
+                    print(f"{'READY' if row['ready'] else 'BLOCKED':7} {name}: {row['next_step']}")
+            else:
+                print(json.dumps(result, ensure_ascii=False))
             return 0 if result.get('doctor', result)['capabilities']['local_query']['ready'] else 1
         except (ValueError, OSError):
             print(json.dumps({'ok': False, 'reason': 'Local setup failed; check directory permissions and explicit probe platforms'}))
@@ -137,12 +152,26 @@ def main(argv=None):
                       args.ops_action,error.method,error.resource,error.returncode,error.http_status)
             return 1
         except Exception as error:
-            log.error('ops failed action=%s error_type=%s',args.ops_action,type(error).__name__)
+            # Never log exception text, source lines, locals or private absolute paths.
+            from traceback import walk_tb
+            from pathlib import Path
+            root = Path(__file__).resolve().parent
+            frames = []
+            for frame, line in walk_tb(error.__traceback__):
+                try:
+                    relative = Path(frame.f_code.co_filename).resolve().relative_to(root)
+                except ValueError:
+                    continue
+                if all(part.isidentifier() or part.endswith('.py') and part[:-3].isidentifier()
+                       for part in relative.parts):
+                    frames.append(f'job_agent/{relative.as_posix()}:{line}')
+            log.error('ops failed action=%s error_type=%s frames=%s',
+                      args.ops_action,type(error).__name__,','.join(frames[-4:]) or 'external')
             return 1
-    if args.command == 'command':
+    if args.command in {'command', 'status'}:
         from job_agent.service.commands import command
         try:
-            result = command(args.action)
+            result = command('status' if args.command == 'status' else args.action)
             print(json.dumps(result, ensure_ascii=False) if args.json else result['message'])
             return 0
         except Exception:
@@ -181,7 +210,7 @@ def main(argv=None):
     if args.command == 'dashboard':
         from job_agent.service.dashboard import generate
         try:
-            print(json.dumps({'path': generate(args.out)}, ensure_ascii=False))
+            print(json.dumps({'path': generate(args.out, redact=True) if args.redact else generate(args.out)}, ensure_ascii=False))
             return 0
         except Exception as error:
             # No log/config/runtime writes; errors expose type only.
@@ -264,6 +293,11 @@ def main(argv=None):
     if args.command == 'collect':
         from job_agent.collect.runtime import run
         return run(args.platform, dry_run=args.dry_run)
+    if args.command == 'review-zhilian-greetings':
+        from job_agent.service.zhilian_review import review
+        from job_agent.store.database import default_path
+        print(json.dumps(review(args.database or default_path(), args.output, args.job_id), ensure_ascii=False))
+        return 0
     if args.command == 'reconcile':
         from job_agent.service.reconcile import reconcile
         from job_agent.store.database import default_path

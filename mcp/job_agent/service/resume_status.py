@@ -61,13 +61,15 @@ def resume_status(*, database=None, before=None, include_jobs=False, limit=200):
             params.append(before)
         rows = db.execute("""WITH evidence AS (
             SELECT job_id,
-              MAX(CASE WHEN kind='attempt' AND status='sent'
+              MAX(CASE WHEN kind='attempt' AND status='sent' AND reason_code NOT IN
+                    ('application_confirmed_greeting_unknown','application_confirmed_attachment_unknown')
                     AND length(trim(coalesce(attachment_name,'')))>0 THEN 1 ELSE 0 END) AS attempt_sent_attachment,
-              MAX(CASE WHEN kind='attempt' AND status='sent'
+              MAX(CASE WHEN kind='attempt' AND status='sent' AND reason_code NOT IN
+                    ('application_confirmed_greeting_unknown','application_confirmed_attachment_unknown')
                     AND length(trim(coalesce(attachment_name,'')))=0
                     AND length(trim(coalesce(greeting,'')))>0 THEN 1 ELSE 0 END) AS attempt_sent_greeting,
               MAX(CASE WHEN reason_code IN ('application_confirmed_greeting_unknown','application_confirmed_attachment_unknown')
-                    AND status='unverified' THEN 1 ELSE 0 END) AS application_only,
+                    AND status IN ('sent','unverified') THEN 1 ELSE 0 END) AS application_only,
               MAX(CASE WHEN status='sent' THEN id ELSE 0 END) AS last_sent_id,
               MAX(CASE WHEN status='unverified' THEN id ELSE 0 END) AS last_unknown_id
             FROM deliveries GROUP BY job_id)
