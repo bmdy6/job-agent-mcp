@@ -33,6 +33,23 @@ class EngineTest(unittest.TestCase):
     def jobs(self, count=3):
         return [Job('boss', str(i), 'https://example.invalid/' + str(i)) for i in range(count)]
 
+    def test_existing_pause_projects_reason_without_external_effect(self):
+        from job_agent.runtime_policy import describe
+        for pause, reason in [('ops_deep_suspended','ops_deep_suspended'),
+                              ('login_required','login_paused'),
+                              ('unexpected_redirect','risk_control_paused'),
+                              ('legacy_hold','platform_paused')]:
+            with self.subTest(pause=pause):
+                self.engine.enqueue(self.jobs(1))
+                self.store.pause_platform('boss',pause)
+                self.engine.run()
+                record=self.store.records()[0]
+                self.assertEqual(record.reason.value,reason)
+                self.assertTrue(describe(reason).known)
+                self.assertIsNone(record.attempted_at)
+                self.assertEqual(self.adapter.calls,[])
+                self.assertEqual(self.store.paused_platforms(),{'boss':pause})
+
     def test_normal_and_duplicate(self):
         self.assertEqual(self.engine.enqueue(self.jobs() + self.jobs()), 3)
         self.engine.run()
