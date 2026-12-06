@@ -7,6 +7,9 @@ from job_agent.platforms.base import JobListing
 
 GREETING_NEWLINE='reject'  # No verified web editor.
 
+class LoginRequired(BrowserError):
+    code='login_required'
+
 class Unverified(BrowserError):
     code='receipt_unknown'
 

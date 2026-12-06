@@ -42,4 +42,10 @@ class MaimaiTests(unittest.TestCase):
         self.assertNotIn('maimai',cfg.engine.monitor.platforms)
         self.assertEqual(cfg.engine.platforms['maimai'].rate_policy().hourly_limit,2)
         with self.assertRaises(NotImplementedError):MaimaiAdapter(None,None).open_job(None,'test')
-        with self.assertRaises(NotImplementedError):ReplySource().fetch(FakeSpace('test'))
+        from job_agent.platforms.maimai.pages import Unverified
+        page=FakePage('p1',{'maimai.chat_ready':{'observed':True},
+            'maimai.roster':{'status':200,'result':'ok','count':1,'hasmore':0,
+                'messages':[{'id':2,'u2':{'name':'HR'},'latest_dialog':{'id':3},'status_timestamp':1000}]}})
+        with self.assertRaises(Unverified):ReplySource().fetch(FakeSpace('test',pages=[page]))
+        self.assertTrue(page.closed)
+        self.assertFalse(any('maimai.messages' in str(action) for action in page.actions))
