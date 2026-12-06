@@ -1,7 +1,7 @@
 """Validated paid-scoring settings. No credentials are resolved at config load."""
 from typing import Literal
-from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from job_agent.config.llm import secure_model_url
 
 
 class ScoringSettings(BaseModel):
@@ -29,7 +29,4 @@ class ScoringSettings(BaseModel):
     @field_validator('base_url')
     @classmethod
     def secure_url(cls,value):
-        u=urlsplit(value)
-        if u.scheme!='https' or not u.hostname or u.username or u.password or u.query or u.fragment:
-            raise ValueError('scoring.base_url must be an HTTPS URL without credentials/query/fragment')
-        return value.rstrip('/')
+        return secure_model_url(value)

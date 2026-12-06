@@ -4,6 +4,16 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
+def secure_model_url(value):
+    u = urlsplit(value)
+    secure = u.scheme == 'https' or (
+        u.scheme == 'http' and u.hostname in {'127.0.0.1', 'localhost', '::1'})
+    if (not secure or not u.hostname or u.username is not None or u.password is not None
+            or u.query or u.fragment):
+        raise ValueError('Model base_url must use HTTPS or loopback HTTP without credentials/query/fragment')
+    return value.rstrip('/')
+
+
 class StrictModel(BaseModel):
     model_config = ConfigDict(extra='forbid')
 
@@ -29,10 +39,7 @@ class ModelSettings(StrictModel):
     @field_validator('base_url')
     @classmethod
     def secure_url(cls, value):
-        u=urlsplit(value)
-        if u.scheme!='https' or not u.hostname or u.username or u.password or u.query or u.fragment:
-            raise ValueError('Model base_url must be HTTPS without credentials/query/fragment')
-        return value.rstrip('/')
+        return secure_model_url(value)
 
 
 class Budget(StrictModel):

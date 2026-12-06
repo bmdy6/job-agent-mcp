@@ -56,7 +56,7 @@ def poll_replies(store, config, *, wait_for_classification=False):
                 result['skipped'] += 1
                 continue
             is_status = job['platform'] == '51job' and reply.get('id_origin') == 'application_status'
-            status_category = {'邀面试':'interview', '不合适':'rejection', '不匹配':'rejection'}.get(
+            status_category = {'感兴趣':'interest', '邀面试':'interview', '不合适':'rejection', '不匹配':'rejection'}.get(
                 reply['message_id'].rsplit(':', 1)[-1]) if is_status else None
             if is_status and status_category is None and not options.notify.status_change:
                 result['suppressed'] += 1
@@ -98,6 +98,8 @@ def poll_replies(store, config, *, wait_for_classification=False):
                 'interview': '🎯 面试邀约（待确认）', 'resume_request': '📄 HR 要简历',
                 'question': '💬 HR 提问', 'rejection': '🚫 暂不合适',
             }.get(category, '💬 HR 回复')
+            if is_status and category == 'interest':
+                label = '✨ HR 感兴趣（建议留意电话/App消息）'
             if merged:
                 label += f'（合并 {len(group)} 条）'
             title = f"{label} · {job['company']} · {job['title']}"

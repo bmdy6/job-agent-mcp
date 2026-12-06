@@ -1,10 +1,11 @@
 """Owned paid scoring. Preview is read-only; only confirmed workers call providers."""
 from job_agent.observability import observed, report_error
 import hashlib
-from http.client import HTTPSConnection
+from http.client import HTTPConnection, HTTPSConnection
 import json
 from pathlib import Path
 import uuid
+from urllib.parse import urlsplit
 
 from job_agent.config import load_config
 from job_agent.store import Store
@@ -81,7 +82,8 @@ def parse_result(payload):
 
 def request_completion(payload, settings, key):
     """Compatibility export, including the historical connection-factory seam."""
-    return model_requests.request_completion(payload, settings, key, connection_factory=HTTPSConnection)
+    factory = HTTPConnection if urlsplit(settings.base_url).scheme == 'http' else HTTPSConnection
+    return model_requests.request_completion(payload, settings, key, connection_factory=factory)
 
 
 def validate_ids(ids,settings):
