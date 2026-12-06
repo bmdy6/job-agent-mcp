@@ -78,6 +78,27 @@ class PerPlatformStageTest(unittest.TestCase):
         self.assertEqual(tuple(pending), ('pending', 'hourly_limit'))
         return result, new_ids, attempted
 
+    def test_collection_only_failure_does_not_send_delivery_alert(self):
+        from job_agent.service.daily import should_notify_delivery
+        self.job('boss', 'weekend-saved')
+        self.cfg.engine.weekend_daily_limit = 0
+        self.cfg.notify.delivery_summary = True
+        with patch('job_agent.config.calendar.weekday', return_value='sun'), \
+             patch('job_agent.service.daily.send_summary', return_value=[]) as send:
+            result = daily_once(config=self.cfg, collect_fn=lambda: {
+                'platforms': {'boss': {'error': 'page_timeout'}}, 'failed': 1})
+        self.assertEqual(result['status'], 'failed')
+        self.assertEqual(result['selected'], [])
+        self.assertFalse(result.get('errors'))
+        self.assertFalse(should_notify_delivery(result, {}))
+        self.assertFalse(any(call.kwargs.get('topic') == 'delivery' for call in send.call_args_list))
+
+    def test_outside_hours_collection_is_normal_cutoff(self):
+        result = daily_once(config=self.cfg, collect_fn=lambda: {
+            'platforms': {'boss': {'error': 'outside_hours'}}, 'failed': 1})
+        self.assertEqual(result['status'], 'completed')
+        self.assertEqual(result['reason_code'], 'ok')
+
     def test_pending_old_does_not_block_other_platform_new(self):
         result, ids, attempted = self.run_round('51job', 'boss')
         self.assertGreater(ids['healthy'], result['old_cutoff_id'])

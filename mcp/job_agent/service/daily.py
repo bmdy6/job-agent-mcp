@@ -88,6 +88,15 @@ def send_summary(store, result, config, title, text, *, topic=None):
 
 def should_notify_delivery(report, previous):
     """Idle periodic deferrals are quiet; actions, errors and changed holds matter."""
+    # Collection failures have their own summary. With no delivery work or
+    # delivery error, they must not become a red delivery-failure notification.
+    if (report.get('status') == 'failed' and not report.get('errors') and not report.get('error')
+            and any(s.get('error') for s in report.get('collection', {}).get('platforms', {}).values())
+            and not report.get('selected')
+            and not any(stats.get(key, 0) or stats.get('stop_reason')
+                        for stats in report.get('delivery', {}).values()
+                        for key in ('sent', 'failed', 'unverified', 'skipped', 'pending'))):
+        return False
     if report.get('status') == 'completed' or report.get('errors') or report.get('error'):
         return True
     if any(stats.get(key, 0) for stats in report.get('delivery', {}).values()
@@ -440,7 +449,8 @@ def _daily_once(*, result, previous, config=None, max_per_platform=None, collect
                 summarize(result,config)
                 retry_errors=[s.get('error') for s in result['collection'].get('platforms',{}).values()
                               if s.get('error') and s.get('error') not in NON_BLOCKING_COLLECTION_ERRORS | BUSY_COLLECTION_ERRORS
-                              and s.get('error') not in PAUSED_STATUSES | {'risk_control','login_required'}]
+                              # A schedule cutoff blocks collection, but is not a run failure.
+                              and s.get('error') not in PAUSED_STATUSES | {'risk_control','login_required','outside_hours'}]
                 if result['collection'].get('busy') or result['collection'].get('stopped'):
                     retry_errors.append('collection_busy_or_stopped')
                 retry_pending=any((r.status==Status.FAILED and r.reason==Reason.PRECHECK_ERROR

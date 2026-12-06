@@ -3,7 +3,7 @@ import logging
 import json
 import time
 from dataclasses import asdict, dataclass
-from job_agent.browser.base import SpaceUnavailable
+from job_agent.browser.base import BrowserError, SpaceUnavailable
 
 from job_agent.platforms.spec import SPECS, spec_for
 
@@ -53,7 +53,15 @@ def check_session(browser,platform,space_name='job-agent 采集',expected_accoun
     try:
         page=browser.space(space_name).new_page()
         page.goto(spec.session_url,wait_ms=15000)
-        data=page.evaluate(SESSION_JS.replace('PLATFORM',json.dumps(platform)).replace('HOSTS',json.dumps(sorted(spec.session_hosts))).replace('SESSION_PROJECTION',spec.session_projection))
+        script=SESSION_JS.replace('PLATFORM',json.dumps(platform)).replace('HOSTS',json.dumps(sorted(spec.session_hosts))).replace('SESSION_PROJECTION',spec.session_projection)
+        for attempt in range(3):
+            try:
+                data=page.evaluate(script)
+                break
+            except BrowserError as exc:
+                if exc.code != 'browser_evaluate_page_operation' or attempt == 2:
+                    raise
+                time.sleep(1.0)
         if not isinstance(data,dict):
             return SessionResult(platform,False,'session_unknown')
         logged=data.get('logged_in') is True
@@ -68,7 +76,6 @@ def check_session(browser,platform,space_name='job-agent 采集',expected_accoun
     except Exception as exc:
         from job_agent.collect.deadline import CollectionTimeout
         if isinstance(exc,CollectionTimeout):raise
-        from job_agent.browser.base import BrowserError
         from job_agent.runtime_policy import describe
         code = getattr(exc, 'code', '')
         return SessionResult(platform, False, describe(code).code if isinstance(exc, BrowserError) else 'session_unknown')
