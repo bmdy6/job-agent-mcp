@@ -1,38 +1,26 @@
 [
   {
-    "claim": "A local job shortlist.",
-    "factIds": [
-      "demo-search"
-    ]
+    "claim": "Zero-LLM collection and delivery.",
+    "factIds": ["deterministic-core"]
   },
   {
-    "claim": "本地岗位候选列表。",
-    "factIds": [
-      "demo-search"
-    ]
+    "claim": "核心采集与投递 0 LLM。",
+    "factIds": ["deterministic-core"]
   },
   {
-    "claim": "A reviewed application batch.",
-    "factIds": [
-      "batch-confirmation"
-    ]
+    "claim": "Human pacing, fail-closed receipts and circuit breakers.",
+    "factIds": ["anti-ban-safety"]
   },
   {
-    "claim": "完整待确认投递批次。",
-    "factIds": [
-      "batch-confirmation"
-    ]
+    "claim": "拟人节拍、Fail-Closed 回执与批内熔断。",
+    "factIds": ["anti-ban-safety"]
   },
   {
-    "claim": "Original-site receipt tracking.",
-    "factIds": [
-      "uncertain-history"
-    ]
+    "claim": "Low-maintenance unattended operation.",
+    "factIds": ["low-maintenance-ops"]
   },
   {
-    "claim": "原站回执记录。",
-    "factIds": [
-      "uncertain-history"
-    ]
+    "claim": "低维护无人值守运维。",
+    "factIds": ["low-maintenance-ops"]
   }
 ]
