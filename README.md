@@ -109,3 +109,5 @@ Use isolated data and [run the tests](docs/en/usage.md#tests); never submit resu
 ## License
 
 The [public distribution](https://github.com/bmdy6/job-agent-mcp/blob/main/LICENSE) uses the MIT License.
+
+For local support reports, private three-database recovery and credential/data lifecycle, see [Privacy and recovery](docs/privacy.md).

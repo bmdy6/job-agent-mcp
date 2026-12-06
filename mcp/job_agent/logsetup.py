@@ -4,8 +4,23 @@ launchd redirects stderr to a file it never rotates, so INFO lines go to
 $JOB_AGENT_HOME/logs/<command>.log through a RotatingFileHandler instead.
 """
 import logging
+import os
+import stat
 import sys
 from logging.handlers import RotatingFileHandler
+
+
+class PrivateRotatingFileHandler(RotatingFileHandler):
+    def _open(self):
+        fd = os.open(self.baseFilename, os.O_CREAT | os.O_APPEND | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise OSError('Log must be a regular file')
+            os.fchmod(fd, 0o600)
+            return os.fdopen(fd, self.mode, encoding=self.encoding, errors=self.errors)
+        except BaseException:
+            os.close(fd)
+            raise
 
 
 def setup_logging(command, *, home=None, max_bytes=5_000_000, backups=5, stderr_enabled=True):
@@ -24,9 +39,12 @@ def setup_logging(command, *, home=None, max_bytes=5_000_000, backups=5, stderr_
         root.addHandler(stderr)
         return None
     folder = home / 'logs'
-    folder.mkdir(parents=True, exist_ok=True)
+    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if folder.is_symlink():
+        raise OSError('Log directory must not be a symlink')
+    folder.chmod(0o700)
     path = folder / f'{command or "job-agent"}.log'
-    handler = RotatingFileHandler(path, maxBytes=max_bytes, backupCount=backups, encoding='utf-8')
+    handler = PrivateRotatingFileHandler(path, maxBytes=max_bytes, backupCount=backups, encoding='utf-8')
     handler.setFormatter(fmt)
     root.addHandler(handler)
     stderr.setLevel(logging.WARNING)
