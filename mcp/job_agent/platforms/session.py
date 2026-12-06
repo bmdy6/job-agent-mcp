@@ -24,10 +24,10 @@ SESSION_JS=r'''(async () => { /* session.preflight */
   const platform=PLATFORM;
   let logged_in=false,account_type='unknown';
   SESSION_PROJECTION
-  return {logged_in:logged_in&&!login,login,risk,account_type,expected_host:HOSTS.includes(location.hostname)};
+  return {logged_in:logged_in&&!login,login,risk,account_type,expected_host:HOSTS.includes(location.hostname),loading:document.readyState!=='complete'||text.trim().length<30};
  };
  let d;
- for(let i=0;i<32;i++) {d=read();if(d.risk||d.login||(d.logged_in&&(PLATFORM!=='liepin'||d.account_type!=='unknown')))return d;await new Promise(r=>setTimeout(r,250));}
+ for(let i=0;i<48;i++) {d=read();if(d.risk||d.login||(d.logged_in&&(PLATFORM!=='liepin'||d.account_type!=='unknown')))return d;await new Promise(r=>setTimeout(r,250));}
  return d;
 })()'''
 
@@ -66,7 +66,9 @@ def check_session(browser,platform,space_name='job-agent 采集',expected_accoun
             return SessionResult(platform,False,'session_unknown')
         logged=data.get('logged_in') is True
         account=data.get('account_type') if data.get('account_type') in {'student','professional'} else 'unknown'
-        reason=('risk_control' if data.get('risk') else 'login_required' if data.get('login') or not logged
+        reason=('risk_control' if data.get('risk') else 'login_required' if data.get('login')
+                else 'page_timeout' if not logged and data.get('loading') is True
+                else 'login_required' if not logged
                 else 'unexpected_redirect' if data.get('expected_host') is not True
                 else 'account_type' if expected_account_type!='any' and account!=expected_account_type else '')
         logging.getLogger(__name__).info('session platform=%s logged_in=%s account_type=%s expected=%s reason=%s', platform,logged,account,expected_account_type,reason)
