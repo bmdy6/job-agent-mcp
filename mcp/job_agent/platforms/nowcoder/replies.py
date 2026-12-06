@@ -1,5 +1,6 @@
 """Roster first; read only changed conversations, never mount jobAssistant."""
 from contextlib import closing
+from job_agent.browser.base import BrowserError, PageTimeout
 from . import pages, messages
 
 ROSTER_JS=messages.roster_js()
@@ -10,9 +11,17 @@ class NowcoderReplySource:
     def fetch(self,space,*,since=None,cursor=None):
         with closing(space.new_page()) as page:
             page.goto('https://www.nowcoder.com/jobs/school/jobs',wait_ms=15000)
-            state=page.evaluate(pages.GUARD_JS)
+            for attempt in range(2):
+                try:
+                    state=page.evaluate(pages.READY_GUARD_JS)
+                    break
+                except BrowserError as exc:
+                    if exc.code != 'browser_evaluate_page_operation' or attempt == 1:
+                        raise
             pages.guard(state)
-            if state.get('logged_in') is not True:raise pages.LoginRequired('牛客登录未确认')
+            if state.get('logged_in') is not True:
+                if state.get('ready') is False:raise PageTimeout('牛客页面未就绪')
+                raise pages.LoginRequired('牛客登录未确认')
             first=messages.roster(page.evaluate(ROSTER_JS))
             rows=list(first['datas'])
             for number in range(2,first['totalPage']+1):

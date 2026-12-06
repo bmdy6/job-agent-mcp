@@ -15,8 +15,15 @@ GUARD_JS = r'''() => { /* nowcoder.guard */
  const text=[...document.querySelectorAll('[role=dialog],[role=alert],.el-message,.geetest_panel,[class*=captcha],iframe[src*=captcha]')].filter(visible).map(e=>e.innerText).join('\n');
  return {url:location.href,risk:/验证码|安全验证|操作频繁|账号异常|访问异常/.test(text)||[...document.querySelectorAll('.geetest_panel,[class*=captcha],iframe[src*=captcha]')].some(visible),
  login:!![...document.querySelectorAll('input[type=password],.login-dialog')].find(visible),
- logged_in:!!document.querySelector('a[href*="/users/notice/privateChat"]')};
+ logged_in:!!(document.querySelector('a[href*="/users/notice/privateChat"]')||document.querySelector('.js-nowcoder-header')?.__vue__?.userInfo?.isLogin),
+ ready:document.readyState==='complete'&&(document.body?.innerText||'').trim().length>=30};
 }'''
+READY_GUARD_JS = r'''(async () => { /* nowcoder.guard.wait */
+ const read=(''' + GUARD_JS + r''');
+ let state;
+ for(let i=0;i<32;i++) {state=read();if(state.risk||state.login||state.logged_in)return state;await new Promise(r=>setTimeout(r,250));}
+ return state;
+})()'''
 SEARCH_JS = r'''() => { /* nowcoder.search */
  const v=document.querySelector('.school-job-box')?.__vue__;
  const txt=(e,s)=>e.querySelector(s)?.innerText.trim()||'';
