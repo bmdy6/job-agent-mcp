@@ -1,11 +1,13 @@
 """Shared one-shot model dispatch; domain prompts and retry policy stay with callers."""
 from http.client import HTTPConnection, HTTPSConnection
 import json
+import logging
 import os
+import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from job_agent.config.llm import provider_settings, resolve_model
+from job_agent.config.llm import provider_settings, provider_settings_chain, provider_settings_for_model, resolve_model
 from job_agent.service import llm_usage
 
 
@@ -62,6 +64,45 @@ def request_completion(payload,settings,key, *, connection_factory=None):
         connection.close()
 
 
+def dispatch_with_fallback(config, purpose, payload, *, transport=None,
+                           credential_resolver=None, primary_key=None,
+                           primary_model=None, primary_settings=None):
+    """Try each configured provider once; log only trusted error categories."""
+    transport = transport or request_completion
+    credential_resolver = credential_resolver or resolve_key
+    chain = provider_settings_chain(config, purpose)
+    if primary_model is not None or primary_settings is not None:
+        model = primary_model if primary_model is not None else chain[0][0]
+        settings = primary_settings if primary_settings is not None else provider_settings_for_model(config, model)
+        chain[0] = (model, settings)
+    for idx, (model, settings) in enumerate(chain):
+        attempt_payload = dict(payload, model=model.model)
+        if model.service_tier is None:
+            attempt_payload.pop('service_tier', None)
+        else:
+            attempt_payload['service_tier'] = model.service_tier
+        try:
+            # Only credential ValueErrors trigger fallback, not invalid responses.
+            try:
+                key = primary_key if idx == 0 and primary_key is not None else credential_resolver(settings)
+            except ValueError:
+                if idx + 1 == len(chain):
+                    raise
+                failure = 'credential_unavailable'
+            else:
+                response, headers = transport(attempt_payload, settings, key)
+                return response, headers, model
+        except (ProviderRejected, TimeoutError, ConnectionError, OSError) as exc:
+            if idx + 1 == len(chain):
+                raise
+            failure = (str(exc) if isinstance(exc, ProviderRejected) and
+                       re.fullmatch(r'HTTP_\d{3}', str(exc)) else
+                       'provider_rejected' if isinstance(exc, ProviderRejected) else 'transport_unavailable')
+        logging.getLogger(__name__).warning(
+            'LLM fallback purpose=%s failed_model=%s next_model=%s failure=%s',
+            purpose, model.model, chain[idx + 1][0].model, failure)
+
+
 class ProviderUnknown(Exception):
     """Sanitized transport failure; a request may have reached the provider."""
 
@@ -109,20 +150,23 @@ class ModelRequest:
         if not llm_usage.claim_dispatch(self.call_id, self.purpose, self.run_id, self.model.model):
             raise ValueError('model_request_already_dispatched')
         try:
-            key = self.key if self.key is not None else self.credential_resolver(self.settings)
-            response, headers = self.transport(payload, self.settings, key)
+            response, headers, used_model = dispatch_with_fallback(
+                self.config, self.purpose, payload, transport=self.transport,
+                credential_resolver=self.credential_resolver, primary_key=self.key,
+                primary_model=self.model, primary_settings=self.settings)
         except BaseException as exc:
             status = 'provider_error' if isinstance(exc, ProviderRejected) else self.unknown_status
             self.usage = llm_usage.finish(self.call_id, None, self.model, status)
             if isinstance(exc, ProviderRejected):
                 # Do not trust exception text supplied by a custom transport.
-                import re
                 code = str(exc) if re.fullmatch(r'HTTP_\d{3}', str(exc)) else 'HTTP_rejected'
                 raise ProviderRejected(code) from None
             if isinstance(exc, Exception):
                 kind = type(exc).__name__ if isinstance(exc, (TimeoutError, ConnectionError, OSError)) else 'unavailable'
                 raise ProviderUnknown(kind) from None
             raise
+        self.model = self.served_model = used_model
+        self.settings = provider_settings_for_model(self.config, used_model)
         self.usage = llm_usage.finish(self.call_id,
             response.get('usage') if isinstance(response, dict) else None, self.model)
         return response, headers

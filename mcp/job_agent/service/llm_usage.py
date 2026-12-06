@@ -116,8 +116,8 @@ def finish(ident,usage,model,status='completed'):
     with ledger() as db:
         row=db.execute('SELECT run_id FROM calls WHERE id=?',(ident,)).fetchone()
         value.update(call_id=ident,run_id=row['run_id'] if row else '')
-        db.execute('UPDATE calls SET status=?,usage_json=?,cost=?,currency=? WHERE id=?',
-                   (status,json.dumps(value),value['cost'],value['currency'],ident))
+        db.execute('UPDATE calls SET status=?,usage_json=?,cost=?,currency=?,model=? WHERE id=?',
+                   (status,json.dumps(value),value['cost'],value['currency'],model.model,ident))
     return value
 
 

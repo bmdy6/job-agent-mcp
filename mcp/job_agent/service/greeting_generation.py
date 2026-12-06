@@ -1,4 +1,5 @@
 """Paid API generation in planning; canonical copy is cached before rendering."""
+from job_agent.service.model_requests import dispatch_with_fallback
 import json
 import re
 import time
@@ -10,7 +11,7 @@ from job_agent.service.greeting_facts import select_anecdote
 from job_agent.service.greeting_cache import GreetingCache
 from job_agent.service.greeting_templates import select_template
 
-from job_agent.config.llm import provider_settings, resolve_model
+from job_agent.config.llm import resolve_model
 from job_agent.service.prompt_files import render_prompt
 from job_agent.service import llm_usage
 
@@ -197,9 +198,7 @@ def _generate(job, config, cache, cache_key, run_id, *, remaining_attempts=None)
         if anecdote:
             data['anecdote'] = {k: anecdote[k] for k in ('id', 'text', 'tags', 'when', 'source')}
         context = '\n'.join(str(job.get(k) or '') for k in ('jd', 'company_intro'))
-        provider = provider_settings(config,'greetings')
         model = resolve_model(config,'greetings')
-        credential = scoring.resolve_key(provider)
         for attempt in range(1, (remaining_attempts if remaining_attempts is not None else settings.max_retries + 1) + 1):
             content = json.dumps(data, ensure_ascii=False)
             if len(content) > config.scoring.max_input_chars:
@@ -218,13 +217,15 @@ def _generate(job, config, cache, cache_key, run_id, *, remaining_attempts=None)
             started = time.monotonic()
             usage = None
             try:
-                response, _ = scoring.request_completion(payload, provider, credential)
+                response, _, used_model = dispatch_with_fallback(
+                    config, 'greetings', payload, transport=scoring.request_completion,
+                    credential_resolver=scoring.resolve_key)
             except BaseException as exc:
                 value=llm_usage.finish(call_id,None,model,'provider_error')
                 cache.finish_call(ident, 'provider_error', round((time.monotonic()-started)*1000), usage=value,error=_reason(exc))
                 raise
             elapsed = round((time.monotonic()-started)*1000)
-            value=llm_usage.finish(call_id,response.get('usage') if isinstance(response,dict) else None,model)
+            value=llm_usage.finish(call_id,response.get('usage') if isinstance(response,dict) else None,used_model)
             value.update(run_id=run_id,call_id=call_id)
             try:
                 result = None

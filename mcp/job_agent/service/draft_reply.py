@@ -1,4 +1,5 @@
 """QA-guided drafts for user notifications. No HR transport or browser imports."""
+from job_agent.service.model_requests import dispatch_with_fallback
 import json
 from pathlib import Path
 import re
@@ -81,16 +82,17 @@ def suggest(store, reply, config, *, job=None, category=None, use_model=True):
         payload = {'model':model.model,'service_tier':model.service_tier,
             'max_completion_tokens':provider.max_completion_tokens,'response_format':{'type':'json_object'},
             'messages':[{'role':'system','content':render_prompt('draft_reply',config)}, {'role':'user','content':content}]}
-        credential = scoring.resolve_key(provider)
         call_id,reason = llm_usage.reserve(config,'draft_reply',uuid.uuid4().hex)
         if not call_id:
             raise ValueError('budget_exhausted')
         try:
-            response,_ = scoring.request_completion(payload,provider,credential)
+            response, _, used_model = dispatch_with_fallback(
+                config, 'draft_reply', payload, transport=scoring.request_completion,
+                credential_resolver=scoring.resolve_key)
         except BaseException:
             llm_usage.finish(call_id,None,model,'provider_error')
             raise
-        llm_usage.finish(call_id,response.get('usage') if isinstance(response,dict) else None,model)
+        llm_usage.finish(call_id,response.get('usage') if isinstance(response,dict) else None,used_model)
         choice = response['choices'][0]
         if choice.get('finish_reason','stop')!='stop' or choice['message'].get('refusal'):
             raise ValueError('invalid_response')
