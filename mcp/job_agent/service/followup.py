@@ -1,4 +1,5 @@
 """Plan followups after new applications; transport always uses DeliveryEngine."""
+from job_agent.service.model_requests import dispatch_with_fallback
 import json
 import random
 import re
@@ -48,16 +49,17 @@ def message(row, config):
                     ('company','title','jd','original_greeting')},ensure_ascii=False)}]}
         if len(payload['messages'][1]['content'])>config.scoring.max_input_chars:
             return text, {'source':'fallback','reason':'input_too_large'}
-        key = scoring.resolve_key(provider)
         call_id, reason = llm_usage.reserve(config,'greetings',uuid.uuid4().hex)
         if not call_id:
             return text, {'source':'fallback','reason':reason}
         try:
-            response,_ = scoring.request_completion(payload,provider,key)
+            response, _, used_model = dispatch_with_fallback(
+                config, 'greetings', payload, transport=scoring.request_completion,
+                credential_resolver=scoring.resolve_key)
         except BaseException:
             llm_usage.finish(call_id,None,model,'provider_error')
             raise
-        llm_usage.finish(call_id,response.get('usage') if isinstance(response,dict) else None,model)
+        llm_usage.finish(call_id,response.get('usage') if isinstance(response,dict) else None,used_model)
         choice = response['choices'][0]
         if choice.get('finish_reason','stop')!='stop' or choice['message'].get('refusal'):
             raise ValueError('invalid_response')

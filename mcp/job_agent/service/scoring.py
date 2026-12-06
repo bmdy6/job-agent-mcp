@@ -12,7 +12,7 @@ from job_agent.store import Store
 from job_agent.store import scoring as sql
 import job_agent.user_data as user_data
 
-from job_agent.config.llm import provider_settings
+from job_agent.config.llm import provider_settings, provider_settings_chain
 from job_agent.service.model_requests import ModelRequest, ProviderRejected, resolve_key
 from job_agent.service import model_requests
 from job_agent.service.prompt_files import render_prompt
@@ -86,6 +86,19 @@ def request_completion(payload, settings, key):
     return model_requests.request_completion(payload, settings, key, connection_factory=factory)
 
 
+def check_credentials(config):
+    """Accept any resolvable provider, preserving the primary error on failure."""
+    primary_error = None
+    for _, settings in provider_settings_chain(config, 'scoring'):
+        try:
+            resolve_key(settings)
+            return
+        except (ValueError, OSError) as exc:
+            if primary_error is None:
+                primary_error = exc
+    raise primary_error
+
+
 def validate_ids(ids,settings):
     if (not isinstance(ids,list) or not 1<=len(ids)<=settings.max_jobs
             or any(not isinstance(i,str) or not i.isascii() or not i.isdigit() or int(i)<1 for i in ids)
@@ -128,7 +141,7 @@ def start_scoring(job_ids,confirm=False):
     if confirm is not True: raise ValueError('启动评分需要用户授权，先预览请求数，授权后传入 confirm=true。')
     config=load_config()
     settings=provider_settings(config,'scoring'); ids=validate_ids(job_ids,settings)
-    material=materials(settings); resolve_key(settings)  # fail before reserving/spawning
+    material=materials(settings); check_credentials(config)  # fail before reserving/spawning
     from job_agent.service import tasks
     tasks.status('scoring')  # Confirmed write path reconciles a dead worker, never replays requests.
     run_id=uuid.uuid4().hex
@@ -167,15 +180,15 @@ def execute_run(run_id,should_stop=lambda:False):
         try:
             if run['config_hash']!=digest(settings.model_dump()):
                 raise ValueError('scoring_config_changed')
-            key=resolve_key(settings); material=json.loads(run['materials_json'])
-            remaining=None; attempted=False
+            check_credentials(config); material=json.loads(run['materials_json'])
+            remaining=None; attempted=False; rate_settings=settings
             for item in sql.items(store,run_id):
                 if item['status']!='pending': continue
                 job=json.loads(item['job_json']); ident=item['job_id']
                 payload=build_request(job,material,settings)
                 error=None
                 if should_stop(): error='stopped'
-                elif attempted and ((remaining is None and settings.require_ratelimit_header)
+                elif attempted and ((remaining is None and rate_settings.require_ratelimit_header)
                         or (remaining is not None and remaining<request_budget(payload))): error='rate_limit_budget'
                 current=store.get_job(ident)
                 if (not current or current['deleted_at'] or sql.imported_score(current)
@@ -185,7 +198,7 @@ def execute_run(run_id,should_stop=lambda:False):
                 # Atomic claim transition prevents a duplicate worker from paying twice.
                 if not sql.begin_item(store,run_id,ident): continue
                 request = ModelRequest(config, 'scoring', run_id, transport=request_completion,
-                                       key=key, unknown_status='provider_unknown')
+                                       credential_resolver=resolve_key, unknown_status='provider_unknown')
                 call_id,budget_reason=request.reserve()
                 if not call_id:
                     sql.update_item(store,run_id,ident,'blocked',error=budget_reason); continue
@@ -206,14 +219,21 @@ def execute_run(run_id,should_stop=lambda:False):
                 usage['run_id']=run_id
                 usage['call_id']=call_id
                 remaining=remaining_tokens(headers)
+                rate_settings=request.settings
                 try:
                     result=parse_result(response)
                 except ValueError as exc:
                     report_error(exc,platform=job['platform'],stage='scoring_parse')
                     sql.update_item(store,run_id,ident,'failed',error='invalid_model_result',remaining=remaining,usage=usage); continue
-                tier=response.get('service_tier') or settings.service_tier
+                served_settings=request.settings
+                tier=response.get('service_tier') or served_settings.service_tier
                 if not isinstance(tier,str) or tier not in {'priority','auto','default','flex','scale','fast'}: tier='unknown'
-                sql.save_score(store,run_id,ident,result,settings,digest(payload),remaining,usage,tier,job)
+                served_payload = dict(payload, model=request.model.model)
+                if request.model.service_tier is None:
+                    served_payload.pop('service_tier', None)
+                else:
+                    served_payload['service_tier'] = request.model.service_tier
+                sql.save_score(store,run_id,ident,result,served_settings,digest(served_payload),remaining,usage,tier,job)
         finally:
             # A worker crash after dispatch is uncertain and never automatically resubmitted.
             sql.settle(store,run_id)
@@ -234,8 +254,9 @@ def score_trace(job_id):
 
 
 def setup_checks():
-    settings=provider_settings(load_config(),'scoring'); checks={}
-    for name,check in [('scoring_credentials',lambda:resolve_key(settings)),('resume',lambda:materials(settings))]:
+    config=load_config()
+    settings=provider_settings(config,'scoring'); checks={}
+    for name,check in [('scoring_credentials',lambda:check_credentials(config)),('resume',lambda:materials(settings))]:
         try:
             check(); checks[name]={'ok':True}
         except ValueError as exc:

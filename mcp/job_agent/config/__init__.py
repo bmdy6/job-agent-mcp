@@ -208,6 +208,8 @@ class Settings(ConfigModel):
         for purpose in ('scoring','greetings','reply_classification','draft_reply'):
             legacy=self.greetings.generate if purpose=='greetings' else self.scoring
             ref=getattr(self.llm,purpose).model_ref or (getattr(legacy,'model_ref',None) if purpose!='reply_classification' else None)
+            if any(r not in self.llm.models for r in getattr(self.llm,purpose).fallback_model_refs):
+                raise ValueError('Unknown model_ref')
             if ref and ref not in self.llm.models:
                 raise ValueError('Unknown model_ref')
         return self
