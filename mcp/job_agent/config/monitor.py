@@ -41,7 +41,7 @@ class MonitorNotify(BaseModel):
     resume_request: bool = Field(default=True, strict=True)
     reply: bool = Field(default=True, strict=True)
     rejection: bool = Field(default=True, strict=True)
-    # 51job status-only rows such as 已查阅/感兴趣 carry no HR text.
+    # Plain 51job views (已查阅) are silent by default; 感兴趣 uses reply.
     status_change: bool = Field(default=False, strict=True)
 
     def allows(self, classification):

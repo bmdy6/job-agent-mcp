@@ -90,6 +90,40 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(len(events),1)
         self.assertIn('不匹配',events[0].body)
 
+    def test_interest_notifies_but_views_stay_silent_and_no_draft(self):
+        import time
+        for reply_enabled in (True, False):
+            with self.subTest(reply_enabled=reply_enabled), tempfile.TemporaryDirectory() as home, \
+                    patch.dict(os.environ, JOB_AGENT_HOME=home, JOB_AGENT_TG_BOT_TOKEN='offline-fixture'), \
+                    patch('job_agent.notify.send_one', return_value={'success': True}) as sender, \
+                    patch('job_agent.service.draft_reply.suggest') as draft:
+                with Store() as store:
+                    job = store.upsert_job(platform='51job', platform_job_id='900001',
+                                           company='示例公司', title='示例岗位')
+                    store.record_delivery(job, status='sent')
+                    config = Settings.model_validate({'engine': {'monitor': {'notify': {
+                        'reply': reply_enabled}}}, 'notify': {'enabled': True, 'draft_reply': True,
+                        'channels': {'tg': {'type': 'telegram', 'enabled': True, 'chat_id': 'fake'}}}})
+                    row = snapshot()['rows'][0]
+                    events = pages.application_events({'': [row], 'cy': [row], 'xq': [row], 'ms': []},
+                                                      observed_at=time.time())
+                    class Source:
+                        platform = '51job'
+                        def fetch(self, space, **kwargs): return events
+                    monitor = Monitor(FakeBrowser(), [Source()], store, config)
+                    self.assertEqual(monitor.poll_once()['sent'], int(reply_enabled))
+                    self.assertEqual(monitor.poll_once()['sent'], 0)
+                    draft.assert_not_called()
+                    self.assertEqual(sender.call_count, int(reply_enabled))
+                    if reply_enabled:
+                        title, text = sender.call_args.args[1:3]
+                        self.assertIn('✨ HR 感兴趣（建议留意电话/App消息）', title)
+                        self.assertNotIn('面试', title + text)
+                        self.assertNotIn('HR 回复', text)
+                        self.assertNotIn('建议回复', text)
+                        self.assertIn('首次抓取可能是已有状态', text)
+                        self.assertEqual(len(store.notifications()), 1)
+
     def test_notification_dedup_restart_and_unknown_job(self):
         with tempfile.TemporaryDirectory() as home, patch.dict(os.environ,JOB_AGENT_HOME=home, JOB_AGENT_TG_BOT_TOKEN='offline-fixture'), \
                 patch('job_agent.notify.send_one',return_value={'success':True}) as sender:

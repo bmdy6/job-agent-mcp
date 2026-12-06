@@ -1,5 +1,5 @@
 """Shared one-shot model dispatch; domain prompts and retry policy stay with callers."""
-from http.client import HTTPSConnection
+from http.client import HTTPConnection, HTTPSConnection
 import json
 import os
 from pathlib import Path
@@ -42,7 +42,9 @@ class ProviderRejected(Exception):
 def request_completion(payload,settings,key, *, connection_factory=None):
     payload = {k: v for k, v in payload.items() if k != 'service_tier' or v is not None}
     parsed=urlsplit(settings.base_url)
-    connection=(connection_factory or HTTPSConnection)(parsed.hostname,parsed.port or 443,timeout=settings.connect_timeout_seconds)
+    factory = connection_factory or (HTTPConnection if parsed.scheme == 'http' else HTTPSConnection)
+    port = parsed.port or (80 if parsed.scheme == 'http' else 443)
+    connection = factory(parsed.hostname, port, timeout=settings.connect_timeout_seconds)
     try:
         connection.connect()
         connection.sock.settimeout(settings.timeout_seconds)
