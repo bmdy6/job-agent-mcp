@@ -25,6 +25,7 @@ class Monitor:
         self.settings = settings or config.engine.monitor
         self.safety,self.limiter=safety,limiter
         self.paused = set()
+        self.login_retry_at: dict[str, float] = {}
         self.stopped = False
         self.home = job_agent_home()
         self.home.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -91,6 +92,8 @@ class Monitor:
                 self._save()
 
     def _success(self, platform):
+        self.paused.discard(platform)
+        self.login_retry_at.pop(platform, None)
         state = self.state.setdefault(platform, {})
         state.setdefault('stage', 'fetch' if state.get('count') else 'complete')
         state.setdefault('kind', 'fetch')
@@ -145,8 +148,13 @@ class Monitor:
                 previous = self.state.get(source.platform, {}).get('last_poll_at')
                 interval = self.settings.for_platform(source.platform).interval_at(now, self.config.engine.timezone)
                 return not scheduled or previous is None or now >= previous + interval * 60
+            from job_agent.config.monitor import in_hours
+            def login_probe_due(source):
+                return (now >= self.login_retry_at.get(source.platform, float('inf'))
+                        and in_hours(self.settings.for_platform(source.platform).allowed_hours,
+                                     now, self.config.engine.timezone))
             space = None
-            if not self.sources or any(due(s) and s.platform not in shared_pauses and s.platform not in self.paused for s in sources):
+            if not self.sources or any(due(s) and s.platform not in shared_pauses and (s.platform not in self.paused or login_probe_due(s)) for s in sources):
                 try:
                     space = self.browser.space(self.settings.task_space_name)
                 except SpaceUnavailable as error:
@@ -180,7 +188,7 @@ class Monitor:
                                       reason_code=state.get('reason_code', 'risk_control'), increment=False)
                     self._diagnostics(source.platform, row)
                     continue
-                if source.platform in self.paused:
+                if source.platform in self.paused and not login_probe_due(source):
                     # Retry alert delivery without touching logged-out platform.
                     state = self.state.get(source.platform, {})
                     self._failure(source.platform, 'login', stage=state.get('stage', 'fetch'), reason_code=state.get('reason_code', 'login_required'), increment=False)
@@ -205,6 +213,7 @@ class Monitor:
                 phase = 'session_preflight'
                 previous_poll = self.state.get(source.platform, {}).get('last_poll_at')
                 try:
+                    self.paused.discard(source.platform)
                     self.state.setdefault(source.platform, {})['last_poll_at'] = time.time()
                     self._save()
                     if self.safety is not None:
@@ -271,6 +280,7 @@ class Monitor:
                     row['status'] = 'risk_control_paused' if code in {'risk_control','unexpected_redirect'} else code or type(error).__name__
                     if kind == 'login':
                         self.paused.add(source.platform)
+                        self.login_retry_at[source.platform] = time.time() + 1800
                     if not isinstance(error,RateDeferred) or phase == 'session_preflight':
                         detail = failure(error, stage=phase)
                         row.update(detail)

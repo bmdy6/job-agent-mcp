@@ -82,6 +82,38 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(self.sender.call_count, 4)  # Includes one recovery notice.
         self.assertIn('已恢复', self.sender.call_args_list[2].args[2])
         self.assertNotIn('private-source-error', str(self.sender.call_args_list))
+    def test_login_pause_reprobes_only_after_backoff_and_in_hours(self):
+        class LoginError(RuntimeError):
+            code = 'login_required'
+        source = Source('boss', error=LoginError())
+        monitor = self.monitor([source])
+        with patch('job_agent.monitor.poller.time.time', return_value=1800000000) as clock, \
+             patch('job_agent.config.monitor.in_hours', return_value=True) as hours:
+            monitor.poll_once()
+            retry_at = monitor.login_retry_at['boss']
+            self.assertEqual(retry_at, clock.return_value + 1800)
+            clock.return_value = retry_at - 1
+            self.assertEqual(monitor.poll_once()['platforms']['boss']['status'], 'login_paused')
+            self.assertEqual(monitor.state['boss']['count'], 1)
+            clock.return_value = retry_at
+            hours.return_value = False
+            self.assertEqual(monitor.poll_once()['platforms']['boss']['status'], 'login_paused')
+            self.assertEqual(len(source.calls), 1)
+            hours.return_value = True
+            monitor.poll_once()
+            self.assertEqual(len(source.calls), 2)
+            self.assertEqual(monitor.login_retry_at['boss'], retry_at + 1800)
+            self.assertEqual(self.sender.call_count, 1)
+            source.error = None
+            clock.return_value += 1800
+            monitor.poll_once()
+            self.assertEqual(len(source.calls), 3)
+            self.assertNotIn('boss', monitor.paused)
+            self.assertNotIn('boss', monitor.login_retry_at)
+            self.assertEqual(monitor.state['boss']['count'], 0)
+            self.assertEqual(self.sender.call_count, 2)
+            self.assertIn('已恢复', self.sender.call_args.args[1])
+
     def test_login_immediate_platform_pause(self):
         class LoginError(RuntimeError):
             code = 'not_logged_in'
