@@ -116,6 +116,7 @@ class IntegrationServiceTests(unittest.TestCase):
         cfg=self.config.model_copy(deep=True)
         cfg.engine.dry_run=False
         cfg.engine.live_send_enabled=True
+        cfg.engine.platforms['boss'].rate.allowed_hours=('00:00','23:59')
         with SQLiteDeliveryStore(Path(self.tmp.name)/'live.sqlite',dry_run=False) as db:
             ids=[db.upsert_job(platform='boss',platform_job_id='live-mock',url='https://example.com/mock')]
             token=json.loads(preview(db,cfg,job_ids=ids))['token']
