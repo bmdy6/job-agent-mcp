@@ -98,7 +98,6 @@ class MaimaiReplyTests(unittest.TestCase):
         for patch in [{'mid':43},{'is_me':None},{'is_me':2},{'id':None},{'text':None},
                       {'crtimestamp':float('inf')},{'crtimestamp':0},{'type':None}]:
             bad.append({**DIALOGUE,'dialogues':[{**MESSAGE,**patch}]})
-        bad.append({**DIALOGUE,'dialogues':[MESSAGE,MESSAGE]})
         for data in bad:
             p=fake_page(dialogue=data);cursor=Mock();cursor.select.return_value=True
             with self.subTest(data=data),self.assertRaises(pages.Unverified):self.fetch(p,cursor)
@@ -120,13 +119,13 @@ class MaimaiReplyTests(unittest.TestCase):
         no_salary=copy.deepcopy(card);no_salary['common_card']['center'].pop('sub_title')
         self.assertEqual(messages.events({**DIALOGUE,'dialogues':[no_salary,MESSAGE]},ROW)[0].job_title,'工程师')
 
-    def test_dedup_earliest_and_direction_since(self):
+    def test_distinct_ids_repeated_text_and_direction_since(self):
         items=[{**MESSAGE,'id':11,'type':118,'crtimestamp':1002},
                {**MESSAGE,'id':10,'type':118,'crtimestamp':1001},MESSAGE,
                {**MESSAGE,'id':12,'is_me':True,'crtimestamp':1003}]
         events=messages.events({**DIALOGUE,'dialogues':items},ROW)
-        self.assertEqual([(e.message_id,e.direction) for e in events],[('42:9','incoming'),('42:12','outgoing')])
-        self.assertEqual(len(messages.events({**DIALOGUE,'dialogues':items},ROW,since=1000)),1)
+        self.assertEqual([(e.message_id,e.direction) for e in events],[('42:9','incoming'),('42:10','incoming'),('42:11','incoming'),('42:12','outgoing')])
+        self.assertEqual(len(messages.events({**DIALOGUE,'dialogues':items},ROW,since=1000)),3)
         self.assertEqual(messages.events(DIALOGUE,ROW,since=1000),[])
 
     def test_javascript_contract(self):

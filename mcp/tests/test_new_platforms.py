@@ -68,14 +68,14 @@ class NowcoderWiring(unittest.TestCase):
         self.assertTrue(page.closed)
         self.assertFalse(any(a[0]=='click' for a in page.actions))
 
-    def test_populated_roster_is_never_acked_or_opened(self):
+    def test_invalid_conversation_is_never_acked_or_opened(self):
         from unittest.mock import Mock
         from job_agent.platforms.nowcoder.replies import ReplySource
-        from job_agent.platforms.nowcoder.pages import Unverified
         page=FakePage('p1',{'nowcoder.guard':{'logged_in':True},'nowcoder.roster':{
             'status':200,'code':0,'data':{'datas':[{'id':1}],'totalCount':1,'totalPage':1}}})
         cursor=Mock()
-        with self.assertRaises(Unverified):ReplySource().fetch(FakeSpace('test',pages=[page]),cursor=cursor)
+        with self.assertLogs('job_agent.platforms.nowcoder.replies',level='WARNING'):
+            self.assertEqual(ReplySource().fetch(FakeSpace('test',pages=[page]),cursor=cursor),[])
         self.assertEqual(cursor.mock_calls,[])
         self.assertTrue(page.closed)
 

@@ -9,6 +9,28 @@ class DiagnosticTests(unittest.TestCase):
     setUp = test_monitor.MonitorTests.setUp
     monitor = test_monitor.MonitorTests.monitor
 
+    def test_success_clears_current_error_but_preserves_failure(self):
+        source=Source('liepin',error=self.error('login_required'))
+        monitor=self.monitor([source])
+        monitor.poll_once()
+        previous=dict(monitor.state['liepin']['last_failure'])
+        source.error=None
+        # A restarted monitor has no in-memory login retry timer.
+        recovered=self.monitor([source])
+        recovered.poll_once()
+        state=recovered.state['liepin']
+        self.assertEqual((state['stage'],state['reason_code'],state['error_message']),('complete','ok',''))
+        self.assertEqual(state['last_failure'],previous)
+        self.assertTrue(previous['error_message'])
+
+    def test_legacy_failure_message_is_retained_on_recovery(self):
+        monitor=self.monitor([])
+        monitor.state={'liepin':dict(count=1,stage='fetch',reason_code='login_required',
+            error_message='sanitized error',last_failure=dict(stage='fetch',reason_code='login_required',at=1))}
+        monitor._success('liepin')
+        self.assertEqual(monitor.state['liepin']['error_message'],'')
+        self.assertEqual(monitor.state['liepin']['last_failure']['error_message'],'sanitized error')
+
     def error(self, reason, stage='read_summary'):
         error=BrowserError('PRIVATE message person https://private/path')
         error.stage=stage; error.reason_code=reason

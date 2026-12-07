@@ -21,7 +21,7 @@ Direction = Literal["incoming", "outgoing", "system"]
 class ReplyEvent:
     platform: Platform
     message_id: str            # 原站稳定消息 ID；拿不到就不产出事件
-    platform_job_id: str       # 原站岗位 ID；对不上已投岗位的由监听层丢弃
+    platform_job_id: str       # 原站岗位或稳定会话 ID；已确认招聘来源可关联入站占位岗位
     company: str
     job_title: str
     direction: Direction       # 只有 incoming 会推 TG
