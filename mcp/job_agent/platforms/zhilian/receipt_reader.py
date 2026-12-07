@@ -31,6 +31,22 @@ def read_application(space, job, *, clock=time.time):
         page.close()
 
 
+def current_session(page, job, *, sleep=time.sleep):
+    """Bounded current-list lookup by stable job ID, shared with chat sending."""
+    for _ in range(32):
+        pages.guard(page.evaluate(pages.STATE_JS))
+        listing = page.evaluate(pages.LIST_JS)
+        pages.guard(listing)
+        rows = [r for r in listing.get('rows', []) if r.get('jobNumber') == job['platform_job_id']]
+        if len(rows) > 1:
+            break
+        if len(rows) == 1 and rows[0].get('sessionId'):
+            return rows[0]
+        sleep(.25)
+    diagnostic('greeting_current_list_no_unique_session')
+    return None
+
+
 def read_greeting(space, job, *, clock=time.time, sleep=time.sleep):
     """Fresh submissions wait for visible rows; historical scans are explicit only."""
     from job_agent.platforms.zhilian.protected_review import message_stamp
@@ -40,21 +56,8 @@ def read_greeting(space, job, *, clock=time.time, sleep=time.sleep):
         page.goto(pages.CHAT_URL,wait_ms=10000)
         pages.guard(page.evaluate(pages.STATE_JS))
         page.wait_for(pages.LIST)
-        row = None
-        for _ in range(32):
-            pages.guard(page.evaluate(pages.STATE_JS))
-            listing=page.evaluate(pages.LIST_JS)
-            pages.guard(listing)
-            rows=[r for r in listing.get('rows',[]) if r.get('jobNumber')==job['platform_job_id']]
-            if len(rows)>1:
-                diagnostic('greeting_current_list_no_unique_session')
-                return False
-            if len(rows)==1 and rows[0].get('sessionId'):
-                row=rows[0]
-                break
-            sleep(.25)
+        row = current_session(page, job, sleep=sleep)
         if row is None:
-            diagnostic('greeting_current_list_no_unique_session')
             return False
         stage = 'greeting_selection'
         if page.evaluate(pages.select_existing_session(row)) is not True:

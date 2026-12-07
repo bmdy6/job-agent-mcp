@@ -56,6 +56,10 @@ for name,data in {'monitor-state.json':diag,'monitor-runtime.json':dict(state='r
             # today's validated parser; all runtime/business projections stay exact.
             from job_agent.config import Settings
             for projection in (before,after):
+                # The seed never configured Zhilian. Its implicit default now
+                # explicitly retains platform_default; ignore the old parser's
+                # generic send_message value when comparing configuration.
+                projection['status']['job_agent']['engine']['platforms']['zhilian'].pop('greeting_mode', None)
                 projection['status']['job_agent'] = Settings.model_validate(projection['status']['job_agent']).model_dump(mode='json')
             # Accounting fields were added and the default monitor label was
             # neutralized. Compare unchanged business projections exactly.

@@ -59,7 +59,8 @@ def preview(store, config, *, job_ids=None, daily=False):
         raise ValueError('Separate batches required for different attachment names')
     greetings = {j.platform: prepare_greeting(j.platform, cfg.platforms[j.platform].greeting,
                  cfg.platforms[j.platform].greeting_newline_separator,
-                 paragraph_separator=cfg.platforms[j.platform].greeting_paragraph_separator) for j in jobs}
+                 paragraph_separator=cfg.platforms[j.platform].greeting_paragraph_separator,
+                 greeting_mode=cfg.platforms[j.platform].greeting_mode) for j in jobs}
     from job_agent.service.greeting_generation import generate, job_key, greeting_metadata
     import uuid
     run_id = uuid.uuid4().hex

@@ -62,7 +62,7 @@ JOB_PATH = r"/(?:jobdetail/)?([^/]+)\.html?"
 CHAT_URL = "https://i.zhaopin.com/im"
 JOB_READY = ".summary-planes__action button"
 START = JOB_READY
-INPUT = ".im-sender__input"
+INPUT = "textarea.im-sender__input"
 LIST = ".im-session-item"
 MESSAGE_READY = ".im-message"
 GREETING_NEWLINE = 'reject'  # platform_default; no custom composer input.
@@ -75,6 +75,31 @@ STATE_JS = '''() => { /* zhilian.state */
  login_required:/login|passport/.test(location.hostname+location.pathname)||[...document.querySelectorAll('.login-modal, input[type=password]')].some(visible),
  risk:/验证码|安全验证|操作频繁|访问异常|访问受限|异常行为|请完成验证|投递.*上限/.test(alerts)};
 }'''
+# Plain textarea insertion avoids interpreting a newline as the Send key.
+CHAT_NEWLINE = 'insert_text'
+COMPOSER_JS = """() => { /* zhilian.composer */
+ const visible=e=>!!e && !!e.getClientRects().length && getComputedStyle(e).visibility!=='hidden';
+ const inputs=[...document.querySelectorAll('textarea.im-sender__input')].filter(visible);
+ const sessions=new Map();
+ for(const e of [...document.querySelectorAll('.im-message')].filter(visible)){
+   const s=e.__vue__?.$props?.session;
+   if(s?.sessionId)sessions.set(s.sessionId,s);
+ }
+ const input=inputs.length===1?inputs[0]:null;
+ const s=sessions.size===1?[...sessions.values()][0]:null;
+ return {ready:!!input&&!input.disabled&&!input.readOnly, value:input?.value,
+   session:s?{sessionId:s.sessionId,jobNumber:s.jobNumber,companyName:s.companyName,jobTitle:s.jobTitle}:null};
+}"""
+
+
+def matching_composer(data, job, row):
+    guard(data)
+    session = data.get('session') or {}
+    return (data.get('ready') is True and session.get('sessionId') == row['sessionId']
+            and session.get('jobNumber') == job['platform_job_id']
+            and session.get('companyName') == job['company'] and session.get('jobTitle') == job['title'])
+
+
 APPLICATIONS_URL = "https://i.zhaopin.com/schedule"
 APPLICATION_ROWS = ".ji-item"
 APPLICATIONS_JS = r"""() => { /* zhilian.application_records */
