@@ -1,6 +1,7 @@
 """Offline contracts: configurable routing never grants a send capability."""
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -72,6 +73,10 @@ class TailorFixture(unittest.TestCase):
         env = patch.dict(os.environ, JOB_AGENT_HOME=self.tmp.name, JOB_AGENT_TESTING='1')
         env.start()
         self.addCleanup(env.stop)
+        # Offline tests must never launch a browser installed on the test host.
+        browser = patch('shutil.which', return_value=None)
+        browser.start()
+        self.addCleanup(browser.stop)
         (self.home/'master.md').write_text('# 示例候选人\n使用 Python 开发检索服务。\n负责离线回归测试。\n电话：13812345678\n')
         self.cfg = Settings(tailor={'enabled': True, 'truth_sources': {'master_resume_path': '$JOB_AGENT_HOME/master.md'}})
         self.job = dict(id=7, platform='boss', platform_job_id='synthetic', title='AI工程师', company='Example',
@@ -83,6 +88,126 @@ class TailorFixture(unittest.TestCase):
 
 
 class TailorTests(TailorFixture):
+    def fake_pdf(self, command, **kwargs):
+        path = next(arg.split('=', 1)[1] for arg in command if arg.startswith('--print-to-pdf='))
+        Path(path).write_bytes(b'%PDF-1.7\nsynthetic resume\n%%EOF\n')
+        return subprocess.CompletedProcess(command, 0)
+
+    def test_pdf_export_command_and_persistent_approval(self):
+        # Exercise spaces and Chinese in both the executable and file URI.
+        self.cfg.tailor.output_dir = str(self.home/'中文 简历')
+        chrome = '/offline/Google Chrome'
+        with patch.dict(os.environ, JOB_AGENT_CHROME_BIN=chrome), \
+                patch('shutil.which', side_effect=lambda name: chrome if name == chrome else None), \
+                patch('subprocess.run', side_effect=self.fake_pdf) as export:
+            with self.workflow() as flow:
+                run = flow.run(self.job)
+                self.assertFalse(run['deliverable'])
+            with self.workflow() as flow:
+                approved = flow.approve(run['id'])
+                self.assertTrue(approved['deliverable'])
+                self.assertEqual(flow.approve(run['id'])['status'], 'approved')
+        paths = approved['preview']['artifacts']
+        self.assertEqual(set(paths), {'markdown', 'html', 'pdf'})
+        self.assertEqual(Path(paths['pdf']).name, 'target.pdf')
+        self.assertTrue(Path(paths['pdf']).read_bytes().startswith(b'%PDF-'))
+        export.assert_called_once()
+        command = export.call_args.args[0]
+        self.assertEqual(command[0], chrome)
+        for flag in ('--headless=new', '--disable-gpu', '--no-pdf-header-footer'):
+            self.assertIn(flag, command)
+        self.assertEqual(command[-1], Path(paths['html']).resolve().as_uri())
+        self.assertEqual(export.call_args.kwargs['timeout'], 30)
+        self.assertTrue(export.call_args.kwargs['check'])
+        document = Path(paths['html']).read_text()
+        self.assertIn('@page { size: A4; margin: 14mm; }', document)
+
+    def test_missing_chrome_warns_and_workflow_can_be_approved(self):
+        with patch('subprocess.run') as export, \
+                self.assertLogs('job_agent.tailor_graph.artifacts', level='WARNING'):
+            with self.workflow() as flow:
+                run = flow.run(self.job)
+                self.assertEqual(run['status'], 'pending_approval')
+                self.assertEqual(set(run['preview']['artifacts']), {'markdown', 'html'})
+                self.assertTrue(flow.approve(run['id'])['deliverable'])
+        export.assert_not_called()
+
+    def test_pdf_browser_discovery(self):
+        from job_agent.tailor_graph.artifacts import write_artifacts
+        browsers = ('google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser',
+                    'microsoft-edge', 'microsoft-edge-stable',
+                    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+                    '/Applications/Chromium.app/Contents/MacOS/Chromium',
+                    '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge')
+        for index, browser in enumerate(browsers):
+            with self.subTest(browser=browser), \
+                    patch.dict(os.environ, JOB_AGENT_CHROME_BIN='', CHROME_BIN=''), \
+                    patch('shutil.which', side_effect=lambda name: browser if name == browser else None), \
+                    patch('subprocess.run', side_effect=self.fake_pdf) as export:
+                paths, _ = write_artifacts(self.home, str(index), {'markdown': '简历', 'html': '<p>简历</p>'})
+                self.assertIn('pdf', paths)
+                self.assertEqual(export.call_args.args[0][0], browser)
+
+    def test_pdf_failure_warns_and_preserves_text_artifacts(self):
+        for failure in (subprocess.TimeoutExpired('chrome', 30),
+                        subprocess.CalledProcessError(1, 'chrome'), OSError('cannot start'), None):
+            with self.subTest(failure=failure), patch('shutil.which', return_value='/offline/chrome'), \
+                    patch('subprocess.run', side_effect=failure), \
+                    self.assertLogs('job_agent.tailor_graph.artifacts', level='WARNING'):
+                with self.workflow() as flow:
+                    run = flow.run({**self.job, 'company': str(failure)})
+                    self.assertEqual(run['status'], 'pending_approval')
+                    self.assertEqual(set(run['preview']['artifacts']), {'markdown', 'html'})
+                    self.assertTrue(flow.approve(run['id'])['deliverable'])
+
+    def test_invalid_or_partial_export_never_reuses_existing_pdf(self):
+        from job_agent.tailor_graph.artifacts import write_artifacts
+        folder = self.home/'stale'
+        folder.mkdir()
+        (folder/'target.pdf').write_bytes(b'%PDF-1.7\nstale')
+        def invalid(command, **kwargs):
+            output = next(arg.split('=', 1)[1] for arg in command if arg.startswith('--print-to-pdf='))
+            Path(output).write_bytes(b'partial')
+            if timeout:
+                raise subprocess.TimeoutExpired(command, 30)
+            return subprocess.CompletedProcess(command, 0)
+        for timeout in (False, True):
+            with self.subTest(timeout=timeout), patch('shutil.which', return_value='/offline/chrome'), \
+                    patch('subprocess.run', side_effect=invalid), \
+                    self.assertLogs('job_agent.tailor_graph.artifacts', level='WARNING'):
+                paths, hashes = write_artifacts(self.home, 'stale', {'markdown': '简历', 'html': '<p>简历</p>'})
+                self.assertNotIn('pdf', paths)
+                self.assertNotIn('pdf', hashes)
+
+    def test_pdf_export_rejects_existing_symlink(self):
+        from job_agent.tailor_graph.artifacts import write_artifacts
+        folder = self.home/'symlink'
+        folder.mkdir()
+        (folder/'target.pdf').symlink_to(self.home/'master.md')
+        with self.assertRaisesRegex(ValueError, 'artifact_symlink'):
+            write_artifacts(self.home, 'symlink', {'markdown': '简历', 'html': '<p>简历</p>'})
+        self.assertIn('示例候选人', (self.home/'master.md').read_text())
+
+    def test_pdf_tampering_or_deletion_blocks_approval(self):
+        with patch('shutil.which', return_value='/offline/chrome'), \
+                patch('subprocess.run', side_effect=self.fake_pdf):
+            with self.workflow() as flow:
+                for approved_first in (False, True):
+                    for change in ('tamper', 'delete', 'symlink'):
+                        with self.subTest(approved_first=approved_first, change=change):
+                            run = flow.run({**self.job, 'company': f'{approved_first}-{change}'})
+                            if approved_first:
+                                flow.approve(run['id'])
+                            pdf = Path(run['preview']['artifacts']['pdf'])
+                            if change == 'tamper':
+                                pdf.write_bytes(b'changed')
+                            else:
+                                pdf.unlink()
+                                if change == 'symlink':
+                                    pdf.symlink_to(run['preview']['artifacts']['markdown'])
+                            with self.assertRaises((ValueError, FileNotFoundError)):
+                                flow.approve(run['id'])
+
     def test_only_groups_with_selected_content_are_rendered(self):
         (self.home/'master.md').write_text('# 示例候选人\n## 工作经历\n### **示例公司****开发工程师**\n'
                                          '- 使用 Python 开发检索服务。\n### 未选公司 | 测试工程师\n'
