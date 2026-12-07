@@ -5,7 +5,7 @@ import re
 import time
 import uuid
 
-from job_agent.platforms.greeting import split_hook, lint_greeting, prepare_greeting, _numeric_achievements
+from job_agent.platforms.greeting import split_hook, lint_greeting, prepare_greeting, _numeric_achievements, utf16_length, greeting_version
 from job_agent.service import scoring
 from job_agent.service.greeting_facts import select_anecdote
 from job_agent.service.greeting_cache import GreetingCache
@@ -116,7 +116,7 @@ def _render(job, config, text):
     pcfg = config.engine.platforms[job['platform']]
     text = prepare_greeting(job['platform'], text, pcfg.greeting_newline_separator,
                             paragraph_separator=pcfg.greeting_paragraph_separator)
-    if len(text.encode('utf-16-le')) // 2 > pcfg.greeting_max_length:
+    if utf16_length(text) > pcfg.greeting_max_length:
         raise ValueError('platform_limit')
     return text
 
@@ -131,6 +131,23 @@ def _fallback(settings, reason, attempts=0, config=None):
 
 
 def generate(job, config, *, run_id=None, preview_only=False):
+    """Plan copy and trace; preview_only drafts never modify account defaults."""
+    text, trace = _plan_greeting(job, config, run_id=run_id, preview_only=preview_only)
+    return text, {**trace, **greeting_metadata(config.engine, job['platform'], text)}
+
+
+def greeting_metadata(engine, platform, text):
+    selection = engine.greeting_selection(platform)
+    mode = selection['greeting_mode']
+    result = {**selection, 'greeting_version': greeting_version(text),
+              'greeting_text_role': {'platform_default': 'expected_site_default',
+                                     'send_message': 'intended_message', 'none': 'not_sent'}[mode]}
+    if mode == 'platform_default':
+        result['site_default_verified'] = False
+    return result
+
+
+def _plan_greeting(job, config, *, run_id=None, preview_only=False):
     """preview_only permits offline drafts for platform_default; never site writes."""
     pcfg = config.engine.platforms[job['platform']]
     settings = config.greetings.generate

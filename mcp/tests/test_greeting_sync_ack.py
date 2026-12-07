@@ -51,9 +51,9 @@ class GreetingSyncAckTests(unittest.TestCase):
 
 
 class WaitProjectionTests(unittest.TestCase):
-    def run_projection(self, rejected=False):
+    def run_projection(self, rejected=False, whitespace=False):
         import json, subprocess
-        text='新文案 READ SELECTED TEXT'
+        text='新文案 READ SELECTED TEXT new RegExp(WHITESPACE,'
         class Page:
             def evaluate(self, js):
                 script='''let tick=0;
@@ -61,9 +61,9 @@ const text=TEXT;
 const panel={initialized:true,modalVisible:true,contentList:{custom:[{id:1,content:'旧文案',defaultStatus:true}]}};
 global.location={origin:'https://i.zhaopin.com',pathname:'/im/greeting/setting',href:'https://i.zhaopin.com/im/greeting/setting'};
 global.document={querySelector:()=>({__vue__:panel}),querySelectorAll:s=>s==='.ivu-message'&&REJECTED?[{getClientRects:()=>[{}],innerText:'内容包含敏感词，请修改后再次保存'}]:[]};
-global.setTimeout=f=>{tick++;if(tick===2){panel.contentList.custom.push({id:2,content:text,defaultStatus:false});panel.modalVisible=false}queueMicrotask(f)};
+global.setTimeout=f=>{tick++;if(tick===2){panel.contentList.custom.push({id:2,content:WHITESPACE?text.replaceAll(' ','\u0085\u001c\u3000'):text,defaultStatus:false});panel.modalVisible=false}queueMicrotask(f)};
 const result=await (EXPRESSION)();console.log(JSON.stringify({...result,tick}));'''
-                script=script.replace('TEXT',json.dumps(text),1).replace('REJECTED',str(rejected).lower(),1).replace('EXPRESSION',js,1)
+                script=script.replace('REJECTED',str(rejected).lower(),1).replace('WHITESPACE',str(whitespace).lower(),1).replace('TEXT',json.dumps(text),1).replace('EXPRESSION',js,1)
                 return json.loads(subprocess.check_output(['node','--input-type=module'],input=script,text=True,timeout=5))
         return site.wait_update(Page(),text)
 
@@ -72,3 +72,6 @@ const result=await (EXPRESSION)();console.log(JSON.stringify({...result,tick}));
 
     def test_actual_projection_reports_the_observed_business_rejection(self):
         with self.assertRaisesRegex(ValueError,'敏感词'):self.run_projection(rejected=True)
+
+    def test_ack_uses_the_same_unicode_whitespace_normalization_as_comparison(self):
+        self.run_projection(whitespace=True)

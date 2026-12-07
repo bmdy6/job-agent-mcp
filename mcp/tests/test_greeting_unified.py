@@ -6,7 +6,7 @@ class ConfigTests(unittest.TestCase):
     def test_inherit_and_override(self):
         c=Settings(engine={'greeting':'全局', 'greeting_newline_separator':' ', 'platforms':{
             'boss':{'greeting_max_length':1000},
-            'zhilian':{'greeting':'覆盖','greeting_max_length':500},
+            'zhilian':{'greeting':'覆盖','greeting_max_length':200},
             '51job':{'greeting':'','greeting_max_length':1000}}})
         self.assertEqual(c.engine.platforms['boss'].greeting,'全局')
         self.assertEqual(c.engine.platforms['boss'].greeting_newline_separator,' ')

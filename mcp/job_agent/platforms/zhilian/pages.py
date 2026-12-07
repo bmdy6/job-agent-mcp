@@ -3,7 +3,7 @@ from job_agent.platforms.signals import fields as signal_fields
 
 from job_agent.browser.base import BrowserError
 from job_agent.platforms.base import JobListing, ReplyEvent
-from job_agent.platforms.greeting import same_text
+from job_agent.platforms.greeting import same_text, utf16_length
 
 class PlatformStateError(RuntimeError):
     code = "receipt_unknown"
@@ -24,10 +24,6 @@ def guard(data):
         raise RiskControl("验证码或风控提示，停止平台")
     if data.get("login_required"):
         raise LoginRequired("登录失效")
-
-
-def utf16_length(text):
-    return len(text.encode("utf-16-le")) // 2
 
 
 def applied(data):

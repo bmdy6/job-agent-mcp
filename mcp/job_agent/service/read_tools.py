@@ -41,6 +41,7 @@ def jobs_from(store, job_id=None):
         if row['direction'] == 'inbound':
             replies[row['job_id']] = row
     result = []
+    batch_greetings = {}
     for row in rows:
         ident = row['id']
         native = native_scores.get(ident)
@@ -61,6 +62,18 @@ def jobs_from(store, job_id=None):
                'experience': row['experience'], 'education': row['education'], 'recruitment_type': None}
         if ident in replies and replies[ident]['chat_url']:
             job['chat_url'] = replies[ident]['chat_url']
+        if latest and latest.get('batch_id'):
+            token = latest['batch_id']
+            if token not in batch_greetings:
+                batch = store.connection.execute('SELECT greetings_json FROM batches WHERE token=?', (token,)).fetchone()
+                batch_greetings[token] = json.loads(batch[0]) if batch else {}
+            trace = batch_greetings[token].get('_generation', {}).get(row['platform'] + ':' + row['platform_job_id'], {})
+            # Historical batches without metadata remain unknown; never infer
+            # their mode or copy from today's mutable configuration.
+            fields = ('selected_variant', 'greeting_mode', 'platform_cap', 'fallback_reason',
+                      'greeting_version', 'greeting_text_role', 'site_default_verified')
+            if 'selected_variant' in trace:
+                job['greeting_metadata'] = {key: trace[key] for key in fields if key in trace}
         result.append(job)
     return result
 

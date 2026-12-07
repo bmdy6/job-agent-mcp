@@ -45,6 +45,7 @@ def preview(job_ids=None, limit=None):
               'greeting': batch['greetings'][job_key(r)],
               'greeting_version': batch['greeting_versions'][job_key(r)],
               'generation': batch['greetings']['_generation'][job_key(r)],
+              'greeting_metadata': batch['greeting_metadata'][job_key(r)],
               'greeting_mode': config.engine.platforms[r['platform']].greeting_mode,
               'attachment_name': config.engine.platforms[r['platform']].attachment_name,
               'action_id': spec_for(r['platform']).action_id,

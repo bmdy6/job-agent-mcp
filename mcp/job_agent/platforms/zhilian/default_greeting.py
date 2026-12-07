@@ -1,4 +1,7 @@
 """Observed 2026-11-27 desktop settings. No message composer or HR send is used."""
+from job_agent.platforms.greeting import normalize_whitespace, WHITESPACE_PATTERN
+from job_agent.platforms.zhilian.greeting import comparison, validation_reason
+
 URL = 'https://i.zhaopin.com/im/greeting/setting'
 NAV = '.greeting-left-nav__item >> nth=1'
 ADD = '.greeting-panel__add-btn'
@@ -39,7 +42,8 @@ def wait_update(page, text, *, selected=False):
         const d=read();
         if(d.login||d.risk||d.origin!=='https://i.zhaopin.com'||d.path!=='/im/greeting/setting')
           return {state:'blocked'};
-        const rows=d.rows.filter(r=>r.text===text);
+        const normalize=s=>s.replace(new RegExp(WHITESPACE,'gu'),'');
+        const rows=d.rows.filter(r=>normalize(r.text)===normalize(text));
         const panel=document.querySelector('.greeting-panel')?.__vue__;
         if(rows.length===1 && (selectedOnly
             ? rows[0].selected && d.rows.filter(r=>r.selected).length===1
@@ -51,6 +55,8 @@ def wait_update(page, text, *, selected=False):
       }while(Date.now()<until);
       return {state:'timeout'};
     }'''
+    # Replace code placeholders before inserting untrusted greeting literals.
+    script=script.replace('new RegExp(WHITESPACE,', 'new RegExp('+json.dumps(WHITESPACE_PATTERN)+',',1)
     data=page.evaluate(script.replace('const read=READ, text=TEXT, selectedOnly=SELECTED;',
         'const read=('+READ+'), text='+json.dumps(text)+', selectedOnly='+str(selected).lower()+';',1))
     if not isinstance(data,dict) or data.get('state')!='accepted':
@@ -65,24 +71,24 @@ def wait_update(page, text, *, selected=False):
 def synchronize(page, text, confirm=False):
     if type(confirm) is not bool: raise ValueError('confirm must be boolean')
     current,rows=read(page)
-    result={'current':current,'desired':text,'different':current!=text,'changed':False,'verified':current==text}
-    matches=[r for r in rows if r['text']==text]
-    reason=''
-    if not text.strip(): reason='empty_greeting'
-    elif len(matches)>1: reason='ambiguous_match'
-    elif not matches and len(text.encode('utf-16-le'))//2>200: reason='editor_length_exceeded'
-    plan=('blocked' if reason else 'unchanged' if current==text else 'reuse' if matches else 'create')
+    equal=normalize_whitespace(current)==normalize_whitespace(text)
+    result={'current':current,'desired':text,'different':not equal,'changed':False,'verified':equal,
+            'comparison':comparison(current,text)}
+    matches=[r for r in rows if normalize_whitespace(r['text'])==normalize_whitespace(text)]
+    reason=validation_reason(text)
+    if not reason and len(matches)>1: reason='ambiguous_match'
+    plan=('blocked' if reason else 'unchanged' if equal else 'reuse' if matches else 'create')
     result.update(plan=plan,executable=not bool(reason),reason=reason)
     if not confirm: return result
     if reason:
         raise ValueError({'empty_greeting':'招呼语不能为空',
             'ambiguous_match':'目标招呼语未唯一命中；不重复保存',
             'editor_length_exceeded':'智联设置编辑器上限200 UTF-16单位；拒绝截断'}[reason])
-    if current==text: return result
+    if equal: return result
     if not matches:
         page.click(ADD)
         page.fill(INPUT,text,newline='insert_text')
-        if page.evaluate(EDITOR)!=text: raise ValueError('编辑器回读不一致，未保存')
+        if normalize_whitespace(page.evaluate(EDITOR) or '')!=normalize_whitespace(text): raise ValueError('编辑器回读不一致，未保存')
         page.click(SAVE)  # never replay an uncertain save
         wait_update(page,text)
         page.goto(URL,wait_ms=15000)
@@ -90,7 +96,7 @@ def synchronize(page, text, confirm=False):
         page.click(NAV)
         page.wait_for('.greeting-list__item')
         _,rows=read(page)
-        matches=[r for r in rows if r['text']==text]
+        matches=[r for r in rows if normalize_whitespace(r['text'])==normalize_whitespace(text)]
     if len(matches)!=1: raise ValueError('目标招呼语未唯一命中；不重复保存')
     page.click('#greeting-item-'+str(matches[0]['id'])+' .greeting-list__default')
     wait_update(page,text,selected=True)
@@ -99,5 +105,5 @@ def synchronize(page, text, confirm=False):
     page.click(NAV)
     page.wait_for('.greeting-list__item')
     actual,_=read(page)
-    if actual!=text: raise ValueError('站内默认招呼语写后回读失败；不自动重试')
-    return {**result,'changed':True,'verified':True}
+    if normalize_whitespace(actual)!=normalize_whitespace(text): raise ValueError('站内默认招呼语写后回读失败；不自动重试')
+    return {**result,'changed':True,'verified':True,'comparison':comparison(actual,text)}

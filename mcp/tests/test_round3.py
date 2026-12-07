@@ -112,7 +112,7 @@ class Unverified704Test(unittest.TestCase):
         from job_agent.store import SQLiteDeliveryStore
         with tempfile.TemporaryDirectory() as tmp:
             with SQLiteDeliveryStore(Path(tmp)/'queue.sqlite') as db:
-                cfg=Settings(engine={'platforms':{'zhilian':{'enabled':True,'greeting_max_length':500,'greeting_mode':'platform_default'}}})
+                cfg=Settings(engine={'platforms':{'zhilian':{'enabled':True,'greeting_max_length':200,'greeting_mode':'platform_default'}}})
                 db.connection.execute("INSERT INTO jobs(id,platform,platform_job_id,url,collected_at) VALUES(704,'zhilian','704','https://example.com/704','2026-11-26')")
                 job=Job('zhilian','704','https://example.com/704')
                 token=db.create_batch([job],{'zhilian':''},'',cfg.engine.model_dump())

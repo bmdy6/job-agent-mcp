@@ -10,7 +10,7 @@ from job_agent.store import SQLiteDeliveryStore
 class SwitchTests(unittest.TestCase):
     def test_backend_and_verified_limits(self):
         self.assertEqual(Settings().engine.backend, 'own')
-        for p, cap in [('boss',1000),('zhilian',500),('liepin',800)]:
+        for p, cap in [('boss',1000),('zhilian',200),('liepin',800)]:
             with self.assertRaises(ValueError):
                 Settings.model_validate({'engine':{'backend':'own','platforms':{p:{'greeting_max_length':cap+1,'greeting':'x'*(cap+1)}}}})
 

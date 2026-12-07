@@ -184,7 +184,7 @@ class Adapters(unittest.TestCase):
         jobs=[a.job,Job('zhilian','next','https://example.invalid/next'),
               Job('zhilian','old','https://example.invalid/old')]
         cfg=EngineSettings(platforms={'zhilian':dict(enabled=True,greeting='全文',
-            greeting_max_length=500,daily_limit=10,interval_seconds=0)})
+            greeting_max_length=200,daily_limit=10,interval_seconds=0)})
         with tempfile.TemporaryDirectory() as home, SQLiteDeliveryStore(Path(home)/'queue.sqlite3') as store:
             engine=DeliveryEngine(store,cfg,{'zhilian':fake},FakePreflight(),FakeTaskSpaces(),
                                  clock=lambda:1800000000,sleep=lambda _:None)
@@ -275,7 +275,7 @@ class Adapters(unittest.TestCase):
         p.click=fail
         fake=FakeAdapter()
         cfg=EngineSettings(platforms={'zhilian':dict(enabled=True,greeting='全文',
-            greeting_max_length=500,daily_limit=10,interval_seconds=0)})
+            greeting_max_length=200,daily_limit=10,interval_seconds=0)})
         jobs=[a.job,Job('zhilian','next','https://example.invalid/next'),
               Job('zhilian','old','https://example.invalid/old')]
         with tempfile.TemporaryDirectory() as home, SQLiteDeliveryStore(Path(home)/'queue.sqlite3') as store:

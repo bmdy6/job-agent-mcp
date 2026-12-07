@@ -60,7 +60,7 @@ def preview(store, config, *, job_ids=None, daily=False):
     greetings = {j.platform: prepare_greeting(j.platform, cfg.platforms[j.platform].greeting,
                  cfg.platforms[j.platform].greeting_newline_separator,
                  paragraph_separator=cfg.platforms[j.platform].greeting_paragraph_separator) for j in jobs}
-    from job_agent.service.greeting_generation import generate, job_key
+    from job_agent.service.greeting_generation import generate, job_key, greeting_metadata
     import uuid
     run_id = uuid.uuid4().hex
     generation = {}
@@ -69,7 +69,7 @@ def preview(store, config, *, job_ids=None, daily=False):
         if trace.get('source') == 'blocked':
             raise ValueError('Greeting blocked: no valid copy under current rules')
         greetings[job_key(row)] = text
-        generation[job_key(row)] = trace
+        generation[job_key(row)] = {**trace, **greeting_metadata(cfg, row['platform'], text)}
     greetings['_generation'] = generation
     token = store.create_batch(jobs, greetings, next(iter(attachments), ''), cfg.model_dump())
     batch = store.get_batch(token)
@@ -83,6 +83,10 @@ def preview(store, config, *, job_ids=None, daily=False):
                 holds[j.platform] = {'paused': paused.get(j.platform),
                                      'resume_block': reason.value if reason else None}
     notices = {}
+    for platform in {j.platform for j in jobs}:
+        if cfg.platforms[platform].greeting_mode == 'platform_default':
+            from job_agent.platforms.zhilian.greeting import DEFAULT_NOTICE
+            notices[platform] = DEFAULT_NOTICE
     if any(j.platform == '51job' for j in jobs):
         attachment = cfg.platforms['51job'].attachment_name or '未配置'
         notices['51job'] = (
@@ -94,6 +98,7 @@ def preview(store, config, *, job_ids=None, daily=False):
                        'greeting_versions': {p: greeting_version(t) for p,t in batch['greetings'].items() if isinstance(t, str)},
                        'attachments': {j.platform: cfg.platforms[j.platform].attachment_name for j in jobs},
                        'generation_summary': generation_summary(greetings),
+                       'greeting_metadata': {job_key(row): greeting_metadata(cfg, row['platform'], greetings[job_key(row)]) for row in rows},
                        'delivery_holds': holds, 'delivery_notices': notices,
                        'config_hash': batch['config_hash']}, ensure_ascii=False, indent=2)
 
@@ -144,6 +149,11 @@ def summary(records, *, dry_run, details=None, today_success=None, config=None, 
     from job_agent.service.delivery_report import next_resume
     resume_at=next_resume(config,stats,datetime.now().astimezone(),hourly_times=hourly_times) if config and auto_resume else None
     title, text = render(stats, items=items, dry_run=dry_run, today_success=today_success,next_resume_at=resume_at)
+    if config:
+        for platform in stats:
+            if config.engine.platforms[platform].greeting_mode == 'platform_default':
+                from job_agent.platforms.zhilian.greeting import DEFAULT_NOTICE
+                text += '\n' + PLATFORM_LABELS.get(platform, platform) + '：' + DEFAULT_NOTICE
     return title + '\n\n' + text
 
 

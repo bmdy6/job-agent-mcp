@@ -7,6 +7,8 @@ from job_agent.config.cooldown import CooldownSettings
 
 from job_agent.config.rate import RatePolicy
 from job_agent.config.calendar import Weekday, DayLimit, DayHours
+from job_agent.platforms.greeting import utf16_length
+from job_agent.platforms.zhilian.greeting import MAX_UTF16_UNITS
 
 
 class PlatformSettings(BaseModel):
@@ -49,7 +51,7 @@ class PlatformSettings(BaseModel):
 
     @model_validator(mode='after')
     def check_greeting(self):
-        if (self.enabled or self.greeting_max_length) and len(self.greeting.encode('utf-16-le')) // 2 > self.greeting_max_length:
+        if (self.enabled or self.greeting_max_length) and utf16_length(self.greeting) > self.greeting_max_length:
             raise ValueError('Greeting exceeds platform limit; never truncate')
         if self.enabled and self.greeting_max_length == 0:
             raise ValueError('Set a P0-verified greeting limit before enabling platform')
@@ -120,7 +122,7 @@ class EngineSettings(BaseModel):
             if not values.get('greeting') and values.get('greeting_mode', 'send_message') != 'none':
                 text = data.get('default_greeting', '')
                 cap = values.get('greeting_max_length', 0)
-                if data.get('short_greeting') and cap > 0 and len(text) > cap:
+                if data.get('short_greeting') and cap > 0 and utf16_length(text) > cap:
                     text = data['short_greeting']
                 if text:
                     platforms[name] = values | {'greeting': text}
@@ -139,9 +141,9 @@ class EngineSettings(BaseModel):
             raise ValueError('Dedicated separate delivery and monitor spaces required')
         if not self.task_space_name.strip():
             raise ValueError('Task space name must not be blank')
-        for name, cap in {'boss': 1000, 'zhilian': 500, 'liepin': 800}.items():
+        for name, cap in {'boss': 1000, 'zhilian': MAX_UTF16_UNITS, 'liepin': 800}.items():
             settings = self.platforms.get(name)
-            if settings and (len(settings.greeting.encode('utf-16-le')) // 2 > cap
+            if settings and (utf16_length(settings.greeting) > cap
                              or settings.greeting_max_length > cap):
                 raise ValueError(f'{name} exceeds P0-verified limit {cap}')
         for platform in PLATFORMS:
@@ -149,3 +151,19 @@ class EngineSettings(BaseModel):
                 daily_limit=2, rate=RatePolicy(interval_seconds=(120,240),hourly_limit=2))
                 if platform in {'nowcoder','maimai'} else PlatformSettings())
         return self
+
+    def greeting_selection(self, platform):
+        """Describe the configured base copy without changing serialized settings.
+
+        A copy matching short_greeting is short; other overrides are default.
+        Generation source/reason is separate from this capacity fallback.
+        """
+        settings = self.platforms[platform]
+        short = bool(self.short_greeting and settings.greeting == self.short_greeting
+                     and settings.greeting != self.default_greeting)
+        return {'selected_variant': 'short' if short else 'default',
+                'greeting_mode': settings.greeting_mode,
+                'platform_cap': settings.greeting_max_length,
+                'fallback_reason': 'default_exceeds_platform_cap'
+                    if short and settings.greeting_max_length > 0
+                    and utf16_length(self.default_greeting) > settings.greeting_max_length else ''}

@@ -21,8 +21,8 @@ class DefaultGreetingPreflightTests(unittest.TestCase):
     def test_readonly_distinguishes_create_reuse_unchanged_and_blocks_without_writing(self):
         cases = [('甲' * 200, 0, False, 'create', True, ''),
                  ('甲' * 201, 0, False, 'blocked', False, 'editor_length_exceeded'),
-                 ('甲' * 201, 1, False, 'reuse', True, ''),
-                 ('甲' * 201, 0, True, 'unchanged', True, ''),
+                 ('甲' * 201, 1, False, 'blocked', False, 'editor_length_exceeded'),
+                 ('甲' * 201, 0, True, 'blocked', False, 'editor_length_exceeded'),
                  ('甲', 2, False, 'blocked', False, 'ambiguous_match'),
                  ('甲', 1, True, 'blocked', False, 'ambiguous_match'),
                  (' ', 0, False, 'blocked', False, 'empty_greeting'),
@@ -50,19 +50,13 @@ class DefaultGreetingPreflightTests(unittest.TestCase):
             page.click.assert_not_called()
             page.fill.assert_not_called()
 
-    def test_confirm_reuses_existing_over_200_units_without_creating_or_truncating(self):
+    def test_confirm_rejects_existing_over_200_units_without_writing_or_truncating(self):
         text = '甲' * 201
         page = self.page(text, 1)
-        before = page.evaluate.return_value
-        after = {**before, 'rows': [{'id': 2, 'text': text, 'selected': True}]}
-        page.evaluate.side_effect = [before, {'state': 'accepted'}, after]
-        result = site.synchronize(page, text, True)
-        self.assertEqual(result['plan'], 'reuse')
-        self.assertEqual(result['desired'], text)
-        self.assertTrue(result['verified'])
+        with self.assertRaisesRegex(ValueError, '200 UTF-16'):
+            site.synchronize(page, text, True)
         page.fill.assert_not_called()
-        page.click.assert_any_call('#greeting-item-2 .greeting-list__default')
-        self.assertNotIn(((site.ADD,), {}), page.click.call_args_list)
+        page.click.assert_not_called()
 
 
 class DeliveryNoticeTests(unittest.TestCase):
