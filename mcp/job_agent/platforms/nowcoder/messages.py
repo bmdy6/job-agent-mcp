@@ -42,16 +42,33 @@ def summary(row):
     return ConversationSummary(str(row['id']),str(latest['id']),row['unreadCount'],stamp/1000)
 
 
-def messages_js(conversation_id):
+def messages_js(conversation_id, pre_id=0):
     if not flow.identifier(conversation_id):raise ValueError('Invalid conversation ID')
+    if not (type(pre_id) is int and pre_id==0 or flow.identifier(pre_id)):raise ValueError('Invalid message cursor')
     return r'''async () => { /* nowcoder.messages */
  const r=await fetch('/np-api/u/msg/common/get-message-list',{method:'POST',
  headers:{'Content-Type':'application/x-www-form-urlencoded'},
- body:'conversationId=CID&pageSize=20&preId=0'});
+ body:'conversationId=CID&pageSize=20&preId=PRE'});
  const d=await r.json();
  const uid=document.querySelector('.js-nowcoder-header')?.__vue__?.userInfo?.userId;
  return {status:r.status,...d,owner_id:uid,conversation_id:'CID'};
-}'''.replace('CID',str(conversation_id))
+}'''.replace('CID',str(conversation_id)).replace('PRE',str(pre_id))
+
+
+def history(page, conversation_id, *, previous_id=None, since=None):
+    """Yield bounded older pages; the caller validates each page before advancing."""
+    before=0
+    for _ in range(5):
+        data=page.evaluate(messages_js(conversation_id,before))
+        payload=flow.read_api(data)  # API-wide failures must not be isolated as parse errors.
+        yield data
+        items=payload['messageList']
+        if (len(items)<20 or any(str(m['id'])==previous_id for m in items)
+                or (previous_id is None and since is not None and any(m['createTime']/1000<=since for m in items))):return
+        oldest=min(int(m['id']) for m in items)
+        if before and oldest>=before:raise pages.Unverified('牛客消息分页未向后推进；保留游标')
+        before=oldest
+    raise pages.Unverified('牛客消息分页超出安全上限；保留游标')
 
 
 def _extract_body(content):
@@ -88,7 +105,7 @@ def _extract_body(content):
     raise pages.Unverified('牛客消息方向、时间或正文类型待核验')
 
 
-def events(data,row,since=None):
+def events(data,row,since=None,*,require_latest=True):
     d=flow.read_api(data)
     s=summary(row)
     if (not s or str(data.get('conversation_id'))!=s.conversation_id
@@ -96,7 +113,7 @@ def events(data,row,since=None):
         or not isinstance(d,dict) or not isinstance(d.get('messageList'),list)):
         raise pages.Unverified('牛客消息会话或方向无法关联')
     messages=d['messageList']
-    if not any(str(m.get('id'))==s.last_message_id for m in messages if isinstance(m,dict)):
+    if require_latest and not any(str(m.get('id'))==s.last_message_id for m in messages if isinstance(m,dict)):
         raise pages.Unverified('牛客最新消息尚未读到，保留游标')
     out=[];seen=set()
     for m in messages:

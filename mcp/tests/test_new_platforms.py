@@ -76,7 +76,11 @@ class NowcoderWiring(unittest.TestCase):
         cursor=Mock()
         with self.assertLogs('job_agent.platforms.nowcoder.replies',level='WARNING'):
             self.assertEqual(ReplySource().fetch(FakeSpace('test',pages=[page]),cursor=cursor),[])
-        self.assertEqual(cursor.mock_calls,[])
+        cursor.select.assert_not_called()
+        cursor.acknowledge.assert_not_called()
+        cursor.record_parse_failure.assert_called_once_with()
+        cursor.filter_conversation.assert_called_once_with()
+        self.assertFalse(any('nowcoder.messages' in str(a) for a in page.actions))
         self.assertTrue(page.closed)
 
     def test_search_uses_public_link_and_keeps_collection_pacing(self):

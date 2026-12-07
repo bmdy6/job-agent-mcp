@@ -99,7 +99,8 @@ class Monitor:
         state.setdefault('kind', 'fetch')
         if isinstance(state.get('last_failure'), dict) and state.get('error_message'):
             state['last_failure'].setdefault('error_message', state['error_message'])
-        state.update(stage='complete', reason_code='ok', error_message='')
+        state.update(stage='complete', reason_code='ok', error_message='',
+                     busy_since=None, busy_count=0, busy_starved=False)
         pending = state.setdefault('recovery_pending', [])
         rearm_account_actions(self.store, platform, SESSION_REASONS, space=self.settings.task_space_name)
         if state.get('count', 0):
@@ -119,9 +120,16 @@ class Monitor:
                         self._save()
 
     def _diagnostics(self, platform, row):
-        state = self.state.get(platform, {})
+        state = self.state.setdefault(platform, {})
         row.update(consecutive_failures=state.get('count', 0),
-                   last_success_at=state.get('last_success_at'), last_failure=state.get('last_failure'))
+                   last_success_at=state.get('last_success_at'), last_failure=state.get('last_failure'),
+                   busy_since=state.get('busy_since'), busy_count=state.get('busy_count',0),
+                   busy_starved=state.get('busy_starved',False))
+        if row['status'] != 'not_due':
+            state['last_poll_summary'] = {key: row[key] for key in (
+                'at','status','listed_conversations','fetched_events','ingested_events','dropped_or_unmatched',
+                'raw_messages','filtered_events','parse_failures','filtered_conversations','selected','fetch_completed')}
+            self._save()
 
     @observed('monitor', fresh=True)
     def poll_once(self, *, scheduled=False):
@@ -170,7 +178,10 @@ class Monitor:
             for source in sources:
                 if deferred := hold('monitor'):
                     return {**result, **deferred}
-                row = {'fetched': 0, 'added': 0, 'status': 'ok', 'at': time.time()}
+                row = dict(fetched=0, added=0, status='ok', at=time.time(), listed_conversations=0,
+                           fetched_events=0, ingested_events=0, dropped_or_unmatched=0,
+                           raw_messages=0, filtered_events=0, parse_failures=0, filtered_conversations=0, selected=0,
+                           fetch_completed=False)
                 result['platforms'][source.platform] = row
                 if not due(source):
                     row['status'] = 'not_due'
@@ -212,9 +223,20 @@ class Monitor:
                     ownership.__enter__()
                 except PlatformBusy:
                     row["status"] = "platform_busy"
+                    state = self.state.setdefault(source.platform,{})
+                    at=time.time()
+                    state.setdefault('busy_since',at)
+                    if state['busy_since'] is None:state['busy_since']=at
+                    state['busy_count']=state.get('busy_count',0)+1
+                    threshold=max(1800,3*options.interval_at(at,self.config.engine.timezone)*60)
+                    state['busy_starved']=at-state['busy_since']>=threshold
+                    # Yield until the normal cadence; never spin on the platform lock.
+                    state['last_poll_at']=at
+                    self._diagnostics(source.platform,row)
                     result["skipped"] += 1
                     continue
                 phase = 'session_preflight'
+                cursor = None
                 previous_poll = self.state.get(source.platform, {}).get('last_poll_at')
                 try:
                     self.paused.discard(source.platform)
@@ -240,10 +262,14 @@ class Monitor:
                     events = source.fetch(space, since=cursor.since, cursor=cursor)
                     row.update(cursor.stats())
                     row['fetched'] = len(events)
+                    row.update(fetched_events=len(events), fetch_completed=True)
                     if not events:
-                        row['detail'] = '无数据'
+                        row['detail'] = ('解析或过滤后无事件' if row['raw_messages'] or row['parse_failures']
+                                         or row['filtered_conversations'] else
+                                         '已读取会话但无事件' if row['selected'] else '无新消息')
                     phase = 'ingest'
                     row['added'] = ingest(self.store, source.platform, events, cursor=cursor)
+                    row['ingested_events'] = row['added']
                     result['added'] += row['added']
                     phase = 'classify'
                     from job_agent.service.reply_classification import classify_pending
@@ -294,8 +320,10 @@ class Monitor:
                     self._success(source.platform)
                 finally:
                     ownership.__exit__(None,None,None)
+                    if cursor is not None:row.update(cursor.stats())
+                    row['dropped_or_unmatched']=max(row['raw_messages'],row['fetched_events'])-row['ingested_events']
                     self._diagnostics(source.platform, row)
-                    logging.getLogger(__name__).info('platform=%s fetched=%s added=%s status=%s stage=%s reason_code=%s', source.platform, row['fetched'], row['added'], row['status'], row.get('stage', 'complete'), row.get('reason_code', 'ok'))
+                    logging.getLogger(__name__).info('platform=%s listed_conversations=%s fetched_events=%s ingested_events=%s dropped_or_unmatched=%s parse_failures=%s status=%s stage=%s reason_code=%s', source.platform, row['listed_conversations'], row['fetched_events'], row['ingested_events'], row['dropped_or_unmatched'], row['parse_failures'], row['status'], row.get('stage', 'complete'), row.get('reason_code', 'ok'))
             from job_agent.service.deliver import drain_notifications
             drain_notifications(self.store, self.config)
             notifications = poll_replies(self.store, self.config,wait_for_classification=True)
