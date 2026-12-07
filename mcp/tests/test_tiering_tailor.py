@@ -52,8 +52,11 @@ class FakeLLM:
             return {'requirements': ['Python'], 'matches': [{'requirement': 'Python', 'fact_id': data['facts'][0]['id']}], 'gaps': ['英语待核验']}
         if stage == 'tailor_artifacts':
             ids = [f['id'] for f in data['facts']]
-            return {'resume_fact_ids': ids, 'greeting_fact_ids': ids[:1],
+            content_ids = [f['id'] for f in data['facts'] if not f.get('heading_level')]
+            return {'resume_fact_ids': ids, 'greeting_fact_ids': content_ids[:1],
                     **({'resume_markdown': '熟练 Rust，业绩提升999%'} if self.fabricate else {})}
+        if stage == 'draft_greeting':
+            return {'body': '我想应聘贵公司的岗位。我使用 Python 开发过检索服务。希望有机会进一步沟通。'}
         if stage == 'critic_grounding':
             passed = self.failures <= 0
             self.failures -= 1
@@ -80,6 +83,81 @@ class TailorFixture(unittest.TestCase):
 
 
 class TailorTests(TailorFixture):
+    def test_only_groups_with_selected_content_are_rendered(self):
+        (self.home/'master.md').write_text('# 示例候选人\n## 工作经历\n### **示例公司****开发工程师**\n'
+                                         '- 使用 Python 开发检索服务。\n### 未选公司 | 测试工程师\n'
+                                         '- 负责离线回归测试。\n## 项目经历\n### 空壳项目\n')
+        client = FakeLLM()
+        def select(stage, data):
+            if stage == 'tailor_artifacts':
+                ids = [f['id'] for f in data['facts'] if f['text'] != '负责离线回归测试。']
+                evidence = [f['id'] for f in data['facts'] if f['text'] == '使用 Python 开发检索服务。']
+                return {'resume_fact_ids': ids, 'greeting_fact_ids': evidence}
+            return client(stage, data)
+        with self.workflow(select) as flow:
+            run = flow.run(self.job)
+        self.assertEqual(run['status'], 'pending_approval')
+        for kind, path in run['preview']['artifacts'].items():
+            text = Path(path).read_text()
+            self.assertIn('示例公司 · 开发工程师', text)
+            self.assertIn('使用 Python 开发检索服务', text)
+            for empty in ('未选公司', '项目经历', '空壳项目'):
+                self.assertNotIn(empty, text, kind)
+
+    def test_revision_reselects_and_rewrites_using_feedback_and_jd(self):
+        client = FakeLLM(failures=1)
+        def revise(stage, data):
+            if stage == 'tailor_artifacts' and data.get('feedback'):
+                self.assertEqual(data['job']['jd'], self.job['jd'])
+                self.assertTrue(data['previous_artifacts']['greeting'])
+                ids = [f['id'] for f in data['facts'] if f['text'] == '负责离线回归测试。']
+                return {'resume_fact_ids': ids, 'greeting_fact_ids': ids}
+            if stage == 'draft_greeting':
+                self.assertEqual(data['job']['jd'], self.job['jd'])
+                self.assertEqual(len(data['facts']), 1)
+                if data['feedback']:
+                    self.assertIn('请重新排序事实', data['feedback'])
+                    return {'body': '我想应聘贵公司的岗位。我负责过离线回归测试。希望有机会进一步沟通。'}
+            return client(stage, data)
+        with self.workflow(revise) as flow:
+            run = flow.run(self.job)
+        self.assertEqual(run['status'], 'pending_approval')
+        self.assertEqual(run['revisions'], 1)
+        self.assertIn('我负责过离线回归测试。', run['preview']['greeting'])
+        self.assertNotIn('Python', Path(run['preview']['artifacts']['markdown']).read_text())
+
+    def test_greeting_failure_uses_deterministic_grounded_prose(self):
+        from job_agent.service.model_requests import ProviderRejected, ProviderUnknown
+        client = FakeLLM()
+        for index, failure in enumerate((RuntimeError('offline'), ProviderRejected('offline'), ProviderUnknown('offline'), None)):
+            def offline(stage, data):
+                if stage == 'draft_greeting':
+                    if failure:
+                        raise failure
+                    return {'body': 42}
+                return client(stage, data)
+            with self.workflow(offline) as flow:
+                run = flow.run({**self.job, 'company': str(index)})
+            greeting = run['preview']['greeting']
+            self.assertEqual(run['status'], 'pending_approval')
+            self.assertTrue(greeting.startswith('王总您好，'))
+            self.assertEqual(greeting.count('。'), 3)
+            self.assertIn('使用 Python 开发检索服务', greeting)
+            self.assertNotIn('示例候选人', greeting)
+
+    def test_greeting_sentence_and_length_checks_fail_closed(self):
+        client = FakeLLM()
+        for body in ('没有完整句子', '一句。二句。', '王总您好！一句。二句。',
+                     '一句。二句。三句。未完成', '一句。二句。三句。四句。五句。六句。',
+                     '我想应聘。' + '很长' * 200 + '。希望沟通。',
+                     '我想应聘。电话13812345678。希望沟通。'):
+            def invalid(stage, data):
+                return {'body': body} if stage == 'draft_greeting' else client(stage, data)
+            with self.workflow(invalid) as flow:
+                run = flow.run({**self.job, 'company': str(len(body))})
+            self.assertEqual(run['status'], 'blocked', body)
+            self.assertFalse(run['preview'])
+
     def test_persistent_interrupt_and_explicit_approval(self):
         with self.workflow() as flow:
             run = flow.run(self.job)
