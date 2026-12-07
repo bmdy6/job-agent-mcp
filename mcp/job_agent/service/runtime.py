@@ -11,5 +11,6 @@ def dependencies(settings, *, browser_settings=None, notify_settings=None, salut
                          on_event=lambda name, event: space_alert(notify_settings, name, event),
                          human_input=browser_settings.human_input if browser_settings else None)
     adapters = create_adapters(browser, settings)
-    adapters['boss'].salutation = salutation_settings
+    for platform in ('boss', 'zhilian', 'liepin'):
+        adapters[platform].salutation = salutation_settings
     return adapters, AdapterPreflight(browser, adapters), TaskSpaces(browser)

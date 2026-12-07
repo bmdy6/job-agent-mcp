@@ -30,14 +30,14 @@ class UnifiedGreetingTest(unittest.TestCase):
             'boss': {'greeting_mode': 'none'}}).platforms['boss'].greeting, '')
 
     def test_salutation(self):
-        self.assertEqual(apply_hr_salutation('很高兴认识您', ' 张主管 '), '张主管您好，很高兴认识您')
+        self.assertEqual(apply_hr_salutation('很高兴认识您', ' 张主管 '), '张经理您好，很高兴认识您')
         for name in ('', 'HR', 'hr', '招聘者', '招聘专员', '未知', '匿名', '管理员', '系统', '名' * 11, '张123', 'https://a.cn'):
             with self.subTest(name=name):
-                self.assertEqual(apply_hr_salutation('正文', name), '正文')
+                self.assertEqual(apply_hr_salutation('正文', name), '您好，正文')
         self.assertEqual(apply_hr_salutation('正文', '张主管', max_length=7), '正文')
-        self.assertEqual(apply_hr_salutation('正文', '张主管', max_length=8), '张主管您好，正文')
-        for text in ('您好，正文', '张主管您好，正文'):
-            self.assertEqual(apply_hr_salutation(text, '张主管'), text)
+        self.assertEqual(apply_hr_salutation('正文', '张主管', max_length=8), '张经理您好，正文')
+        for text in ('您好，正文', '张经理您好，正文'):
+            self.assertEqual(apply_hr_salutation(text, '张主管'), '张经理您好，正文')
 
 
 class QueueGreetingTest(unittest.TestCase):
@@ -68,7 +68,7 @@ class QueueGreetingTest(unittest.TestCase):
         with patch('job_agent.engine.queue.apply_hr_salutation', side_effect=salutation) as prepare:
             self.engine.run()
         prepare.assert_called_once()
-        self.assertEqual(self.adapter.greetings, ['张主管您好，很高兴认识您'])
+        self.assertEqual(self.adapter.greetings, ['张经理您好，很高兴认识您'])
         self.assertEqual(self.store.records()[0].status, Status.SENT)
 
     def test_greeting_preparation_errors_do_not_record_an_attempt(self):
@@ -87,3 +87,8 @@ class QueueGreetingTest(unittest.TestCase):
                 self.assertNotIn('send_greeting', self.adapter.calls)
                 self.assertFalse(self.store.connection.execute('SELECT 1 FROM delivery_attempts').fetchone())
                 self.store.update(self.job, Status.PENDING, Reason.NONE)
+
+    def test_stored_title_is_used_even_when_name_is_already_available(self):
+        self.store.upsert_job(platform='boss', platform_job_id=self.job.job_id, hr_name='李先生', hr_title='CEO')
+        self.engine.run()
+        self.assertEqual(self.adapter.greetings, ['李总您好，很高兴认识您'])

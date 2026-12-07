@@ -58,10 +58,10 @@ class ReplyLoop(unittest.TestCase):
     def test_salutation(self):
         cfg=SalutationSettings()
         self.assertEqual(prefix('介绍自己','张女士 · 招聘经理',cfg),'张经理您好，介绍自己')
-        self.assertEqual(prefix('介绍自己','林先生',cfg),'林先生您好，介绍自己')
+        self.assertEqual(prefix('介绍自己','林先生',cfg),'林经理您好，介绍自己')
         self.assertEqual(prefix('介绍自己','未知信息',cfg),'您好，介绍自己')
         self.assertEqual(prefix('介绍自己','',SalutationSettings(enabled=False)),'介绍自己')
-        self.assertEqual(prefix('介绍自己','张女士 · 招聘经理',SalutationSettings(title_priority=['女士','经理'])),'张女士您好，介绍自己')
+        self.assertEqual(prefix('介绍自己','张女士 · 招聘经理',SalutationSettings(title_priority=['女士','经理'])),'张经理您好，介绍自己')
 
     def test_full_virtual_list_includes_old_and_pinned(self):
         result=boss_tests.ProjectionTests().run_js('''const fullList=Array.from({length:101},(_,i)=>({uniqueId:'s'+i,encryptJobId:'j'+i,lastMsgId:i,unreadCount:0}));

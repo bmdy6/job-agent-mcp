@@ -6,6 +6,7 @@ from job_agent.platforms.greeting import prepare_greeting
 class LiepinAdapter:
     def __init__(self, browser, settings):
         self.browser, self.settings = browser, settings
+        self.salutation = None
         self.page = None
         self._greeting = None
         self._before = set()
@@ -30,6 +31,11 @@ class LiepinAdapter:
         return pages.applied(self.page.evaluate(pages.JOB_JS))
 
     def send_greeting(self, greeting):
+        if self.salutation is not None:
+            from job_agent.platforms.hr import HR_JS
+            from job_agent.platforms.salutation import prefix
+            greeting = prefix(greeting, self.page.evaluate(HR_JS['liepin']) or {}, self.salutation,
+                              max_length=min(800, getattr(self.settings, 'greeting_max_length', 800)))
         greeting = prepare_greeting('liepin', greeting,
             getattr(self.settings, 'greeting_newline_separator', '；'))
         limit = min(800, getattr(self.settings, 'greeting_max_length', 800))

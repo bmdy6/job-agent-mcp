@@ -67,7 +67,7 @@ class DeliveryEngine:
             busy_platforms=set()
             busy_attempts={}
             greetings = {p: prepare_greeting(p, s.greeting, s.greeting_newline_separator,
-                         paragraph_separator=s.greeting_paragraph_separator)
+                         paragraph_separator=s.greeting_paragraph_separator, greeting_mode=s.greeting_mode)
                          for p, s in cfg.platforms.items()}
             self.store.prepare_run(cfg.model_dump(),batch_token=batch_token,greetings=greetings)
             from job_agent.store.followup import batch_options
@@ -305,12 +305,14 @@ class DeliveryEngine:
                     self._record_outcome(job,Status.SKIPPED,Reason.FOLLOWUP_INELIGIBLE)
                     return
             greeting = (self.store.execution_greeting(job) if hasattr(self.store, 'execution_greeting')
-                                  else prepare_greeting(job.platform, cfg.greeting, cfg.greeting_newline_separator, paragraph_separator=cfg.greeting_paragraph_separator))
+                                  else prepare_greeting(job.platform, cfg.greeting, cfg.greeting_newline_separator, paragraph_separator=cfg.greeting_paragraph_separator, greeting_mode=cfg.greeting_mode))
             if self.settings.prepend_hr_name and cfg.greeting_mode == 'send_message' and greeting:
-                hr_name = getattr(job, 'hr_name', '') or (getattr(job, 'extra', None) or {}).get('hr_name', '')
-                if not hr_name and hasattr(self.store, 'identity'):
-                    hr_name = (self.store.identity(job) or {}).get('hr_name', '')
-                greeting = apply_hr_salutation(greeting, hr_name, max_length=cfg.greeting_max_length)
+                stored = self.store.identity(job) if hasattr(self.store, 'identity') else {}
+                extra = getattr(job, 'extra', None) or {}
+                hr_name = getattr(job, 'hr_name', '') or extra.get('hr_name') or (stored or {}).get('hr_name', '')
+                hr_title = getattr(job, 'hr_title', '') or extra.get('hr_title') or (stored or {}).get('hr_title', '')
+                greeting = apply_hr_salutation(greeting, hr_name, hr_title=hr_title,
+                    max_length=cfg.greeting_max_length, settings=getattr(adapter, 'salutation', None))
             # Commit BEFORE the first possible external effect. Crash cannot become a retry.
             self._record_outcome(job, Status.UNVERIFIED, Reason.INTERRUPTED, self.clock())
             effect = True
@@ -350,7 +352,14 @@ class DeliveryEngine:
                 self.store.pause_platform(job.platform)
             if effect:
                 code=getattr(exc,'code','')
-                if code in {'risk_control','login_required','task_space','space_unavailable','daily_limit'}:
+                if (code != Reason.APPLICATION_ATTACHMENT_UNKNOWN.value
+                        and spec_for(job.platform).supports_application_receipt
+                        and getattr(adapter,'application_receipt_at',None)
+                        and (code not in {'risk_control','login_required','task_space','space_unavailable','daily_limit'}
+                             or getattr(adapter,'chat_attempted',False))):
+                    self._record_outcome(job,Status.SENT,Reason.APPLICATION_CONFIRMED,
+                        error_detail=f'原站申请时间: {adapter.application_receipt_at}; 完整回执未确认')
+                elif code in {'risk_control','login_required','task_space','space_unavailable','daily_limit'}:
                     reason={'risk_control':Reason.RISK_CONTROL,'login_required':Reason.LOGIN_REQUIRED,
                             'task_space':Reason.TASK_SPACE,'space_unavailable':Reason.TASK_SPACE,
                             'daily_limit':Reason.DAILY_LIMIT}[code]
@@ -358,9 +367,6 @@ class DeliveryEngine:
                 elif code == Reason.APPLICATION_ATTACHMENT_UNKNOWN.value:
                     self._record_outcome(job,Status.SENT,Reason.APPLICATION_ATTACHMENT_UNKNOWN,
                         error_detail=str(exc)[:2000])
-                elif spec_for(job.platform).supports_application_receipt and getattr(adapter,'application_receipt_at',None):
-                    self._record_outcome(job,Status.SENT,Reason.APPLICATION_CONFIRMED,
-                        error_detail=f'原站申请时间: {adapter.application_receipt_at}; 完整回执未确认')
                 else:
                     self._record_outcome(job, Status.UNVERIFIED, Reason.EFFECT_ERROR, error_detail=str(exc)[:2000])
             elif getattr(exc, 'code', '') == 'daily_limit':

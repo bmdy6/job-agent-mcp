@@ -4,7 +4,7 @@ from time import time
 from job_agent.browser.base import Browser, Page, PageTimeout, BrowserError
 from job_agent.engine.models import Job
 from job_agent.platforms.zhilian import pages, receipt_reader
-from job_agent.platforms.zhilian.greeting import MAX_UTF16_UNITS, validate_greeting
+from job_agent.platforms.zhilian.greeting import MAX_UTF16_UNITS, CHAT_MAX_UTF16_UNITS, validate_greeting
 
 
 class ApplicationNotStarted(pages.PlatformStateError):
@@ -17,6 +17,8 @@ class ZhilianAdapter:
 
     def __init__(self, browser: Browser, settings):
         self.browser, self.settings = browser, settings
+        self.salutation = None
+        self.chat_attempted = False
         self.page: Page | None = None
         self.space = None
         self.job = None
@@ -38,6 +40,7 @@ class ZhilianAdapter:
             raise ValueError('岗位平台或 ID 与 URL 不一致')
         self.job, self.greeting, self.identity = job, None, None
         self.attempted, self.attachment_requested = False, False
+        self.chat_attempted = False
         self.attempted_at, self.application_receipt_at = None, None
         self.space = self.browser.space(task_space)
         self.page = self.space.new_page()
@@ -90,9 +93,15 @@ class ZhilianAdapter:
     def send_greeting(self, greeting: str) -> None:
         if self.attempted:
             raise pages.PlatformStateError('同一会话禁止重复提交')
-        validate_greeting(greeting, self._setting('greeting_max_length', MAX_UTF16_UNITS))
-        if self._setting('greeting_mode', self.greeting_mode) != self.greeting_mode:
-            raise ValueError('招呼方式与平台架构不一致')
+        mode = self._setting('greeting_mode', self.greeting_mode)
+        cap = CHAT_MAX_UTF16_UNITS if mode == 'send_message' else MAX_UTF16_UNITS
+        maximum = self._setting('greeting_max_length', cap)
+        if mode == 'send_message' and self.salutation is not None:
+            from job_agent.platforms.hr import HR_JS
+            from job_agent.platforms.salutation import prefix
+            greeting = prefix(greeting, self.page.evaluate(HR_JS[self.platform]) or {},
+                              self.salutation, max_length=maximum)
+        validate_greeting(greeting, maximum, mode=mode)
         if self._setting('attachment_name', ''):
             raise pages.PlatformStateError('附件流程尚待授权取证；不提交申请')
         if self.identity is None:
@@ -142,10 +151,13 @@ class ZhilianAdapter:
     def confirm_receipt(self) -> bool:
         if not self.attempted or self.greeting is None or self.attachment_requested:
             return False
-        self._guard()
+        if self._setting('greeting_mode', self.greeting_mode) == 'platform_default':
+            self._guard()
         evidence={**self.identity,'attempted_at':self.attempted_at,'greeting':self.greeting}
         try:
-            self.application_receipt_at=receipt_reader.read_application(self.space,evidence)
+            if (not self.application_receipt_at
+                    or self._setting('greeting_mode', self.greeting_mode) == 'platform_default'):
+                self.application_receipt_at=receipt_reader.read_application(self.space,evidence)
         except PageTimeout:
             receipt_reader.diagnostic('application_receipt_timeout')
             return False
@@ -153,11 +165,19 @@ class ZhilianAdapter:
             receipt_reader.diagnostic('application_receipt_unconfirmed')
             return False
         try:
+            if self._setting('greeting_mode', self.greeting_mode) == 'send_message' and not self.chat_attempted:
+                # Claim the chat step BEFORE any input. Confirmation retries only read.
+                self.chat_attempted = True
+                from job_agent.platforms.zhilian.message import send
+                send(self.space, evidence)
             from job_agent.observability import run_scope
             with run_scope('application_confirmed_greeting_receipt', platform=self.platform):
                 return receipt_reader.read_greeting(self.space,evidence)
-        except PageTimeout:
-            # Preserve the positive application evidence; full greeting remains unknown.
+        except (BrowserError, pages.PlatformStateError) as exc:
+            # Keep security signals for the engine's pause handling, and preserve
+            # application evidence even when the chat page/input/receipt fails.
+            if getattr(exc, 'code', '') in {'risk_control', 'login_required', 'task_space'}:
+                raise
             return False
 
     def close(self) -> None:

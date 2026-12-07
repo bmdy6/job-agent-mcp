@@ -8,7 +8,7 @@ from job_agent.config.cooldown import CooldownSettings
 from job_agent.config.rate import RatePolicy
 from job_agent.config.calendar import Weekday, DayLimit, DayHours
 from job_agent.platforms.greeting import utf16_length
-from job_agent.platforms.zhilian.greeting import MAX_UTF16_UNITS
+from job_agent.platforms.zhilian.greeting import MAX_UTF16_UNITS, CHAT_MAX_UTF16_UNITS
 
 
 class PlatformSettings(BaseModel):
@@ -119,9 +119,19 @@ class EngineSettings(BaseModel):
         for name in PLATFORMS:
             value = platforms.get(name, {})
             values = value.model_dump() if isinstance(value, PlatformSettings) else dict(value)
+            if name == 'zhilian' and 'greeting_mode' not in (value.model_fields_set if isinstance(value, PlatformSettings) else value):
+                values['greeting_mode'] = 'platform_default'
+                platforms[name] = values
             if not values.get('greeting') and values.get('greeting_mode', 'send_message') != 'none':
                 text = data.get('default_greeting', '')
                 cap = values.get('greeting_max_length', 0)
+                if not cap and not values.get('enabled'):
+                    # Unused platforms must not reject another platform's full copy.
+                    cap = {'boss': 1000, 'zhilian': CHAT_MAX_UTF16_UNITS
+                           if values.get('greeting_mode') == 'send_message' else MAX_UTF16_UNITS,
+                           'liepin': 800}.get(name, 0)
+                    if cap and utf16_length(text) > cap and not data.get('short_greeting'):
+                        continue
                 if data.get('short_greeting') and cap > 0 and utf16_length(text) > cap:
                     text = data['short_greeting']
                 if text:
@@ -143,6 +153,8 @@ class EngineSettings(BaseModel):
             raise ValueError('Task space name must not be blank')
         for name, cap in {'boss': 1000, 'zhilian': MAX_UTF16_UNITS, 'liepin': 800}.items():
             settings = self.platforms.get(name)
+            if name == 'zhilian' and settings and settings.greeting_mode == 'send_message':
+                cap = CHAT_MAX_UTF16_UNITS
             if settings and (utf16_length(settings.greeting) > cap
                              or settings.greeting_max_length > cap):
                 raise ValueError(f'{name} exceeds P0-verified limit {cap}')

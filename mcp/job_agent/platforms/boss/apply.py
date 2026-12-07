@@ -193,7 +193,8 @@ class BossAdapter:
         if self.salutation is not None:
             from job_agent.platforms.salutation import prefix
             identity = self.page.evaluate(pages.SALUTATION_JS) or ''
-            greeting = prefix(greeting, identity, self.salutation)
+            greeting = prefix(greeting, identity, self.salutation,
+                              max_length=min(1000, self._setting('greeting_max_length', 1000)))
         greeting = prepare_greeting(self.platform, greeting,
                                     self._setting('greeting_newline_separator', '；'))
         if self.attempted:

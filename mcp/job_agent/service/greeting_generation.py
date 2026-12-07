@@ -115,7 +115,7 @@ def _reason(exc):
 def _render(job, config, text):
     pcfg = config.engine.platforms[job['platform']]
     text = prepare_greeting(job['platform'], text, pcfg.greeting_newline_separator,
-                            paragraph_separator=pcfg.greeting_paragraph_separator)
+                            paragraph_separator=pcfg.greeting_paragraph_separator, greeting_mode=pcfg.greeting_mode)
     if utf16_length(text) > pcfg.greeting_max_length:
         raise ValueError('platform_limit')
     return text
@@ -152,7 +152,7 @@ def _plan_greeting(job, config, *, run_id=None, preview_only=False):
     pcfg = config.engine.platforms[job['platform']]
     settings = config.greetings.generate
     fixed = prepare_greeting(job['platform'], pcfg.greeting, pcfg.greeting_newline_separator,
-                             paragraph_separator=pcfg.greeting_paragraph_separator)
+                             paragraph_separator=pcfg.greeting_paragraph_separator, greeting_mode=pcfg.greeting_mode)
     if not settings.enabled:
         return fixed, {'source': 'fixed', 'reason': 'disabled'}
     if pcfg.greeting_mode != 'send_message' and not (preview_only and pcfg.greeting_mode == 'platform_default'):
