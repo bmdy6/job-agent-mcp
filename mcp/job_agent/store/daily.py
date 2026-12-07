@@ -100,7 +100,8 @@ class DailyQueue:
         eligible=[]
         for row in self.connection.execute('''SELECT j.*,q.status AS queue_status,q.reason_code,q.attempted_at,q.error_detail AS queue_error_detail
                 FROM jobs j LEFT JOIN delivery_queue q ON j.id=q.job_id
-                WHERE j.deleted_at IS NULL AND j.url<>'' '''):
+                WHERE j.deleted_at IS NULL AND j.url<>'' AND NOT EXISTS (
+                    SELECT 1 FROM source_history h WHERE h.job_id=j.id AND h.action='monitor_inbound_job') '''):
             j=dict(row); p=j['platform']; status=j['queue_status']
             if j['id'] in reconciled:
                 continue  # An audit outcome never authorizes another application.

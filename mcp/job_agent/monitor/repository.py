@@ -12,11 +12,19 @@ def ingest(store, platform, events, *, cursor=None):
     with store.transaction():
         all_jobs = jobs_by_id(store)
         eligible = {(j['platform'], str(j['platform_job_id'])): j for j in sent_jobs(store).values()}
-        seen = {(all_jobs[r['job_id']]['platform'], r['message_id'], r['direction']) for r in store.list_replies()}
+        seen = {(all_jobs[r['job_id']]['platform'], r['message_id']) for r in store.list_replies()}
+        # Resolve inbound identities before outbound history, regardless of API order.
+        for event in events:
+            identity = (event.platform, event.platform_job_id)
+            if (event.platform == platform and event.direction == 'incoming' and event.message_id
+                    and event.platform_job_id and event.extra.get('recruitment') is True
+                    and identity not in eligible and (event.platform, event.message_id) not in seen):
+                eligible[identity] = store.track_inbound_job(platform=platform,
+                    platform_job_id=event.platform_job_id, company=event.company, title=event.job_title)
         added = 0
         for event in events:
             direction = {'incoming':'inbound','outgoing':'outbound'}.get(event.direction)
-            key = (event.platform, event.message_id, direction)
+            key = (event.platform, event.message_id)
             job = eligible.get((event.platform, event.platform_job_id))
             if (event.platform != platform or direction is None or not event.message_id
                     or not job or key in seen):

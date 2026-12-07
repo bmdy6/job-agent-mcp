@@ -1,5 +1,7 @@
 """Recruitment API contracts from official notice bundle; populated fixtures synthetic."""
 import math
+import re
+from html import unescape
 from job_agent.platforms.base import ConversationSummary, ReplyEvent
 from . import pages, flow
 
@@ -61,17 +63,28 @@ def _extract_body(content):
             value=content.get(key)
             if isinstance(value,dict):
                 for field in ('text','content'):
-                    if isinstance(value.get(field),str):return value[field]
+                    if isinstance(value.get(field),str):
+                        value=re.sub(r'<(?:br\s*/?|/p|/div)>','\n',value[field],flags=re.I)
+                        return unescape(re.sub(r'<[^>]*>','',value)).strip()
         exam=content.get('examInviteMsg')
         if isinstance(exam,dict):return f"[笔试/测评邀请] {exam.get('title') or exam.get('text') or ''}".strip()
         if isinstance(content.get('resumeExchangeMsg'),dict):return '[请求交换简历]'
         if isinstance(content.get('resumeMsg'),dict):return '[简历消息]'
+        for key,label in (('resumeRequestMsg','[简历请求]'),('interviewInviteMsg','[面试卡片]'),
+                          ('interviewMsg','[面试卡片]'),('fileMsg','[文件]'),('videoMsg','[视频]'),
+                          ('audioMsg','[语音]'),('jobCardMsg','[职位卡片]')):
+            if isinstance(content.get(key),dict):return label
         link=content.get('linkMsg')
         if isinstance(link,dict):return link.get('title') or link.get('url') or '[链接消息]'
         if isinstance(content.get('imageMsg'),dict):return '[图片消息]'
         if isinstance(content.get('emojiMsg'),dict):return '[表情消息]'
         if isinstance(content.get('revokeMsg'),dict):return None
-        if isinstance(content.get('jobCardMsg'),dict):return None
+        if isinstance(content.get('systemMsg'),dict):return None
+        # The envelope's type key is safe to expose; never serialize payloads.
+        keys=[k for k,v in content.items() if v is not None]
+        if (len(keys)==1 and keys[0] not in {'textMsg','richTextMsg','linkMsg','msgWithOption'}
+                and re.fullmatch(r'[a-zA-Z][a-zA-Z0-9]{0,39}Msg',keys[0])):
+            return '[未知消息类型:'+keys[0]+']'
     raise pages.Unverified('牛客消息方向、时间或正文类型待核验')
 
 
@@ -106,5 +119,6 @@ def events(data,row,since=None):
         if since is not None and stamp/1000<=since:continue
         out.append(ReplyEvent('nowcoder',s.conversation_id+':'+mid,str(row['jobId']),
             '',row.get('jobName',''),'outgoing' if str(sender)==str(data['owner_id']) else 'incoming',
-            body,stamp/1000,'https://www.nowcoder.com/users/notice/jobAssistant?id='+s.conversation_id))
+            body,stamp/1000,'https://www.nowcoder.com/users/notice/jobAssistant?id='+s.conversation_id,
+            {'recruitment':True}))
     return out

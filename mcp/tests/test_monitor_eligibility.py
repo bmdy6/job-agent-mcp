@@ -171,9 +171,13 @@ class SourceLoopTests(unittest.TestCase):
                             result = Monitor(FakeBrowser({space.name: space}), [source], store, cfg).poll_once()
                             self.assertEqual(result['failed'], 0, result)
                             replies = store.list_replies()
-                            self.assertEqual(result['added'] > 0, eligible and cycle == 0)
-                            self.assertEqual(bool(replies), eligible)
-                            if eligible:
+                            # Verified HR chat is independently listenable, even
+                            # without a positive application receipt. Status-only
+                            # feeds and adapters without this evidence stay gated.
+                            listenable = eligible or platform in {'boss','zhilian','nowcoder'}
+                            self.assertEqual(result['added'] > 0, listenable and cycle == 0)
+                            self.assertEqual(bool(replies), listenable)
+                            if listenable:
                                 self.assertEqual(replies[0]['id_origin'], 'application_status' if platform == '51job' else 'platform')
                                 self.assertEqual(replies[0]['classification_source'], 'excluded' if platform == '51job' else 'rule')
                                 if platform != '51job':

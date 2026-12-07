@@ -37,7 +37,8 @@ class MonitorTests(unittest.TestCase):
         for patch in [{'conversation_id':'9'},{'data':{'messageList':[]}},{'data':{'messageList':[{'id':4,'sender':8,'createTime':1000000,'content':'x'}]}}]:
             cursor=Mock();cursor.select.return_value=True
             p=self.page(msg={**MSG,**patch})
-            with self.assertRaises(pages.Unverified):ReplySource().fetch(FakeSpace('t',pages=[p]),cursor=cursor)
+            with self.assertLogs('job_agent.platforms.nowcoder.replies',level='WARNING'):
+                self.assertEqual(ReplySource().fetch(FakeSpace('t',pages=[p]),cursor=cursor),[])
             cursor.acknowledge.assert_not_called();self.assertTrue(p.closed)
 
     def test_incomplete_or_duplicate_roster_fails_before_cursor(self):

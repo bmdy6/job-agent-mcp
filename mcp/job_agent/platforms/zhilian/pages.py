@@ -137,7 +137,10 @@ LIST_JS = '''() => { /* zhilian.list */
 MESSAGES_JS = '''() => { /* zhilian.messages */
  return {messages:[...document.querySelectorAll('.im-message')].map(e=>{
  const p=e.__vue__?.$props,m=p?.msg,s=p?.session;if(!m||!s)return null;
- return {msg:{idServer:m.idServer,fromMe:m.fromMe,flow:m.flow,time:m.time,type:m.type,
+ const c=m.content;
+ const interaction=c&&typeof c==='object'?(c.resumeRequest?'resumeRequest':c.interviewInvitation?'interview':null):null;
+ return {msg:{idServer:m.idServer,fromMe:m.fromMe,flow:m.flow,time:m.time,type:m.type,cardType:m.cardType,interaction_type:interaction,
+ system:m.isSystem===true||m.senderType==='system',
  body:typeof m.body==='string'?m.body:null,content:typeof m.content==='string'?m.content:null,sendState:m.sendState},
  session:{sessionId:s.sessionId,jobNumber:s.jobNumber,companyName:s.companyName,jobTitle:s.jobTitle}};
  }).filter(Boolean)};
@@ -177,18 +180,22 @@ def events(data, since=None):
             continue
         seen.add(key)
         direction = 'system'
-        if m.get('type') == 'text':
+        placeholder = {'resumeRequest':'[简历请求]', 'requestResume':'[简历请求]',
+                       'interview':'[面试卡片]', 'interviewInvite':'[面试卡片]',
+                       'image':'[图片]', 'file':'[文件]', 'audio':'[语音]', 'video':'[视频]'}.get(
+                           m.get('interaction_type') or (m.get('cardType') if m.get('type') == 'custom' else m.get('type')))
+        if not m.get('system') and (m.get('type') == 'text' or placeholder):
             if m.get('fromMe') is True and m.get('flow') == 'out':
                 direction = 'outgoing'
             elif m.get('fromMe') is False and m.get('flow') == 'in':
                 direction = 'incoming'
-        body = m.get('body') or m.get('content') or ''
+        body = placeholder or m.get('body') or m.get('content') or ''
         if not isinstance(body, str):
             body = ''
         from urllib.parse import urlencode
         result.append(ReplyEvent('zhilian', f'{sid}:{mid}', jid, s.get('companyName') or '',
                      s.get('jobTitle') or '', direction, body, stamp,
-                     CHAT_URL + '?' + urlencode({'sessionId': sid})))
+                     CHAT_URL + '?' + urlencode({'sessionId': sid}), {'recruitment':direction == 'incoming'}))
     return result
 
 
