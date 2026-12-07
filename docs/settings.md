@@ -230,3 +230,5 @@ job-agent settings set notify.draft_reply_categories '["question","resume_reques
 `notify.draft_reply=true` 时，HR 回复推到 TG 之前先匹配标准答案，再按消息改写为建议，附“建议回复（未发送）”和原聊天链接。状态变化记录不生成建议；不命中类别就保持原通知。模型失败、预算耗尽或输出校验失败时附标准答案原文。已起草的同一回复保存在 `jobs.sqlite3`，重复推送不重复调用模型。**回复永远不自动发给 HR**。
 
 `llm.draft_reply` 支持 `model_ref`、`daily_calls`、`daily_cost`、`currency`；共用 `llm.budget` 总预算及计费记录。未设置命名模型时沿用评分模型（旧配置显式设置 `notify.ai.model` 时兼容该模型与地址）；凭据与超时使用共享 scoring 设置。`prompts.draft_reply` 或 `$JOB_AGENT_HOME/prompts/draft_reply.md` 可覆盖提示词。不要在 settings 的 reason 或公开日志中填写薪资答案、HR 姓名、消息正文和聊天 URL。
+
+分层评分与定制真源、审批门禁及 CLI 说明见 [定制工作流](tailor.md)。

@@ -104,6 +104,9 @@ def poll_replies(store, config, *, wait_for_classification=False):
                 draft = drafts[draft_key]
                 if draft:
                     body += '\n\n建议回复（未发送）：\n' + draft['text']
+            if category == 'resume_request' and config.tailor.enabled:
+                from job_agent.service.tailor import review_summary
+                body += review_summary(store, config, job['id'])
             invitation = category == 'interview'
             label = ('📋 51job 状态：' + reply['message_id'].rsplit(':', 1)[-1]) if is_status else {
                 'interview': '🎯 面试邀约（待确认）', 'resume_request': '📄 HR 要简历',

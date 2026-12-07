@@ -21,6 +21,7 @@ SCHEMA = Settings.model_json_schema()
 
 def protected(name):
     return (name == 'key_source' or name.startswith('vault_')
+            or name in {'knowledge_profile_paths', 'output_dir'}
             or name.endswith(('_env', '_path', '_token', '_secret', '_key')))
 
 
@@ -172,7 +173,9 @@ def flattened(changes):
     result = {}
     def visit(path, value):
         parts = path_parts(path)
-        if any(protected(p) for p in parts):
+        if any(protected(p) for p in parts) and path not in {
+                'tailor.truth_sources.master_resume_path', 'tailor.truth_sources.knowledge_profile_paths',
+                'tailor.truth_sources.greeting_facts_path', 'tailor.output_dir'}:
             raise ValueError('Credential and path fields cannot be modified')
         if len(parts)==2 and parts[0]=='prompts' and value:
             from pathlib import Path
@@ -269,8 +272,9 @@ def prepared(changes):
         if lookup(override, parts, sentinel) is not sentinel:
             owner = 'config.override.yaml'
         texts[owner] = patch_value(texts[owner], parts, new)
-        diffs.append(dict(path=path, before=redacted({parts[-1]: old})[parts[-1]], after=new, file=owner))
-    return sources, texts, diffs
+        diffs.append(dict(path=path, before=redacted({parts[-1]: old})[parts[-1]], after=redacted({parts[-1]: new})[parts[-1]], file=owner))
+    expected = {path: lookup(after, path.split('.')) for path in changes}
+    return sources, texts, diffs, expected
 
 
 def settings_history():
@@ -279,7 +283,7 @@ def settings_history():
 
 
 def _commit_sources(home, targets, diffs, *, operation, actor, reason, source,
-                    rollback_of=None, target_modes=None):
+                    rollback_of=None, target_modes=None, expected_changes=None):
     from job_agent.service import settings_history as history
     # Parse every new YAML text before touching disk: other processes (monitor,
     # heartbeat, daily) may read the file between a write and its rollback.
@@ -302,7 +306,8 @@ def _commit_sources(home, targets, diffs, *, operation, actor, reason, source,
             else:
                 atomic_write(home/name, raw, (target_modes or modes)[name])
         actual = load_config().model_dump(mode='json')
-        if operation == 'set' and any(lookup(actual, d['path'].split('.')) != d['after'] for d in diffs):
+        if operation == 'set' and (expected_changes is None or any(
+                lookup(actual, path.split('.')) != value for path, value in expected_changes.items())):
             raise ValueError('Settings readback mismatch')
         history.append_event(home, dict(id=row['id'], status='applied'))
     except BaseException as error:
@@ -339,16 +344,17 @@ def update_settings(changes, confirm=False, *, actor=None, reason=None, source='
     metadata(actor, reason, source, 'set')
     changes = flattened(changes)
     if not confirm:
-        _, _, diffs = prepared(changes)
+        _, _, diffs, _ = prepared(changes)
         return dict(applied=False, changes=diffs, backups={})
     from job_agent.service.daily import run_lock
     home = job_agent_home()
     with run_lock(home):
-        _, texts, diffs = prepared(changes)
+        _, texts, diffs, expected = prepared(changes)
         if not diffs:
             return dict(applied=False, changes=[], backups={})
         targets = {name: texts[name].encode('utf-8') for name in {d['file'] for d in diffs}}
-        return _commit_sources(home, targets, diffs, operation='set', actor=actor, reason=reason, source=source)
+        return _commit_sources(home, targets, diffs, operation='set', actor=actor, reason=reason, source=source,
+                               expected_changes=expected)
 
 
 def _source_diff(name, old, new):

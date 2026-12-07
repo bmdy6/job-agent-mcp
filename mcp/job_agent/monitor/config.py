@@ -11,7 +11,7 @@ from job_agent.config.ops import OpsSettings
 # Draft facts, model settings and notification/alert settings are also consumed.
 MONITOR_SECTIONS = (
     'notify', 'browser', 'scoring', 'llm', 'profile', 'prompts', 'qa',
-    'greetings', 'observability', 'engine', 'ops', 'collect',
+    'greetings', 'observability', 'engine', 'ops', 'collect', 'tiering', 'tailor',
 )
 
 
@@ -37,9 +37,13 @@ def _select_monitor(data):
         platforms = engine['platforms']
         if not isinstance(platforms, dict):
             raise ValueError('engine.platforms must be a mapping')
+        tailoring = selected.get('tailor', {})
+        fields = ('rate', 'daily_limit', 'interval_seconds', 'expected_account_type')
+        if isinstance(tailoring, dict) and tailoring.get('enabled') is True:
+            fields += ('greeting_max_length',)
         engine['platforms'] = {
             name: _select(options, 'engine.platforms entry', PlatformSettings,
-                          ('rate', 'daily_limit', 'interval_seconds', 'expected_account_type'))
+                          fields)
             for name, options in platforms.items()
         }
     if engine:

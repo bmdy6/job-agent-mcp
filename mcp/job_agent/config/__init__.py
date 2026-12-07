@@ -19,6 +19,7 @@ from job_agent.config.engine import EngineSettings
 from job_agent.config.collect import CollectSettings
 from job_agent.config.daily import DailySettings
 from job_agent.config.scoring import ScoringSettings
+from job_agent.config.tiering import TieringSettings, TailorSettings
 from job_agent.platforms.greeting import AI_CLICHE_TERMS, JARGON_TERMS, CLOSING_LINES, HOOK_PREFIXES, HOOK_SUFFIXES
 
 from job_agent.platforms.spec import ToolPlatform as Platform
@@ -174,6 +175,8 @@ class ObservabilitySettings(ConfigModel):
 
 
 class Settings(ConfigModel):
+    tiering: TieringSettings = Field(default_factory=TieringSettings)
+    tailor: TailorSettings = Field(default_factory=TailorSettings)
     ops: OpsSettings = Field(default_factory=OpsSettings)
     dashboard: DashboardSettings = Field(default_factory=DashboardSettings)
     qa: QASettings = Field(default_factory=QASettings)

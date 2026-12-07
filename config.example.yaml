@@ -91,3 +91,26 @@ greetings:
 # Notifications default off; see docs/settings.md for advanced canonical fields.
 # Built-in pacing: 45–120s, 20/hour; nowcoder/maimai: 120–240s, 2/hour.
 # Layer 3 example: config.override.yaml containing filters: {cities: [上海]}.
+
+# Tiering is deterministic and opt-in; a full salary band outside the sweet spot
+# always remains A. S jobs are held out of ordinary delivery even if tailor is off.
+tiering:
+  enabled: false
+  s_tier_min_score: 80.0
+  city_bonuses: {} # e.g. {苏州: 25.0, 上海: 10.0}
+  salary_sweet_spot: {min_k: 8.0, max_k: 15.0, bonus: 20.0}
+  foreign_companies: [] # configured company-name/attribute keywords, not guesses
+  foreign_company_bonus: 25.0
+  weekend_bonus: 10.0
+  hr_activity_bonuses: {} # e.g. {刚刚活跃: 15.0, 今日活跃: 8.0}; now/today also accepted
+
+tailor:
+  enabled: false # model generation uses the existing llm.draft_reply route/budget
+  truth_sources:
+    master_resume_path: "" # required explicit UTF-8 Markdown/text file
+    knowledge_profile_paths: [] # explicit Markdown/text/YAML documents only
+    greeting_facts_path: "" # optional YAML facts or Markdown/text
+  max_revisions: 2 # initial attempt plus at most two critic-driven rewrites
+  require_human_approval: true # false still cannot bypass the S-job approval gate
+  trigger_on_resume_request: true
+  output_dir: $JOB_AGENT_HOME/tailored
