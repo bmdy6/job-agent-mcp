@@ -47,7 +47,8 @@ class Monitor:
         if migrated:
             receipts[key] = list(state['notified'])
         state['notified'] = receipts.setdefault(key, [])
-        state['last_failure'] = dict(stage=stage, reason_code=state['reason_code'], at=state['last_failure_at'])
+        state['last_failure'] = dict(stage=stage, reason_code=state['reason_code'], at=state['last_failure_at'],
+                                     error_message=state.get('error_message', ''))
         self._save()
         if not self.config.notify.enabled:
             return
@@ -95,9 +96,10 @@ class Monitor:
         self.paused.discard(platform)
         self.login_retry_at.pop(platform, None)
         state = self.state.setdefault(platform, {})
-        state.setdefault('stage', 'fetch' if state.get('count') else 'complete')
         state.setdefault('kind', 'fetch')
-        state.setdefault('reason_code', state['kind'] if state.get('count') else 'ok')
+        if isinstance(state.get('last_failure'), dict) and state.get('error_message'):
+            state['last_failure'].setdefault('error_message', state['error_message'])
+        state.update(stage='complete', reason_code='ok', error_message='')
         pending = state.setdefault('recovery_pending', [])
         rearm_account_actions(self.store, platform, SESSION_REASONS, space=self.settings.task_space_name)
         if state.get('count', 0):

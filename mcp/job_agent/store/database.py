@@ -418,13 +418,31 @@ class Store(RuntimeState, Notifications):
                 (job_id,) if job_id is not None else ())]
 
     def list_monitor_jobs(self):
-        """Jobs with a positive application or an unresolved possible effect.
+        """Applications, unresolved effects, and explicitly tracked inbound chats.
 
         This view never updates queue, delivery receipts, counters or pauses.
         """
         from job_agent.store.monitoring import eligible_job_ids
         eligible = eligible_job_ids(self.list_deliveries())
+        eligible.update(r[0] for r in self.connection.execute(
+            "SELECT job_id FROM source_history WHERE action='monitor_inbound_job'"))
         return [j for j in self.list_jobs(include_deleted=True) if j['id'] in eligible]
+
+    def track_inbound_job(self, *, platform, platform_job_id, company='', title=''):
+        """Bind a verified recruitment chat without inventing an application.
+
+        New placeholders have no application URL. The durable source marker also
+        excludes them from daily sending if collection later supplies a URL.
+        Caller groups this with replies and cursor acknowledgements.
+        """
+        row = self.connection.execute('SELECT id FROM jobs WHERE platform=? AND platform_job_id=?',
+                                      (platform, platform_job_id)).fetchone()
+        job_id = row[0] if row else self.upsert_job(platform=platform, platform_job_id=platform_job_id,
+                                                   company=company, title=title)
+        self.connection.execute('''INSERT OR IGNORE INTO source_history
+            (source_key,job_id,action,detail,occurred_at) VALUES(?,?,'monitor_inbound_job','',?)''',
+            ('monitor:inbound:'+str(job_id), job_id, now()))
+        return self.get_job(job_id)
 
     def add_reply(self, job_id, *, message_id, direction, body, occurred_at=None,
                   is_excerpt=False, id_origin='platform', source_key=None, chat_url=''):

@@ -143,6 +143,7 @@ MESSAGES_JS = '''() => { /* boss.messages */
  id:e.getAttribute('data-mid'),job_id:s?.encryptJobId,boss_id:s?.encryptBossId,company:s?.brandName,job_title:s?.jobName||document.querySelector('.position-name')?.innerText.trim()||s?.title,
  direction:e.classList.contains('item-myself')?'outgoing':e.classList.contains('item-friend')?'incoming':'system',
  body:e.querySelector('.text-content')?.textContent||'',message_type:e.__vue__?.$props?.message?.messageType,
+ card_title:e.querySelector('.message-card-top-title')?.textContent||'',
  system_text:e.classList.contains('item-system')?(e.querySelector('.hyper-link')?.textContent||e.__vue__?.$props?.message?.text||''):'',card:!!e.querySelector('.message-card-wrap'),
  receipt:e.querySelector('.message-status')?.textContent?.trim(),
  time:e.__vue__?.$props?.message?.time ?? (String(s?.lastMsgId)===e.getAttribute('data-mid')?s?.lastTS:null),
@@ -275,6 +276,8 @@ def events(data, since=None):
             continue
         seen.add(key)
         direction = r.get('direction', 'system')
+        if r.get('message_type') in {'system','advert','advertisement','promotion'}:
+            direction = 'system'
         body = r.get('body') or ''
         # Positive platform receipt, not a request or an attachment preview.
         system_text = r.get('system_text') or ''
@@ -288,11 +291,24 @@ def events(data, since=None):
                     'sticker':'[已发送表情]', 'image':'[已发送图片]',
                     'file':'[已发送文件]', 'dialog':'[已发送交换请求]'}.get(
                         r.get('message_type'), '[已发送非文字消息]')
+        elif direction == 'incoming' and (r.get('card') or not body):
+            placeholder = {'resumeRequest':'[简历请求]', 'requestResume':'[简历请求]',
+                           'interview':'[面试卡片]', 'interviewInvite':'[面试卡片]',
+                           'image':'[图片]', 'sticker':'[表情]', 'file':'[文件]'}.get(r.get('message_type'))
+            title = (r.get('card_title') or '').strip()
+            if not placeholder and re.fullmatch(r'(?:对方|Boss|BOSS)?(?:请求|希望您发送|邀请您发送)(?:附件)?简历', title):
+                placeholder = '[简历请求]'
+            if not placeholder and title in {'面试邀请','面试邀约','邀请面试'}:
+                placeholder = '[面试卡片]'
+            if placeholder:
+                body = placeholder
+            else:
+                direction = 'system'
         elif r.get('card') or not body:
             direction = 'system'
         result.append(ReplyEvent('boss', f"{r.get('conversation_id') or jid}:{mid}", jid,
                      r.get('company') or '', r.get('job_title') or '', direction,
-                     body, stamp, chat_link(r.get('boss_id'))))
+                     body, stamp, chat_link(r.get('boss_id')), {'recruitment':direction == 'incoming'}))
     return result
 
 

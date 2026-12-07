@@ -1,5 +1,8 @@
 """Read-only Web Chat projections; auth parameters never leave page JavaScript."""
 import math
+import hashlib
+import json
+import re
 from job_agent.platforms.base import ConversationSummary, ReplyEvent
 from . import pages
 
@@ -91,12 +94,11 @@ def events(data,row,since=None):
     if not s or not isinstance(items,list):raise pages.Unverified('脉脉对话结构不可读')
     ids=set()
     for d in items:
-        if (not isinstance(d,dict) or not identifier(d.get('id')) or str(d.get('mid'))!=s.conversation_id
+        if (not isinstance(d,dict) or (d.get('id') is not None and not identifier(d['id'])) or str(d.get('mid'))!=s.conversation_id
             or not timestamp(d.get('crtimestamp')) or type(d.get('is_me')) not in (int,bool)
             or d['is_me'] not in (0,1) or type(d.get('type')) is not int or not isinstance(d.get('text'),str)):
             raise pages.Unverified('脉脉消息身份、方向、时间或正文不可读')
-        if str(d['id']) in ids:raise pages.Unverified('脉脉消息 ID 重复')
-        ids.add(str(d['id']))
+        if d.get('id') is not None:ids.add(str(d['id']))
     if s.last_message_id not in ids:raise pages.Unverified('脉脉最新消息尚未读到，保留游标')
     center=next((d['common_card']['center'] for d in items if isinstance(d.get('common_card'),dict)
                  and isinstance(d['common_card'].get('center'),dict)),{})
@@ -116,10 +118,13 @@ def events(data,row,since=None):
             body=f"[职位邀请] {title} {salary} · {company}".strip()
         if not body.strip() or body.strip()=='超过30天未沟通，消息记录将清除':continue
         direction='outgoing' if d['is_me'] else 'incoming'
-        key=(direction,body)
-        if key in seen:continue
-        seen.add(key)
+        mid=str(d['id']) if d.get('id') is not None else 'fingerprint:'+hashlib.sha256(
+            json.dumps([s.conversation_id,stamp,direction,d['type'],body],ensure_ascii=False).encode()).hexdigest()
+        if mid in seen:continue
+        seen.add(mid)
         if since is not None and stamp<=since:continue
-        out.append(ReplyEvent('maimai',f"{s.conversation_id}:{d['id']}",f'maimai-chat:{s.conversation_id}',
-                              company,job_title,direction,body,stamp,'https://maimai.cn/chat'))
+        recruitment=bool(center or re.search(r'hr|招聘|猎头|人力资源|recruit|talent',row['u2'].get('position',''),re.I))
+        out.append(ReplyEvent('maimai',f"{s.conversation_id}:{mid}",f'maimai-chat:{s.conversation_id}',
+                              company,job_title,direction,body,stamp,'https://maimai.cn/chat',
+                              {'recruitment':recruitment}))
     return out

@@ -1,9 +1,24 @@
 """Roster first; read only changed conversations, never mount jobAssistant."""
 from contextlib import closing
+import logging
 from job_agent.browser.base import BrowserError, PageTimeout
 from . import pages, messages
 
 ROSTER_JS=messages.roster_js()
+log=logging.getLogger(__name__)
+
+
+def parse_failed(data):
+    # Fixed allowlist only: no exception text, IDs, arbitrary keys or message body.
+    keys=set()
+    items=data.get('data',{}).get('messageList',[]) if isinstance(data,dict) and isinstance(data.get('data'),dict) else []
+    if isinstance(items,list):
+        for item in items:
+            content=item.get('content') if isinstance(item,dict) else None
+            if isinstance(content,dict):
+                keys.update(k for k in ('textMsg','richTextMsg','msgWithOption','resumeMsg','imageMsg',
+                    'interviewInviteMsg','jobCardMsg','systemMsg') if content.get(k) is not None)
+    log.warning('platform=nowcoder reason_code=conversation_parse_failed type_keys=%s', ','.join(sorted(keys)) or 'unknown')
 
 class NowcoderReplySource:
     platform='nowcoder'
@@ -30,7 +45,13 @@ class NowcoderReplySource:
                     raise pages.Unverified('牛客会话分页变化；保留游标')
                 rows.extend(data['datas'])
             if len(rows)!=first['totalCount']:raise pages.Unverified('牛客会话列表不完整')
-            summaries=[messages.summary(row) for row in rows]
+            summaries=[]
+            for row in rows:
+                try:summary=messages.summary(row)
+                except Exception:
+                    parse_failed(None)
+                    summary=None
+                summaries.append(summary)
             ids=[s.conversation_id for s in summaries if s]
             if len(ids)!=len(set(ids)):raise pages.Unverified('牛客会话重复')
             result=[]
@@ -39,7 +60,15 @@ class NowcoderReplySource:
                 # A cursor is required: never open every session on an untracked poll.
                 if cursor is None:raise pages.Unverified('牛客非空会话监听需要持久化游标')
                 if not cursor.select(summary):continue
-                result.extend(messages.events(page.evaluate(messages.messages_js(summary.conversation_id)),row,since))
+                data=page.evaluate(messages.messages_js(summary.conversation_id))
+                # Auth/risk/API-wide failures still stop the platform. Only local
+                # conversation parsing is isolated, with its cursor left unchanged.
+                messages.flow.read_api(data)
+                try:events=messages.events(data,row,since)
+                except Exception:
+                    parse_failed(data)
+                    continue
+                result.extend(events)
                 cursor.acknowledge(summary)
             return result
 

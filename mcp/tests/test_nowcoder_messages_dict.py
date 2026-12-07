@@ -45,8 +45,8 @@ class DictMessageTests(unittest.TestCase):
             with self.subTest(content=content):
                 self.assertEqual(self.events(content)[0].body, expected)
 
-    def test_revoked_and_job_card_are_skipped(self):
-        for content in ({'revokeMsg': {}}, {'jobCardMsg': {}}):
+    def test_revoked_and_system_messages_are_skipped(self):
+        for content in ({'revokeMsg': {}}, {'systemMsg': {}}):
             with self.subTest(content=content):
                 self.assertEqual(self.events(content), [])
 
