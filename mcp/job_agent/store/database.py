@@ -331,6 +331,50 @@ class Store(RuntimeState, Notifications):
         return {r['conversation_id']: dict(r) for r in self.connection.execute(
             'SELECT * FROM monitor_conversations WHERE platform=?', (platform,))}
 
+    def monitor_missing_conversations(self, platform, hours, *, unread_only=False, at=None):
+        """Bounded recovery candidates, using the adapter's stored message identity.
+
+        Zhilian's summary hashes need an ingestion proof referencing a real reply.
+        Historical summaries without proof are conservatively fetched once.
+        """
+        import time
+        at = time.time() if at is None else at
+        return {r['conversation_id']: dict(r) for r in self.connection.execute('''
+            SELECT c.* FROM monitor_conversations c
+            WHERE c.platform=? AND c.last_time>=? AND c.last_time<=?
+              AND c.last_message_id NOT IN ('', '0') AND (?=0 OR c.unread_count>0)
+              AND NOT EXISTS (SELECT 1 FROM replies r WHERE r.platform=c.platform
+                AND r.message_id IN (c.last_message_id,
+                    CASE WHEN c.platform IN ('boss','maimai','nowcoder','zhilian')
+                    THEN c.conversation_id || ':' || c.last_message_id ELSE c.last_message_id END))
+              AND NOT EXISTS (SELECT 1 FROM source_history h JOIN replies r
+                ON r.id=json_extract(CASE WHEN json_valid(h.detail) THEN h.detail ELSE '{}' END,'$.reply_id')
+                WHERE c.platform='zhilian' AND r.platform=c.platform AND r.job_id=h.job_id
+                  AND h.action='monitor_summary_ingested'
+                  AND h.source_key='monitor:summary:' || c.platform || ':' || c.conversation_id || ':' || c.last_message_id)
+            ''', (platform, at-hours*3600, at, int(unread_only)))}
+
+    def bind_monitor_summary(self, platform, summary, message_id):
+        """Record a fingerprint-to-reply proof in the same ingestion transaction."""
+        import json
+        reply = self.connection.execute('SELECT id,job_id FROM replies WHERE platform=? AND message_id=?',
+                                        (platform, message_id)).fetchone()
+        if reply:
+            self.connection.execute('''INSERT OR REPLACE INTO source_history
+                (source_key,job_id,action,detail,occurred_at) VALUES(?,?,'monitor_summary_ingested',?,?)''',
+                ('monitor:summary:'+platform+':'+summary.conversation_id+':'+summary.last_message_id,
+                 reply['job_id'], json.dumps({'reply_id':reply['id']}), now()))
+
+    def reset_missing_monitor_conversations(self, platform, hours, *, at):
+        """Caller owns the poll/platform locks and a write transaction."""
+        missing = self.monitor_missing_conversations(platform, hours, at=at)
+        self.connection.executemany('DELETE FROM monitor_conversations WHERE platform=? AND conversation_id=?',
+                                   [(platform, cid) for cid in missing])
+        if missing:
+            self.connection.execute('UPDATE monitor_baselines SET cutoff=MIN(cutoff,?) WHERE platform=?',
+                                    (at-hours*3600, platform))
+        return len(missing)
+
     def save_monitor_conversations(self, platform, cutoff, summaries):
         # Caller groups these acknowledgements with reply ingestion in transaction().
         self.connection.execute('INSERT OR IGNORE INTO monitor_baselines VALUES(?,?)', (platform, cutoff))

@@ -13,7 +13,7 @@ import stat
 import uuid
 
 KEEP = 50
-FILES = {'config.yaml', 'daily.yaml'}
+FILES = {'config.yaml', 'config.override.yaml', 'daily.yaml'}
 ID = re.compile(r'^\d{8}T\d{6}-\d{6}Z-[a-f0-9]{8}-[A-Za-z0-9_.-]{1,80}$')
 
 
