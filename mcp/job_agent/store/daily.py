@@ -2,7 +2,8 @@
 import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from job_agent.engine.cooldown import duplicate, CooldownSettings
+from job_agent.engine.cooldown import (duplicate, company_duplicate, same_company, normalize,
+                                      CONFIRMED_APPLICATION_REASONS, CooldownSettings)
 from job_agent.config.calendar import effective_limit
 from job_agent.domain.eligibility import eligibility_reasons, parse_monthly_salary_lower_k
 
@@ -52,22 +53,44 @@ class DailyQueue:
                                       (job.platform,job.job_id)).fetchone()
         return dict(row) if row else {}
 
-    def duplicate_for(self, job, settings=None, clock=None):
+    def _cooldown_history(self, settings, at):
+        # Frozen identities survive collection edits. Legacy confirmed applications
+        # may lack an identity row or queue snapshot: fall back to their saved job.
+        return self.connection.execute('''SELECT
+            d.job_id, COALESCE(i.platform,j.platform) AS platform,
+            COALESCE(i.company,j.company) AS company, COALESCE(i.title,j.title) AS title,
+            COALESCE(i.hr_name,j.hr_name) AS hr_name, COALESCE(i.hr_id,j.hr_id) AS hr_id,
+            COALESCE(i.attempted_at,CAST(strftime('%s',d.created_at) AS REAL)) AS attempted_at
+            FROM deliveries d JOIN jobs j ON j.id=d.job_id
+            LEFT JOIN delivery_identities i ON i.delivery_id=d.id
+            WHERE (d.status='sent' OR d.reason_code IN (?,?))
+            AND COALESCE(i.attempted_at,CAST(strftime('%s',d.created_at) AS REAL))>?''',
+            (*CONFIRMED_APPLICATION_REASONS, at-max(settings.days,settings.company_days)*86400))
+
+    def duplicate_for(self, job, settings=None, clock=None, *, company_only=False):
         settings = settings or CooldownSettings.model_validate((self._run_config or {}).get('cooldown', {}))
         at = time.time() if clock is None else clock
         target = self.identity(job)
-        for row in self.connection.execute('SELECT * FROM delivery_identities WHERE attempted_at>?', (at-settings.days*86400,)):
-            if duplicate(target,dict(row),settings,at):
+        matches = company_duplicate if company_only else duplicate
+        for row in self._cooldown_history(settings, at):
+            if matches(target,dict(row),settings,at):
                 return True
         # A terminal uncertain queue entry is never retried and conservatively reserves its identity.
         for row in self.connection.execute("""SELECT j.*,COALESCE(q.attempted_at,?) AS attempted_at FROM jobs j
             JOIN delivery_queue q ON j.id=q.job_id WHERE q.status='unverified'""", (at,)):
-            if duplicate(target,dict(row),settings,at):
+            if matches(target,dict(row),settings,at):
                 return True
         for event in self.uncertain_events():
             prior=self.get_job(event['job_id'])
-            if prior and duplicate(target,{**prior,'attempted_at':event['attempted_at'] or at},settings,at):
+            if prior and matches(target,{**prior,'attempted_at':event['attempted_at'] or at},settings,at):
                 return True
+        if settings.block_replied_company_days > 0:
+            for row in self.connection.execute('''SELECT DISTINCT j.company FROM replies r
+                JOIN jobs j ON j.id=r.job_id WHERE r.direction IN ('inbound','outbound')
+                AND TRIM(r.body)<>'' AND CAST(strftime('%s',r.occurred_at) AS REAL)>?''',
+                (at-settings.block_replied_company_days*86400,)):
+                if same_company(target,dict(row),settings):
+                    return True
         return False
 
     def daily_candidates(self, settings, *, cutoff, clock=None, max_per_platform=None, blocked=(),
@@ -89,9 +112,7 @@ class DailyQueue:
             if datetime.fromisoformat(r['created_at'].replace('Z','+00:00')).astimezone(ZoneInfo(settings.timezone)).date()==day}
         uncertain={r['job_id'] for r in self.uncertain_events()}
         reconciled={r[0] for r in self.connection.execute("SELECT DISTINCT job_id FROM deliveries WHERE kind='reconcile'")}
-        recent_sent={r[0] for r in self.connection.execute("""SELECT DISTINCT d.job_id
-            FROM delivery_identities i JOIN deliveries d ON d.id=i.delivery_id
-            WHERE d.status='sent' AND i.attempted_at>?""",(at-settings.cooldown.days*86400,))}
+        recent_applications={r['job_id'] for r in self._cooldown_history(settings.cooldown, at)}
         def exclude(platform, reason):
             if planning_exclusions is not None:
                 counts=planning_exclusions.setdefault(platform,{})
@@ -154,13 +175,15 @@ class DailyQueue:
                 exclude(p,'freshness_retry_exhausted')
                 continue
             job=Job(p,j['platform_job_id'],j['url'])
-            # Frozen send history is authoritative even when a legacy queue snapshot
-            # still says pending. If another job has no HR metadata, leave it for
-            # the existing read-only HR enrichment and final locked cooldown check.
-            known_identity=(status in {'sent','skipped'} or j['id'] in recent_sent
+            # Company scope does not require HR enrichment. The legacy role/HR
+            # policy still defers unknown recruiter identities to the final check.
+            known_identity=(status in {'sent','skipped'} or j['id'] in recent_applications
                             or bool(j['hr_name'] or j['hr_id']))
             if known_identity and self.duplicate_for(job,settings.cooldown,at):
                 exclude(p,'known_cooldown')
+                continue
+            if not known_identity and self.duplicate_for(job,settings.cooldown,at,company_only=True):
+                exclude(p,'company_cooldown')
                 continue
             eligible.append(j)
         old=[j for j in eligible if j['id']<=cutoff]
@@ -176,13 +199,23 @@ class DailyQueue:
             from collections import Counter
             candidate_counts.update(Counter(j["platform"] for j in old+new))
         chosen=[]
+        chosen_companies=set()
+        company_key=lambda j: normalize(j['company'],settings.cooldown.company_patterns)
         for group in (rank_jobs(old,settings,native),rank_jobs(new,settings,native)):
             for j in group:
                 if j['platform'] not in blocked and (remaining[j['platform']] is None or remaining[j['platform']]>0):
+                    company=company_key(j) if settings.cooldown.company_days>0 else ''
+                    if company and company in chosen_companies:
+                        exclude(j['platform'],'company_cooldown')
+                        continue
                     chosen.append(j)
+                    if company:
+                        chosen_companies.add(company)
                     if remaining[j['platform']] is not None:
                         remaining[j['platform']]-=1
             if any(j not in chosen and j['platform'] not in blocked
+                   and (settings.cooldown.company_days==0 or not company_key(j)
+                        or company_key(j) not in chosen_companies)
                    and (remaining[j['platform']] is None or remaining[j['platform']]>0) for j in old):
                 break
         return chosen

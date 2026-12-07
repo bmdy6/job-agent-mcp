@@ -178,8 +178,10 @@ class SQLiteDeliveryStore(DailyQueue, Store):
         with self.transaction():
             # Parallel daily execution never replays a known application, even
             # when an older daily identity cooldown has expired or the queue is absent.
-            if self.connection.execute("SELECT 1 FROM deliveries WHERE job_id=? AND status='sent' LIMIT 1",
-                                       (self.identity(job)['id'],)).fetchone():
+            from job_agent.engine.cooldown import CONFIRMED_APPLICATION_REASONS
+            if self.connection.execute("""SELECT 1 FROM deliveries WHERE job_id=?
+                    AND (status='sent' OR reason_code IN (?,?)) LIMIT 1""",
+                    (self.identity(job)['id'], *CONFIRMED_APPLICATION_REASONS)).fetchone():
                 self.update(job, Status.SKIPPED, Reason.ALREADY_APPLIED)
                 return False
             if self.duplicate_for(job, settings, attempted_at):

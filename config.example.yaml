@@ -52,6 +52,10 @@ delivery:
 engine:
   dry_run: true
   live_send_enabled: false
+  cooldown:
+    days: 30 # legacy same-company/same-role/recruiter rule
+    company_days: 30 # cross-role/platform company cooldown; 0 disables this rule
+    block_replied_company_days: 30 # real inbound/outbound chats; 0 disables this rule
   platforms: # preserve the reference template's platform greeting modes
     zhilian: {greeting_mode: platform_default}
     51job: {greeting_mode: none}
