@@ -18,6 +18,19 @@ A string value is passed as a JSON string, for example `mode '"practice"'`. List
 
 Before a write, fields, types, ranges, and related constraints are checked against the existing model. Credential fields and path fields cannot be rewritten through set. After confirmation it holds the lock shared with daily and refuses a change that runs at the same time as the daily task. Existing YAML comments, newlines, and content that is not the target are preserved. After the write, the model is reloaded and checked. It does not restart services, change launchd, or start delivery.
 
+## Company application cooldown
+
+`engine.cooldown.company_days` defaults to 30. A normalized company can receive one application in the window across roles, recruiters and platforms. `engine.cooldown.block_replied_company_days` defaults to 30 and blocks new applications when that company has recent nonempty inbound or outbound chat messages. System messages do not count. Each accepts an integer from 0 to 3650; 0 disables that rule independently.
+
+The existing `engine.cooldown.days` rule (default 30, range 1–3650) still checks company, role and recruiter identity. Disabling company cooldown does not disable this legacy rule. History includes `sent`, `application_confirmed_greeting_unknown` and `application_confirmed_attachment_unknown`; existing uncertain-effect protections remain. Planning and the atomic SQLite reservation before submission both check cooldown. Authorized followups on the original job retain their separate eligibility rules.
+
+```sh
+job-agent settings set engine.cooldown.company_days 30 engine.cooldown.block_replied_company_days 30 --reason 'Set company cooldown'
+# Review the preview, then add --confirm to save. This does not start delivery.
+```
+
+`engine.cooldown.company_patterns` replaces the company normalization regex list. Defaults remove parenthetical notes, legal suffixes and common technology industry suffixes, matching “示例软件技术有限公司” with “示例”. Empty normalized names never match other companies.
+
 ## History and rollback
 
 Old versions live in `$JOB_AGENT_HOME/config-history/` (the default home is `~/.job-agent`). The file name contains the UTC time, a random suffix, the first changed field, and the source file name. When one change touches several fields, the full field list is in `changes.jsonl`. The directory mode is 0700. Snapshot and log mode is 0600. A snapshot saves the original bytes, including whether the original file existed, its mode, and the SHA-256 metadata. Snapshots contain private configuration. They should not be committed or uploaded.

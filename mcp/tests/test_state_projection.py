@@ -60,6 +60,10 @@ for name,data in {'monitor-state.json':diag,'monitor-runtime.json':dict(state='r
                 # explicitly retains platform_default; ignore the old parser's
                 # generic send_message value when comparing configuration.
                 projection['status']['job_agent']['engine']['platforms']['zhilian'].pop('greeting_mode', None)
+                # This seed also leaves company normalization at its implicit
+                # default. Expanded legal/industry suffixes are an intentional
+                # policy change; compare both projections with today's defaults.
+                projection['status']['job_agent']['engine']['cooldown'].pop('company_patterns', None)
                 projection['status']['job_agent'] = Settings.model_validate(projection['status']['job_agent']).model_dump(mode='json')
             # Accounting fields were added and the default monitor label was
             # neutralized. Compare unchanged business projections exactly.

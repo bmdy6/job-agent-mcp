@@ -103,7 +103,7 @@ engine:
         with tempfile.TemporaryDirectory() as tmp, SQLiteDeliveryStore(Path(tmp)/'jobs.sqlite3') as store:
             for i, (title, salary, jd, *_) in enumerate(NEGATIVE + POSITIVE):
                 store.upsert_job(platform='boss', platform_job_id=str(i), url=f'https://example.test/{i}',
-                                 title=title, salary=salary, jd=jd, company='甲', city='苏州')
+                                 title=title, salary=salary, jd=jd, company=f'甲{i}', city='苏州')
             store.upsert_job(platform='boss', platform_job_id='blocked', url='https://example.test/blocked',
                              title=POSITIVE[0][0], salary='10k', company='Blocked Ltd')
             selected = store.daily_candidates(settings, cutoff=100, clock=1800000000)

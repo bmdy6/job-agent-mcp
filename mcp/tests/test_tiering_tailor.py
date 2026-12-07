@@ -153,10 +153,10 @@ class IntegrationTests(TailorFixture):
         self.cfg.tiering = TieringSettings(enabled=True, city_bonuses={'苏州': 25}, hr_activity_bonuses={'刚刚活跃': 20})
         self.cfg.engine = Settings(engine={'platforms': {'boss': {'enabled': True, 'greeting_max_length': 200, 'daily_limit': 2}}}).engine
         with SQLiteDeliveryStore(self.home/'jobs.sqlite3', dry_run=False) as store:
-            common = dict(platform='boss', company='Example', title='AI', city='苏州', jd='双休', url='https://example.test/job')
-            s = store.upsert_job(platform_job_id='s', salary='8-15K', legacy_score=60, **common)
-            low = store.upsert_job(platform_job_id='low', salary='30-50K', legacy_score=40, hr_activity='unknown', **common)
-            active = store.upsert_job(platform_job_id='active', salary='30-50K', legacy_score=35, hr_activity='now', **common)
+            common = dict(platform='boss', title='AI', city='苏州', jd='双休', url='https://example.test/job')
+            s = store.upsert_job(platform_job_id='s', company='Example S', salary='8-15K', legacy_score=60, **common)
+            low = store.upsert_job(platform_job_id='low', company='Example Low', salary='30-50K', legacy_score=40, hr_activity='unknown', **common)
+            active = store.upsert_job(platform_job_id='active', company='Example Active', salary='30-50K', legacy_score=35, hr_activity='now', **common)
             diverted = []
             chosen = store.daily_candidates(self.cfg.engine, cutoff=999, tiering=self.cfg.tiering, tailor_candidates=diverted)
             self.assertEqual([j['id'] for j in chosen], [active, low])

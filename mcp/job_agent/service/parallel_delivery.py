@@ -14,7 +14,9 @@ class _WorkerStore(SQLiteDeliveryStore):
     @contextmanager
     def exclusive(self):
         # Only constructed below, while the coordinator holds the real flock.
-        # SQL transactions and the engine's per-platform automation lock remain.
+        # reserve_effect uses BEGIN IMMEDIATE on every worker connection: the
+        # company check and durable interrupted marker commit before sending.
+        # This also covers different roles/recruiters on different platforms.
         yield
 
 
