@@ -9,6 +9,12 @@ class ConversationCursor:
         self.baseline = cutoff is None
         self.since = time.time() - backfill_hours * 3600 if cutoff is None else cutoff
         self.previous = store.monitor_conversations(platform)
+        self.catchup = store.monitor_missing_conversations(platform, backfill_hours, unread_only=True)
+        if self.catchup:
+            # An acknowledged summary is not proof of ingestion. Do not let an
+            # old summary stop history pagination before missing replies are read.
+            self.since = min(self.since, time.time() - backfill_hours * 3600)
+            self.previous = {cid: row for cid, row in self.previous.items() if cid not in self.catchup}
         self.pending = {}
         self.listed = self.selected = 0
         self.raw_messages = self.filtered_events = self.parse_failures = self.filtered_conversations = 0
@@ -31,7 +37,7 @@ class ConversationCursor:
                        summary.last_time > (previous.get('last_time') or 0)))
         # The first poll only seeds read sessions; unread ones are still opened so a
         # reply that arrives during a deploy is not swallowed (message ids dedupe).
-        wanted = summary.unread_count > 0 or (changed and not self.baseline)
+        wanted = summary.unread_count > 0 or summary.conversation_id in self.catchup or (changed and not self.baseline)
         if wanted and summary.last_message_id != '0':
             self.selected += 1
             return True

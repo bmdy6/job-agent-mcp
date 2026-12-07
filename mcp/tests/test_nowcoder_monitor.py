@@ -15,12 +15,14 @@ class MonitorTests(unittest.TestCase):
 
     def test_first_baseline_and_unchanged_never_reads_messages(self):
         store=Mock();store.monitor_baseline.return_value=None;store.monitor_conversations.return_value={}
+        store.monitor_missing_conversations.return_value={}
         cursor=ConversationCursor(store,'nowcoder',24)
         p=self.page();self.assertEqual(ReplySource().fetch(FakeSpace('t',pages=[p]),cursor=cursor),[])
         self.assertFalse(any('nowcoder.messages' in str(x) for x in p.actions))
         self.assertTrue(p.closed)
         store.monitor_baseline.return_value=0
         store.monitor_conversations.return_value={'1':{'last_message_id':'4'}}
+        store.monitor_missing_conversations.return_value={}
         p=self.page();cursor=ConversationCursor(store,'nowcoder',24)
         self.assertEqual(ReplySource().fetch(FakeSpace('t',pages=[p]),cursor=cursor),[])
         self.assertFalse(any('nowcoder.messages' in str(x) for x in p.actions))

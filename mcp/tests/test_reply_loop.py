@@ -86,6 +86,7 @@ global.document={querySelectorAll:()=>[{__vue__:{$parent:{$parent:{fullList}}}}]
         store=Mock()
         store.monitor_baseline.return_value=1
         store.monitor_conversations.return_value={'old':{'last_message_id':'same','last_time':100}}
+        store.monitor_missing_conversations.return_value={}
         cursor=ConversationCursor(store,'boss',48)
         self.assertTrue(cursor.select(ConversationSummary('old','same',0,101)))
         self.assertFalse(cursor.select(ConversationSummary('old','same',0,100)))

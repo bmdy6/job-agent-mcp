@@ -97,6 +97,81 @@ def read_events():
         return events_from(store)
 
 
+def _monitor_tag(reply, groups, config):
+    from job_agent.monitor.notification_groups import manifest
+    outcomes = []
+    for chunks in groups.values():
+        if any(c['status'] != 'sent' for c in chunks):
+            outcomes.append('unnotified')
+            continue
+        try:
+            receipts = [json.loads(c['receipt'] or '{}') for c in chunks]
+            declared = [r['reply_group'] for r in receipts if 'reply_group' in r]
+            parts = [(c['title'], c['body'], c['url']) for c in chunks]
+            indices = [c['dedupe_key'].rsplit(':', 2)[1] for c in chunks]
+            if indices != [str(i) for i in range(len(chunks))] or (declared and declared != [manifest(parts)]):
+                outcomes.append('unnotified')
+                continue
+        except (ValueError, TypeError):
+            outcomes.append('unnotified')
+            continue
+        outcomes.append('suppressed' if any(c['error'] == 'telegram_topic_suppressed'
+            or c['error'].startswith('merged_into:') for c in chunks) else 'notified')
+    if 'notified' in outcomes:
+        return 'notified'
+    if outcomes:
+        return 'suppressed' if all(t == 'suppressed' for t in outcomes) else 'unnotified'
+    # Category filters do not create outbox rows. Reflect current policy without
+    # inventing a historical delivery receipt or resolving any credentials.
+    if config.notify.enabled:
+        from job_agent.service.reply_classification import rule
+        from job_agent.notification_topics import allowed
+        channels = [c for c in config.notify.channels.values() if c.enabled]
+        options = config.engine.monitor.for_platform(reply['platform'])
+        category = reply['classification'] or (rule(reply['body']) or {}).get('category', 'other')
+        is_status = reply['platform'] == '51job' and reply['id_origin'] == 'application_status'
+        status_category = {'感兴趣':'interest', '邀面试':'interview', '不合适':'rejection', '不匹配':'rejection'}.get(
+            reply['message_id'].rsplit(':', 1)[-1]) if is_status else None
+        if channels and (not config.engine.monitor.enabled(reply['platform'])
+                or (is_status and status_category is None and not options.notify.status_change)
+                or not options.notify.allows(status_category or category)
+                or not any(allowed(config.notify, c, 'reply') for c in channels)):
+            return 'suppressed'
+    return 'unnotified'
+
+
+def replies(*, unnotified=False, platform=None, hours=168):
+    """Local receipt labels and counts; never return message text or destinations."""
+    from job_agent.monitor.receipts import digest
+    config = load_config()
+    with snapshot() as store:
+        groups = {}
+        for row in store.notifications():
+            if row['kind'] == 'reply':
+                groups.setdefault(row['dedupe_key'].rsplit(':', 2)[0], {}).setdefault(row['channel'], []).append(row)
+        items = []
+        for row in store.list_replies():
+            if row['direction'] != 'inbound':
+                continue
+            prefix = 'reply:reply:' + digest(row['platform'], row['message_id'])
+            tag = _monitor_tag(row, groups.get(prefix, {}), config)
+            items.append({**{k: row[k] for k in ('id', 'job_id', 'platform', 'occurred_at', 'classification')},
+                          'monitor_tag': tag})
+        platforms = set(config.engine.monitor.platforms) | {r['platform'] for r in items}
+        platforms.update(r[0] for r in store.connection.execute('SELECT DISTINCT platform FROM monitor_conversations'))
+        summary = {}
+        for name in sorted(platforms):
+            conversations = store.monitor_conversations(name)
+            inbound = [r for r in items if r['platform'] == name]
+            summary[name] = dict(conversations=len(conversations),
+                unread=sum(r['unread_count'] for r in conversations.values()), ingested=len(inbound),
+                notified=sum(r['monitor_tag'] == 'notified' for r in inbound),
+                pending_catchup=len(store.monitor_missing_conversations(name, hours)))
+    items = [r for r in items if (platform is None or r['platform'] == platform)
+             and (not unnotified or r['monitor_tag'] == 'unnotified')]
+    return dict(items=items, total=len(items), monitored_summary=summary)
+
+
 def get_job(job_id):
     with snapshot() as store:
         job = next(iter(jobs_from(store, job_id)), None)

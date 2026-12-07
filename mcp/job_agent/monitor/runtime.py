@@ -15,14 +15,18 @@ from job_agent.monitor.poller import Monitor
 log = logging.getLogger(__name__)
 
 
-def create_browser(config):
-    from job_agent.browser.ego import EgoBrowser
+def space_event_handler(config):
     from job_agent.browser.notifications import space_alert
     def on_event(name, event):
         # Poller owns the persisted unavailable alert. Driver handles recovery/heartbeat.
         if event != 'unavailable':
             space_alert(config.notify, name, event)
-    return EgoBrowser(startup_timeout_s=config.browser.startup_timeout_seconds, keepalive_seconds=config.browser.keepalive_seconds, on_event=on_event,
+    return on_event
+
+
+def create_browser(config):
+    from job_agent.browser.ego import EgoBrowser
+    return EgoBrowser(startup_timeout_s=config.browser.startup_timeout_seconds, keepalive_seconds=config.browser.keepalive_seconds, on_event=space_event_handler(config),
                       human_input=config.browser.human_input)
 
 
@@ -51,6 +55,7 @@ def create_sources(browser, settings):
 @observed('monitor_startup')
 def run(*, once=False, should_stop=lambda: False):
     browser = None
+    monitor = None
     settings = None
     lock = None
     previous_term = None
@@ -91,6 +96,23 @@ def run(*, once=False, should_stop=lambda: False):
                 time.sleep(.25)
                 continue
             runtime['state'] = 'running'
+            if monitor is not None:
+                try:
+                    # Keep the monitor-scoped loader: unrelated delivery upgrades
+                    # must not stop an already-running reply listener.
+                    refreshed, refreshed_settings = load_settings()
+                    sources = (create_sources(browser, refreshed_settings)
+                               if refreshed_settings.platforms != settings.platforms else monitor.sources)
+                    if refreshed_settings.task_space_name != settings.task_space_name:
+                        browser.shutdown(settings.task_space_name)
+                except Exception:
+                    # YAML/validation exceptions can contain private config values.
+                    log.warning('monitor configuration refresh failed; retaining last valid settings')
+                else:
+                    config, settings = refreshed, refreshed_settings
+                    monitor.config, monitor.settings, monitor.sources = config, settings, sources
+                    safety.config, safety.space_name = config, settings.task_space_name
+                    browser.on_event = space_event_handler(config)
             if browser is None:
                 browser = create_browser(config)
                 from job_agent.service.safety import PlatformSafety

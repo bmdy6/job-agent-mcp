@@ -5,6 +5,7 @@ import argparse
 import json
 import logging
 import os
+import sqlite3
 import time
 
 from job_agent.config import load_config
@@ -109,6 +110,11 @@ def main(argv=None):
     watch.add_argument('--source', choices=('replies',), default='replies')
     monitor = sub.add_parser('monitor', help='Poll platform replies read-only using a dedicated Ego Lite space')
     monitor.add_argument('--once', action='store_true')
+    monitor_sub = monitor.add_subparsers(dest='monitor_action')
+    catchup = monitor_sub.add_parser('catchup', help='Reset only recent missing-message cursors locally; never opens websites or sends')
+    catchup.add_argument('--platform', choices=('boss','zhilian','liepin','51job','nowcoder','maimai'))
+    catchup.add_argument('--hours', type=int, default=168)
+    catchup.add_argument('--dry-run', action='store_true', help='Read-only candidate counts; no cursor writes')
     deliver = sub.add_parser('deliver', help='Preview and confirm an isolated delivery batch')
     action = deliver.add_mutually_exclusive_group(required=True)
     action.add_argument('--preview', action='store_true')
@@ -117,7 +123,8 @@ def main(argv=None):
     deliver.add_argument('--job-ids', type=int, nargs='+', help='Owned database row IDs for preview')
     deliver.add_argument('--notify', action='store_true', help='Explicit Telegram opt-in; forbidden for dry-run')
     commands = sub.add_parser('command', help='私有求职指令；只读或修改数据库运行模式')
-    commands.add_argument('action', choices=('status','today','pause','resume','only_reply'))
+    commands.add_argument('action', choices=('status','today','pause','resume','only_reply','replies'))
+    commands.add_argument('--unnotified', action='store_true', help='Only inbound replies awaiting notification')
     commands.add_argument('--json', action='store_true')
     from job_agent.ops.cli import add_parser
     add_parser(sub)
@@ -171,8 +178,13 @@ def main(argv=None):
     if args.command in {'command', 'status'}:
         from job_agent.service.commands import command
         try:
-            result = command('status' if args.command == 'status' else args.action)
-            print(json.dumps(result, ensure_ascii=False) if args.json else result['message'])
+            if args.command == 'command' and args.action == 'replies':
+                from job_agent.service.read_tools import replies
+                result = replies(unnotified=args.unnotified)
+                print(json.dumps(result, ensure_ascii=False))
+            else:
+                result = command('status' if args.command == 'status' else args.action)
+                print(json.dumps(result, ensure_ascii=False) if args.json else result['message'])
             return 0
         except Exception:
             import sys
@@ -221,6 +233,15 @@ def main(argv=None):
         from job_agent.service.greeting_sync import sync_default_greeting
         print(json.dumps(sync_default_greeting(args.platform,args.confirm),ensure_ascii=False))
         return 0
+    if args.command == 'monitor' and args.monitor_action == 'catchup':
+        from job_agent.monitor.catchup import catchup
+        try:
+            result = catchup(platform=args.platform, hours=args.hours, dry_run=args.dry_run)
+            print(json.dumps(result, ensure_ascii=False))
+            return int(bool(result.get('busy')) or any(r.get('status') == 'platform_busy' for r in result['platforms'].values()))
+        except (ValueError, OSError, sqlite3.Error):
+            print(json.dumps({'ok': False, 'reason': 'Local catchup failed; check configuration, hours and schema-v7 database'}))
+            return 1
     _setup_logging(args.command)
     if args.command == 'heartbeat':
         import job_agent.config as config_module
