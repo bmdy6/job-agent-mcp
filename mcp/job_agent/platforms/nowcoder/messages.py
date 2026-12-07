@@ -62,6 +62,21 @@ def _extract_body(content):
             if isinstance(value,dict):
                 for field in ('text','content'):
                     if isinstance(value.get(field),str):return value[field]
+                if key=='richTextMsg' and 'richTextList' in value:
+                    segments=value['richTextList']
+                    if not isinstance(segments,list) or not segments:
+                        raise pages.Unverified('牛客富文本消息正文类型待核验')
+                    parts=[]
+                    for segment in segments:
+                        if not isinstance(segment,dict):
+                            raise pages.Unverified('牛客富文本消息正文类型待核验')
+                        part=segment.get('text')
+                        if part is not None and not isinstance(part,str):
+                            raise pages.Unverified('牛客富文本消息正文类型待核验')
+                        if isinstance(part,str):parts.append(part)
+                    body=''.join(parts).strip()
+                    if not body:raise pages.Unverified('牛客富文本消息正文类型待核验')
+                    return body
         exam=content.get('examInviteMsg')
         if isinstance(exam,dict):return f"[笔试/测评邀请] {exam.get('title') or exam.get('text') or ''}".strip()
         if isinstance(content.get('resumeExchangeMsg'),dict):return '[请求交换简历]'
