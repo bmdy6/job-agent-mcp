@@ -96,6 +96,7 @@ class GreetingSettings(ConfigModel):
 
 
 class DeliverySettings(ConfigModel):
+    max_parallel_platforms: int = Field(default=1, ge=1, le=6, strict=True)
     confirm_ttl_minutes: int = Field(default=30, ge=1, le=30, strict=True)
     preview_limit: int = Field(default=5, ge=1, le=30, strict=True)
 
@@ -205,6 +206,10 @@ class Settings(ConfigModel):
 
     @model_validator(mode='after')
     def model_references(self):
+        if self.delivery.max_parallel_platforms > 1:
+            spaces = {f'{self.engine.task_space_name}-{p}' for p in self.engine.platforms}
+            if spaces & {self.collect.task_space_name, self.engine.monitor.task_space_name}:
+                raise ValueError('Parallel delivery, collection and monitor spaces must be separate')
         for purpose in ('scoring','greetings','reply_classification','draft_reply'):
             legacy=self.greetings.generate if purpose=='greetings' else self.scoring
             ref=getattr(self.llm,purpose).model_ref or (getattr(legacy,'model_ref',None) if purpose!='reply_classification' else None)

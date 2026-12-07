@@ -46,6 +46,9 @@ platforms:
   maimai: {enabled: false}
 
 # Advanced canonical settings override shorthand, field by field.
+delivery:
+  max_parallel_platforms: 1 # 1 = existing serial mode; 2..6 = isolated platform workers
+
 engine:
   dry_run: true
   live_send_enabled: false

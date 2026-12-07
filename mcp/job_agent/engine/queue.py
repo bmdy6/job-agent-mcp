@@ -27,7 +27,8 @@ log = logging.getLogger(__name__)
 class DeliveryEngine:
     def __init__(self, store: DeliveryStore, settings: EngineSettings,
                  adapters: dict[str, PlatformAdapter], preflight: Preflight, spaces: TaskSpaces,
-                 *, clock: Callable[[], float] = time.time, sleep: Callable[[float], None] = time.sleep, safety=None, seed=None):
+                 *, clock: Callable[[], float] = time.time, sleep: Callable[[float], None] = time.sleep, safety=None, seed=None,
+                 platform=None, task_space_name=None, old_cutoff=None):
         self.store, self.settings, self.adapters = store, settings, adapters
         self.preflight, self.spaces, self.clock, self.sleep = preflight, spaces, clock, sleep
         self.random=random.Random(seed)
@@ -35,6 +36,8 @@ class DeliveryEngine:
         self.platform_stops={}
         self._inactive_platforms=set()
         self.safety=safety
+        self.platform, self.task_space_name = platform, task_space_name
+        self.old_cutoff = old_cutoff
 
     def enqueue(self, jobs: Iterable[Job]) -> int:
         with self.store.exclusive():
@@ -48,6 +51,7 @@ class DeliveryEngine:
         original_stop = should_stop
         should_stop = lambda: original_stop() or not allowed('delivery')
         cfg = EngineSettings.model_validate(self.settings.model_dump())
+        space_name = self.task_space_name or cfg.task_space_name
         live = not cfg.dry_run
         if live:
             if not cfg.live_send_enabled or self.store.dry_run or not batch_token:
@@ -74,6 +78,8 @@ class DeliveryEngine:
             self._followup = batch_options(self.store,batch_token) if hasattr(self.store,'get_batch') else None
             self._batch_token = batch_token
             self._run_jobs = set(self.store.execution_jobs(batch_token)) if batch_token else {r.job for r in self.store.records()}
+            if self.platform is not None:
+                self._run_jobs = {j for j in self._run_jobs if j.platform == self.platform}
             checked={}
             self._consecutive_failures={}
             self.platform_stops={}
@@ -81,10 +87,19 @@ class DeliveryEngine:
             if live:
                 from job_agent.store.automation import AutomationRepository
                 limiter=RateLimiter(AutomationRepository(self.store),clock=self.clock,sleep=self.sleep,should_stop=should_stop)
+            checked_cohorts=set()
             for record in self._rounds(should_stop,batch_token):
                 if should_stop():
                     break
                 job = record.job
+                if (self.old_cutoff is not None and job.platform not in checked_cohorts
+                        and self.store.identity(job)['id'] > self.old_cutoff):
+                    checked_cohorts.add(job.platform)
+                    if any(j['platform'] == job.platform and j['id'] <= self.old_cutoff
+                           for j in self.store.daily_candidates(cfg, cutoff=self.old_cutoff)):
+                        # A deferred old job blocks only its own platform's new cohort.
+                        self._inactive_platforms.add(job.platform)
+                        continue
                 if batch_token and job not in (self.store.execution_jobs(batch_token) if hasattr(self.store, 'execution_jobs') else self.store.batch_jobs(batch_token)):
                     continue
                 from job_agent.runtime_policy import describe
@@ -93,7 +108,9 @@ class DeliveryEngine:
                     break
                 if record.status != Status.PENDING:
                     continue
-                if any(r.reason == Reason.TASK_SPACE and (not batch_token or r.job in self.store.batch_jobs(batch_token)) for r in self.store.records()):
+                if any(r.reason == Reason.TASK_SPACE and
+                       (r.job in self._run_jobs if self.platform is not None else
+                        not batch_token or r.job in self.store.batch_jobs(batch_token)) for r in self.store.records()):
                     break
                 pauses = self.store.paused_platforms()
                 if job.platform in pauses:
@@ -172,7 +189,7 @@ class DeliveryEngine:
                             self.store.update(job,Status.PENDING,Reason(error.code))
                             continue
                     from job_agent.engine.freshness import check as check_freshness
-                    ok = check_freshness(self, job, cfg.task_space_name, keep_open=live)
+                    ok = check_freshness(self, job, space_name, keep_open=live)
                     kept_open = live and ok and getattr(self.adapters.get(job.platform), "page", None) is not None
                     if not ok:
                         continue
@@ -196,9 +213,9 @@ class DeliveryEngine:
                                 continue
                         delivery_owns_page = True
                         if kept_open:
-                            self._deliver(job, pcfg, cfg.task_space_name, already_open=True)
+                            self._deliver(job, pcfg, space_name, already_open=True)
                         else:
-                            self._deliver(job, pcfg, cfg.task_space_name)
+                            self._deliver(job, pcfg, space_name)
                     finally:
                         if kept_open and not delivery_owns_page:
                             self.adapters[job.platform].close()
@@ -207,7 +224,8 @@ class DeliveryEngine:
 
     def _rounds(self, should_stop, batch_token=None):
         allowed=set(self.store.execution_jobs(batch_token)) if batch_token else None
-        pending = [r for r in self.store.records() if r.status==Status.PENDING and (allowed is None or r.job in allowed)]
+        pending = [r for r in self.store.records() if r.status==Status.PENDING and (allowed is None or r.job in allowed)
+                   and (self.platform is None or r.job.platform == self.platform)]
         while pending and not should_stop():
             groups = {}
             for record in pending:
@@ -314,7 +332,11 @@ class DeliveryEngine:
                 greeting = apply_hr_salutation(greeting, hr_name, hr_title=hr_title,
                     max_length=cfg.greeting_max_length, settings=getattr(adapter, 'salutation', None))
             # Commit BEFORE the first possible external effect. Crash cannot become a retry.
-            self._record_outcome(job, Status.UNVERIFIED, Reason.INTERRUPTED, self.clock())
+            if self.platform is not None and not followup:
+                if not self.store.reserve_effect(job, self.settings.cooldown, self.clock()):
+                    return
+            else:
+                self._record_outcome(job, Status.UNVERIFIED, Reason.INTERRUPTED, self.clock())
             effect = True
             if hasattr(adapter,'bind_resume_recorder'):
                 adapter.bind_resume_recorder(lambda selection:self.store.record_resume_selection(job,selection))

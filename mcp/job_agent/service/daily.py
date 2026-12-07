@@ -117,6 +117,25 @@ def delivery_checkpoint(store, result, config):
     from copy import deepcopy
     report = deepcopy(result)
     report['status'] = 'interrupted'
+    delivery_progress(store, report)
+    try:
+        from job_agent.service.delivery_report import today_success_counts, next_resume
+        from job_agent.store.reporting import hourly_times
+        report['today_success'] = today_success_counts(store)
+        report.update(receipt_context(store, config, report))
+        report['next_resume_at'] = next_resume(config,report['delivery'],datetime.now().astimezone(),
+            hourly_times=hourly_times(store.connection,report['delivery'],datetime.now().astimezone()))
+        title, text = delivery_message(report)
+    except Exception as error:
+        title, text = 'job-agent 投递结果', '投递结果已入库，汇总暂不可用，请查看投递状态。'
+        store.append_event({'tool':'notification_render','result':{'status':'error','error_type':type(error).__name__}})
+    # Keep the live run state while freezing an interruption-safe fallback body.
+    report['status'] = result['status']
+    queue_summary(store, report, config, title, text, topic='delivery')
+
+
+def delivery_progress(store, report):
+    """Rebuild counts from committed outcomes, including all joined workers."""
     report['delivery'] = {}
     report['delivery_items'] = []
     tokens = {token for values in report.get('batches', {}).values() for token in values}
@@ -133,20 +152,6 @@ def delivery_checkpoint(store, result, config):
         detail = store.get_job(store.identity(record.job)['id']) or {}
         report['delivery_items'].append({**{k:detail.get(k,'') for k in ('company','title','salary','city')},
             'platform':platform,'status':record.status.value,'reason':record.reason.value})
-    try:
-        from job_agent.service.delivery_report import today_success_counts, next_resume
-        from job_agent.store.reporting import hourly_times
-        report['today_success'] = today_success_counts(store)
-        report.update(receipt_context(store, config, report))
-        report['next_resume_at'] = next_resume(config,report['delivery'],datetime.now().astimezone(),
-            hourly_times=hourly_times(store.connection,report['delivery'],datetime.now().astimezone()))
-        title, text = delivery_message(report)
-    except Exception as error:
-        title, text = 'job-agent 投递结果', '投递结果已入库，汇总暂不可用，请查看投递状态。'
-        store.append_event({'tool':'notification_render','result':{'status':'error','error_type':type(error).__name__}})
-    # Keep the live run state while freezing an interruption-safe fallback body.
-    report['status'] = result['status']
-    queue_summary(store, report, config, title, text, topic='delivery')
 
 
 
@@ -345,51 +350,72 @@ def _daily_once(*, result, previous, config=None, max_per_platform=None, collect
                                                                             else 'collection_error_or_previous_batch_stop'))
                         if p in resume_blocks:
                             stats['resume_block_reason']=resume_blocks[p]
-                    for stage in ('old','new'):
+                    parallel=config.delivery.max_parallel_platforms > 1 and confirm_fn is confirm
+                    # Independent platform queues preserve old-before-new locally;
+                    # no global cohort barrier may delay another platform's new jobs.
+                    for stage in (('parallel',) if parallel else ('old','new')):
                         selected=store.daily_candidates(config.engine,cutoff=cutoff,max_per_platform=max_per_platform,blocked=blocked,
-                            planning_exclusions=result['planning_exclusions'] if stage=='old' else None,
-                            candidate_counts=result['candidate_counts'] if stage=='old' else None)
+                            planning_exclusions=result['planning_exclusions'] if stage!='new' else None,
+                            candidate_counts=result['candidate_counts'] if stage!='new' else None)
                         if stage=='old':
                             selected=[j for j in selected if j['id']<=cutoff]
-                        else:
+                        elif stage=='new':
                             platforms_with_old={j['platform'] for j in selected if j['id']<=cutoff}
                             selected=[j for j in selected if j['id']>cutoff and j['platform'] not in platforms_with_old]
-                        # Engine owns pacing and randomized platform rounds. Keep compatible
-                        # attachments in one batch so a cooling platform yields to another.
+                        # Serial mode keeps attachment-compatible randomized batches.
+                        # Parallel mode binds one batch per platform before dispatch.
                         groups={}
                         for job in selected:
                             p=job['platform']
                             if p in blocked: continue
                             if max_per_platform is not None and consumed[p]>=max_per_platform: continue
                             consumed[p]+=1
-                            key=config.engine.platforms[p].attachment_name
+                            key=(p if config.delivery.max_parallel_platforms > 1
+                                 else config.engine.platforms[p].attachment_name)
                             groups.setdefault(key,[]).append(job['id'])
                         batches=list(groups.values())
                         random.shuffle(batches)
-                        for ids in batches:
-                            if deferred := hold('daily'):
-                                result.update(deferred)
-                                return result
-                            result['selected'].extend(ids)
-                            token=json.loads(preview(store,config,job_ids=ids,daily=True))['token']
-                            generation = generation_summary(store.get_batch(token)['greetings'])
-                            counts = Counter(result.get('greeting_generation', {}))
-                            counts.update(generation)
-                            result['greeting_generation'] = dict(counts)
-                            platforms={j.platform for j in store.batch_jobs(token)}
-                            result['current_step']='delivery:'+','.join(sorted(platforms))
-                            for p in platforms:
-                                result.setdefault('batches',{}).setdefault(p,[]).append(token)
-                            save(home,result)
+                        def prepare_batches():
+                            for ids in batches:
+                                if deferred := hold('daily'):
+                                    result.update(deferred)
+                                    return
+                                result['selected'].extend(ids)
+                                token=json.loads(preview(store,config,job_ids=ids,daily=True))['token']
+                                generation = generation_summary(store.get_batch(token)['greetings'])
+                                counts = Counter(result.get('greeting_generation', {}))
+                                counts.update(generation)
+                                result['greeting_generation'] = dict(counts)
+                                platforms={j.platform for j in store.batch_jobs(token)}
+                                result['current_step']='delivery:'+','.join(sorted(platforms))
+                                for p in platforms:
+                                    result.setdefault('batches',{}).setdefault(p,[]).append(token)
+                                save(home,result)
+                                yield token, platforms
+                        prepared=prepare_batches()
+                        execution_errors={}
+                        if parallel:
+                            from copy import deepcopy
+                            from job_agent.service.parallel_delivery import confirm_batches
+                            prepared=list(prepared)
+                            snapshot=deepcopy(result)
+                            execution_errors=confirm_batches(store,config,[t for t,_ in prepared],old_cutoff=cutoff,
+                                checkpoint=(lambda owned: delivery_checkpoint(owned,snapshot,config))
+                                if config.notify.delivery_summary else None)
+                        for token,platforms in prepared:
                             try:
-                                confirm_fn(store,config,token,daily=True)
+                                if parallel:
+                                    if token in execution_errors:
+                                        raise execution_errors[token]
+                                else:
+                                    confirm_fn(store,config,token,daily=True)
                             except Exception as e:
                                 details=report_error(e,platform=','.join(sorted(platforms)),stage='delivery',config=config)
                                 result.update(details)
                                 code=getattr(e,'code','')
                                 result.setdefault('errors',[]).append(dict(platform=','.join(sorted(platforms)),error=code or type(e).__name__))
                                 for p in platforms: result['delivery'][p]['execution_error']=type(e).__name__
-                                blocked.update(PLATFORMS if code in {'space_unavailable','task_space'} else platforms)
+                                blocked.update(PLATFORMS if not parallel and code in {'space_unavailable','task_space'} else platforms)
                             for p in platforms:
                                 stats=result['delivery'][p]
                                 records=[r for r in store.records() if r.job in store.execution_jobs(token) and r.job.platform==p]
@@ -440,9 +466,12 @@ def _daily_once(*, result, previous, config=None, max_per_platform=None, collect
                                     except Exception as e:
                                         report_error(e,stage='notification',config=config,alert=False)
                                         result['notifications'][p+'_alert_error']=type(e).__name__
-                                if any(r.reason.value=='task_space' for r in records):
+                                if not parallel and any(r.reason.value=='task_space' for r in records):
                                     blocked.update(PLATFORMS)
                                 save(home,result)
+                        if deferred := hold('daily'):
+                            result.update(deferred)
+                            return result
                     summarize(result,config)
                 if config.followup.enabled:
                     from job_agent.service.followup import run as run_followups, notify_report
@@ -490,6 +519,8 @@ def _daily_once(*, result, previous, config=None, max_per_platform=None, collect
                         result['notifications']['delivery_error']=type(e).__name__
                 return result
             except BaseException as e:
+                if config.delivery.max_parallel_platforms > 1:
+                    delivery_progress(store, result)
                 result['status']='terminated' if isinstance(e,Terminated) else 'interrupted' if isinstance(e,(KeyboardInterrupt,SystemExit)) else 'failed'
                 result['error']=type(e).__name__
                 result['reason_code']=getattr(e,'code',type(e).__name__)

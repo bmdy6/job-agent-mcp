@@ -8,6 +8,8 @@ The daily JSON `summary`, and the notification, include collection status, the p
 
 Collection, delivery, and monitoring use `$JOB_AGENT_HOME/<platform>.automation.lock`, a non-blocking flock. When the lock is busy, the platform is not accessed. The lock file must not be deleted. The process releases it when it exits. For the round, collection and delivery each hold the platform lock they have acquired. Monitoring holds the lock for that platform's read cycle.
 
+`delivery.max_parallel_platforms` defaults to `1`, preserving serial delivery. Set `2..6` with settings, for example `job-agent settings set delivery.max_parallel_platforms 3 --confirm`. Parallel workers each own a browser, SQLite connection and `<engine.task_space_name>-<platform>` space. Each platform remains serial and retains its automation lock, persistent pacing, hourly/daily caps and allowed hours. Daily old-before-new ordering is local to each platform, so another platform's new jobs can proceed while a slow platform handles old jobs. Identity cooldown checks and reservations before external effects are atomic across platforms. Unknown receipts are never replayed. Errors are isolated by platform; stop requests and SIGTERM stop new claims, join in-flight work and release locks after outcomes are persisted. Follow-ups retain their existing serial path and shared budget.
+
 An external resume sync has to run the whole platform operation through this same entry point, including the read, the upload, the save, and the read-back. For example:
 
 ```sh
