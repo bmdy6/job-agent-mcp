@@ -436,7 +436,8 @@ class Store(RuntimeState, Notifications):
                 (job_id,status,reason_code,greeting,attachment_name,created_at,updated_at,source_key,kind,batch_id,error_detail)
                 VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(source_key) DO NOTHING RETURNING id''',
                 (job_id,status,reason_code,greeting,attachment_name,stamp,stamp,source_key,kind,batch_id,error_detail)).fetchone()
-            if row and status == 'sent':
+            from job_agent.engine.cooldown import CONFIRMED_APPLICATION_REASONS
+            if row and (status == 'sent' or reason_code in CONFIRMED_APPLICATION_REASONS):
                 attempted = self.connection.execute('SELECT attempted_at FROM delivery_queue WHERE job_id=?', (job_id,)).fetchone()
                 parsed = datetime.fromisoformat(stamp.replace('Z','+00:00'))
                 when = attempted[0] if kind == 'attempt' and attempted and attempted[0] is not None else (parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)).timestamp()

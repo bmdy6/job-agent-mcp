@@ -18,6 +18,19 @@ job-agent settings rollback <id> --reason '撤销窗口调整' --confirm
 
 写入前按既有模型校验字段、类型、范围和关联约束；凭据与路径字段不可通过 set 改写。确认后持有与 daily 共用的锁，拒绝与每日任务并发修改。保留既有 YAML 注释、换行和非目标内容；写后重新加载模型核验。不会重启服务、改 launchd 或启动投递。
 
+## 公司投递冷却
+
+`engine.cooldown.company_days` 默认 30：同一规范化公司在窗口内最多投递一个岗位，跨职位、HR 和平台生效。`engine.cooldown.block_replied_company_days` 默认 30：同公司近期存在非空的入站或出站聊天消息时，阻止自动投递新岗位；系统消息不计入。两项均支持 0 关闭各自规则，取值为 0–3650 的整数。
+
+原有 `engine.cooldown.days`（默认 30，1–3650）继续控制同公司、同职位和 HR 的冷却，关闭公司规则不会关闭它。历史包括 `sent` 以及 `application_confirmed_greeting_unknown` / `application_confirmed_attachment_unknown`，已有未确认副作用保护继续生效。候选规划和提交前的 SQLite 原子预占均检查冷却；已授权的原岗位跟进仍使用独立的跟进规则。
+
+```sh
+job-agent settings set engine.cooldown.company_days 30 engine.cooldown.block_replied_company_days 30 --reason '设置公司冷却'
+# 检查预览后，添加 --confirm 写入；不会自动启动投递。
+```
+
+`engine.cooldown.company_patterns` 可替换公司规范化正则列表。默认依次移除括号备注、公司法律后缀及常见技术行业后缀，使“示例软件技术有限公司”和“示例”匹配；规范化为空的公司名不会匹配其他公司。
+
 ## 历史和回滚
 
 旧版本放在 `$JOB_AGENT_HOME/config-history/`（默认 home 为 `~/.job-agent`）。文件名包含 UTC 时间、随机后缀、首个变更字段和源文件名。单次变更多个字段时，完整字段清单在 `changes.jsonl`。目录权限 0700，快照和日志权限 0600；快照保存原始字节，包括原文件是否存在、模式和 SHA-256 元数据。快照含私有配置，不应提交或上传。

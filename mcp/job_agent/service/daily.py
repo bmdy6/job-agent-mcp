@@ -230,7 +230,7 @@ def summarize(report, config):
              'not_started' if config.daily.collect_enabled and config.collect.platforms.get(p) and config.collect.platforms[p].enabled else 'disabled'),
             collected_pages=collection.get('pages',0),last_page=collection.get('last_page'),
             eligible_candidates=report.get('candidate_counts',{}).get(p,0),
-            cooldown_excluded=excluded.get('known_cooldown',0),actual_deliveries=sent,zero_reason=reason)
+            cooldown_excluded=excluded.get('known_cooldown',0)+excluded.get('company_cooldown',0),actual_deliveries=sent,zero_reason=reason)
 
 
 def unverified_today(store, now=None):

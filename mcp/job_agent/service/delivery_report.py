@@ -35,6 +35,7 @@ REASON_LABELS = {
     'collection_busy_or_stopped':'采集正忙或已停止', 'collection_error':'采集异常',
     'company_excluded':'公司在排除名单', 'salary_floor_too_high':'起薪高于上限',
     'title_excluded':'岗位名在排除名单','jd_excluded':'JD 含排除词','known_cooldown':'近期已投过',
+    'company_cooldown':'同公司近期已投递或有沟通',
     'attempted_pending':'待处理快照已有尝试标记', 'legacy_filtered':'历史筛除',
 }
 LEGACY_REASONS = {

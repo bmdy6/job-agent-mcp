@@ -332,7 +332,7 @@ class DeliveryEngine:
                 greeting = apply_hr_salutation(greeting, hr_name, hr_title=hr_title,
                     max_length=cfg.greeting_max_length, settings=getattr(adapter, 'salutation', None))
             # Commit BEFORE the first possible external effect. Crash cannot become a retry.
-            if self.platform is not None and not followup:
+            if not followup:
                 if not self.store.reserve_effect(job, self.settings.cooldown, self.clock()):
                     return
             else:

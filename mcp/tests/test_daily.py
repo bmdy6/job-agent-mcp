@@ -7,7 +7,8 @@ from job_agent.store import Store
 
 class CooldownTest(unittest.TestCase):
     def setUp(self):
-        self.cfg = CooldownSettings()
+        # Exercise the original role/HR policy independently of company scope.
+        self.cfg = CooldownSettings(company_days=0)
         self.now = 1800000000
         self.job = dict(platform='boss', company='测试科技有限公司（苏州）', title='急招 AI工程师 15-25K', hr_name='张经理', hr_id='1')
         self.sent = dict(self.job, attempted_at=self.now-86400)
@@ -43,7 +44,10 @@ class DailyQueueTest(unittest.TestCase):
         from job_agent.store import SQLiteDeliveryStore
         self.tmp=tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
         self.db=SQLiteDeliveryStore(Path(self.tmp.name)/'jobs.sqlite3',dry_run=False); self.addCleanup(self.db.close)
+        # These queue/round tests intentionally reuse one company for many jobs.
+        # Company-scope defaults and concurrency are covered in test_company_cooldown.
         self.cfg=Settings(daily={'enabled':True,'deliver_enabled':True},engine={'backend':'own','dry_run':False,'live_send_enabled':True,
+            'cooldown':{'company_days':0},
             'platforms':{p:dict(enabled=True,greeting='您好',greeting_max_length=10,daily_limit=2,interval_seconds=0) for p in ('boss','zhilian')}})
         self.now=1800000000
 
