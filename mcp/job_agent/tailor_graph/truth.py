@@ -66,14 +66,23 @@ def load_truth(settings, max_chars):
             raise ValueError('truth_yaml_invalid') from None
         source_count = 0
         for text in texts:
+            headings = []
             for line in text.splitlines():
+                heading = re.match(r'^\s*(#{1,6})\s+', line)
                 line = re.sub(r'^\s*(?:#{1,6}\s+|[-*+]\s+)', '', line).strip()
                 if not line or private_text(line) or line.startswith(('```', '<', '![')):
                     continue
                 source_count += 1
                 ident = hashlib.sha256(f'{index}:{line}'.encode()).hexdigest()[:20]
+                level = len(heading[1]) if heading else 0
+                if level:
+                    while headings and headings[-1][0] >= level:
+                        headings.pop()
                 if not any(f['id'] == ident for f in facts):
-                    facts.append({'id': ident, 'text': line, 'source': f'source_{index+1}'})
+                    facts.append({'id': ident, 'text': line, 'source': f'source_{index+1}',
+                                  'heading_level': level, 'headings': [ident for _, ident in headings]})
+                if level:
+                    headings.append((level, ident))
         if index == 0 and not source_count:
             raise ValueError('master_resume_has_no_safe_facts')
     if not facts:

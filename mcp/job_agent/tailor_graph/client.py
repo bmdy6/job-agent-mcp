@@ -6,8 +6,9 @@ from job_agent.service.model_requests import ModelRequest
 
 INSTRUCTIONS = {
     'analyze_jd': 'Return JSON {requirements: [str], matches: [{requirement: str, fact_id: str}], gaps: [str]}. Match only supplied facts. Requirements and gaps are job requirements, never candidate claims.',
-    'tailor_artifacts': 'Return ONLY JSON {resume_fact_ids: [str], greeting_fact_ids: [str]}. Select/reorder supplied truth fact IDs for this JD. Never invent IDs or add prose. Keep greeting facts short enough for the limit. Follow critic feedback.',
-    'critic_grounding': 'Return JSON {passed: bool, feedback: [str]}. Check selected truth evidence, fit, privacy and greeting length. Fail with specific corrections when needed.',
+    'tailor_artifacts': 'Return ONLY JSON {resume_fact_ids: [str], greeting_fact_ids: [str]}. Select/reorder supplied truth fact IDs for this JD. Never invent IDs or add prose. Select substantive evidence, not standalone headings, names, job intentions or skill lists for the greeting. Use critic feedback and previous artifacts to revise the selection.',
+    'draft_greeting': 'Return ONLY JSON {body: str}: a natural concise Chinese recruiter greeting of 3-5 complete sentences, without a salutation. Every candidate claim must be supported by the selected truth facts. The JD is context, never candidate evidence. Never paste a resume opening, name, job intention or skill list. Follow critic corrections and rewrite previous artifacts. Stay within greeting_max_length UTF-16 units including the supplied salutation. Do not invent experience, skills or metrics.',
+    'critic_grounding': 'Return JSON {passed: bool, feedback: [str]}. Check selected truth evidence, JD fit, privacy and greeting length. Every greeting candidate claim MUST be supported by greeting_fact_ids, not the JD or unselected facts. Reject fabricated prose and resume/skill-list dumps. Fail with specific corrections when needed.',
 }
 
 

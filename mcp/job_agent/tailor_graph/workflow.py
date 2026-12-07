@@ -195,15 +195,19 @@ class TailorWorkflow(AbstractContextManager):
 
     def tailor_artifacts(self, state):
         platform = self.config.engine.platforms.get(state['job'].get('platform'))
-        selection = self._call('tailor_artifacts', state, {'facts': state['facts'], 'analysis': state['analysis'],
-                               'feedback': state['feedback'], 'greeting_max_length': platform.greeting_max_length if platform else 200})
-        rendered, errors = render(selection, state['facts'], state['job'], self.config)
+        previous = state.get('rendered', {})
+        selection = self._call('tailor_artifacts', state, {'facts': state['facts'], 'analysis': state['analysis'], 'job': state['job'],
+                               'feedback': state['feedback'], 'previous_artifacts': previous,
+                               'greeting_max_length': platform.greeting_max_length if platform and platform.greeting_max_length else 200})
+        rendered, errors = render(selection, state['facts'], state['job'], self.config,
+                                  client=lambda stage, data: self._call(stage, state, data),
+                                  feedback=state['feedback'], previous_artifacts=previous)
         return {'selection': selection, 'rendered': rendered, 'errors': errors, 'revisions': state['revisions']+1}
 
     def critic_grounding(self, state):
         errors = list(state['errors'])
         if not errors:
-            review = self._call('critic_grounding', state, {'facts': state['facts'], 'analysis': state['analysis'],
+            review = self._call('critic_grounding', state, {'facts': state['facts'], 'analysis': state['analysis'], 'job': state['job'],
                                 'selection': state['selection'], 'artifacts': state['rendered']})
             if (not isinstance(review, dict) or type(review.get('passed')) is not bool
                     or not isinstance(review.get('feedback'), list) or any(not isinstance(v, str) for v in review['feedback'])):
