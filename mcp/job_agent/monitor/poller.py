@@ -275,6 +275,9 @@ class Monitor:
                     from job_agent.service.reply_classification import classify_pending
                     row['classification'] = classify_pending(self.store,self.config,model_limit=model_budget,platform=source.platform)
                     model_budget-=row['classification']['model_calls']
+                    if self.config.tailor.enabled and self.config.tailor.trigger_on_resume_request:
+                        from job_agent.service.tailor import resume_requests
+                        row['tailor'] = resume_requests(self.store, self.config, platform=source.platform)
                 except SpaceUnavailable as error:
                     diagnostic=report_error(error,platform=source.platform,stage=phase,alert=False)
                     self.state.setdefault(source.platform,{})['error_message']=diagnostic['error_message']

@@ -130,7 +130,12 @@ def main(argv=None):
     add_parser(sub)
     from job_agent.privacy import add_parser as add_privacy_parser
     add_privacy_parser(sub)
+    from job_agent.tailor_graph.cli import add_parser as add_tailor_parser
+    add_tailor_parser(sub)
     args = parser.parse_args(argv)
+    if args.command == 'tailor':
+        from job_agent.tailor_graph.cli import run as run_tailor
+        return run_tailor(args)
     if args.command == 'privacy':
         from job_agent.privacy import run
         return run(args)

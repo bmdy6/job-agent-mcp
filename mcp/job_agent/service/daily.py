@@ -210,6 +210,10 @@ def delivery_message(report):
         text += '\n\n跟进：' + ('仅预览，未发送' if section['mode']=='preview' else '已关闭' if section['mode']=='disabled' else '自动跟进')
         for item in section['items']:
             text += f"\n{item['company']}｜{item['title']}｜{item['status']}"
+    if report.get('tailor'):
+        text += '\n\n定制审核（未发送）：'
+        for run in report['tailor']:
+            text += '\n' + json.dumps(run, ensure_ascii=False)
     return title, text
 
 
@@ -353,10 +357,19 @@ def _daily_once(*, result, previous, config=None, max_per_platform=None, collect
                     parallel=config.delivery.max_parallel_platforms > 1 and confirm_fn is confirm
                     # Independent platform queues preserve old-before-new locally;
                     # no global cohort barrier may delay another platform's new jobs.
+                    tailor_seen = set()
                     for stage in (('parallel',) if parallel else ('old','new')):
+                        tailor_jobs = []
+                        tier_options = ({'tiering': config.tiering, 'tailor_candidates': tailor_jobs}
+                                        if config.tiering.enabled else {})
                         selected=store.daily_candidates(config.engine,cutoff=cutoff,max_per_platform=max_per_platform,blocked=blocked,
                             planning_exclusions=result['planning_exclusions'] if stage!='new' else None,
-                            candidate_counts=result['candidate_counts'] if stage!='new' else None)
+                            candidate_counts=result['candidate_counts'] if stage!='new' else None, **tier_options)
+                        if tailor_jobs:
+                            from job_agent.service.tailor import route_jobs
+                            fresh = [j for j in tailor_jobs if j['id'] not in tailor_seen]
+                            tailor_seen.update(j['id'] for j in fresh)
+                            result.setdefault('tailor', []).extend(route_jobs(fresh, config))
                         if stage=='old':
                             selected=[j for j in selected if j['id']<=cutoff]
                         elif stage=='new':

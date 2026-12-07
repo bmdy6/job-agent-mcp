@@ -71,7 +71,7 @@ class DailyQueue:
         return False
 
     def daily_candidates(self, settings, *, cutoff, clock=None, max_per_platform=None, blocked=(),
-                         planning_exclusions=None, candidate_counts=None):
+                         planning_exclusions=None, candidate_counts=None, tiering=None, tailor_candidates=None):
         from job_agent.engine.models import Job
         at = time.time() if clock is None else clock
         day = datetime.fromtimestamp(at,ZoneInfo(settings.timezone)).date()
@@ -175,8 +175,25 @@ class DailyQueue:
         if candidate_counts is not None:
             from collections import Counter
             candidate_counts.update(Counter(j["platform"] for j in old+new))
+        if tiering is not None and tiering.enabled:
+            from job_agent.engine.tiering import evaluate
+            def tier_group(group):
+                ordinary = []
+                for job in group:
+                    job.update(evaluate(job, tiering, base_score=native.get(job['id'], {}).get('score', job.get('legacy_score') or 0)))
+                    if job['tier'] == 'S':
+                        exclude(job['platform'], 'tailor_human_review')
+                        if tailor_candidates is not None and job['platform'] not in blocked:
+                            tailor_candidates.append(job)
+                    else:
+                        ordinary.append(job)
+                return sorted(ordinary, key=lambda job: (-job['tier_score'], job['id']))
+            groups = (tier_group(old), tier_group(new))
+            old, new = groups
+        else:
+            groups = (rank_jobs(old,settings,native),rank_jobs(new,settings,native))
         chosen=[]
-        for group in (rank_jobs(old,settings,native),rank_jobs(new,settings,native)):
+        for group in groups:
             for j in group:
                 if j['platform'] not in blocked and (remaining[j['platform']] is None or remaining[j['platform']]>0):
                     chosen.append(j)
