@@ -150,13 +150,20 @@ def safe_config():
 def get_settings(section=None):
     config = safe_config()
     settings = redacted(config.model_dump(mode='json'))
+    aliases={'monitor':'engine.monitor', 'greeting':'greetings'}
+    paths = [aliases[section]] if section in aliases else None
+    if paths:section=paths[0]
     if section is not None:
         parts = path_parts(section)
         sentinel = object()
         settings = lookup(settings, parts, sentinel)
         if settings is sentinel:
             raise ValueError('Settings section is not configured')
-    return dict(settings=settings, today=today(config))
+    result=dict(settings=settings, today=today(config))
+    if paths:result['paths']=paths
+    if paths == ['greetings']:
+        result['hint']='Generation settings: greetings; saved text: engine.default_greeting / engine.short_greeting / engine.platforms.<platform>.greeting'
+    return result
 
 
 def flattened(changes):

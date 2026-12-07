@@ -153,6 +153,19 @@ class MaimaiReplyTests(unittest.TestCase):
         self.assertIn("set('page','1')",scripts[2])
         self.assertEqual(cursor.acknowledge.call_count,2)
 
+    def test_older_page_job_card_supplies_context_without_extra_card_event(self):
+        row={**ROW,'latest_dialog':{'id':20},'u2':{**ROW['u2'],'position':'Engineer'}}
+        newest=[{**MESSAGE,'id':i,'crtimestamp':1000+i} for i in range(20,10,-1)]
+        older=[{**MESSAGE,'id':10,'type':124,'common_card':CARD},MESSAGE]
+        page=fake_page();cursor=Mock();cursor.select.return_value=True
+        page.evaluate=Mock(side_effect=[{'observed':True},{**ROSTER,'messages':[row]},
+            {**DIALOGUE,'dialogues':newest},{**DIALOGUE,'dialogues':older}])
+        events=self.fetch(page,cursor,since=0)
+        self.assertEqual(len(events),11)
+        self.assertTrue(all(e.extra['recruitment'] and e.company=='招聘公司' for e in events))
+        self.assertFalse(any(e.body.startswith('[职位邀请]') for e in events))
+        cursor.acknowledge.assert_called_once()
+
     def test_incomplete_and_unbounded_pagination_fail_closed(self):
         for payload in ({**ROSTER,'messages':[],'hasmore':1}, {**ROSTER,'hasmore':1}):
             cursor=Mock();p=fake_page(roster=payload)

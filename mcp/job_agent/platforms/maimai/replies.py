@@ -29,10 +29,30 @@ class MaimaiReplySource:
             if len(ids)!=len(set(ids)):raise pages.Unverified('脉脉会话重复')
             result=[]
             for row,summary in zip(rows,summaries):
-                if summary is None:continue
+                if summary is None:
+                    if cursor is not None:cursor.filter_conversation()
+                    continue
                 if cursor is None:raise pages.Unverified('脉脉非空会话监听需要持久化游标')
                 if not cursor.select(summary):continue
-                result.extend(messages.events(page.evaluate(messages.messages_js(summary.conversation_id)),row,since))
+                previous=cursor.previous.get(summary.conversation_id,{}) if isinstance(cursor.previous,dict) else {}
+                buffered=[]
+                raw=0;events=[]
+                try:
+                    for number,data in enumerate(messages.history(page,summary.conversation_id,
+                            previous_id=previous.get('last_message_id'),since=since)):
+                        items=data.get('dialogues')
+                        raw+=len(items) if isinstance(items,list) else 0
+                        try:messages.events(data,row,since,require_latest=number==0)
+                        except Exception:
+                            cursor.record_parse_failure()
+                            raise
+                        buffered.extend(items)
+                    # A job card on an older page supplies recruitment context to
+                    # the entire conversation; redundant cards stay suppressed.
+                    events=messages.events({**data,'dialogues':buffered},row,since)
+                finally:
+                    cursor.record_messages(raw,len(events))
+                result.extend(events)
                 cursor.acknowledge(summary)
             return result
 

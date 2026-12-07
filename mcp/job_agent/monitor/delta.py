@@ -11,6 +11,17 @@ class ConversationCursor:
         self.previous = store.monitor_conversations(platform)
         self.pending = {}
         self.listed = self.selected = 0
+        self.raw_messages = self.filtered_events = self.parse_failures = self.filtered_conversations = 0
+
+    def record_messages(self, raw, parsed):
+        self.raw_messages += raw
+        self.filtered_events += raw-parsed
+
+    def record_parse_failure(self):
+        self.parse_failures += 1
+
+    def filter_conversation(self):
+        self.filtered_conversations += 1
 
     def select(self, summary):
         self.listed += 1
@@ -34,4 +45,7 @@ class ConversationCursor:
         store.save_monitor_conversations(self.platform, self.since, self.pending.values())
 
     def stats(self):
-        return dict(sessions=self.listed, selected=self.selected, baseline=self.baseline)
+        return dict(sessions=self.listed, selected=self.selected, baseline=self.baseline,
+                    listed_conversations=self.listed+self.filtered_conversations,
+                    filtered_conversations=self.filtered_conversations, raw_messages=self.raw_messages,
+                    filtered_events=self.filtered_events, parse_failures=self.parse_failures)

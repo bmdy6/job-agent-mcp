@@ -102,6 +102,10 @@ def problems(config, home, now=None):
             since = awake(monitor.for_platform(platform).allowed_hours) if platform in PLATFORMS else opened
             if since is None:
                 continue
+            if row.get('busy_starved'):
+                found['monitor_'+platform] = detail('监听/'+platform, 'platform_lock',
+                    'busy_starved', row.get('last_success_at'), tz)
+                continue
             last_ok = _stamp(row.get('last_success_at')) or _stamp(runtime.get('first_started_at') or runtime.get('started_at')) or 0
             if row.get('count') and now-max(last_ok, since)>limit:
                 found['monitor_'+platform] = detail('监听/'+platform, row.get('stage','fetch'),
