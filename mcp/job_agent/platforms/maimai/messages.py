@@ -38,16 +38,34 @@ def roster_js(page=0):
 }}'''
 
 
-def messages_js(mid):
+def messages_js(mid, before_did=0):
     if not identifier(mid):raise ValueError('Invalid conversation ID')
+    if not (type(before_did) is int and before_did==0 or identifier(before_did)):raise ValueError('Invalid message cursor')
     return 'async () => { /* maimai.messages */\n'+OBSERVED_JS+'''
  const url=new URL('/groundhog/msg/v5/get_dlg',location.origin);
  for(const key of ['u','channel','version','_csrf','_csrf_token','ver_code','push_permit','appid']){
  if(observed.searchParams.has(key))url.searchParams.set(key,observed.searchParams.get(key));}
- url.searchParams.set('mid','MID');url.searchParams.set('before_did','0');url.searchParams.set('count','10');
+ url.searchParams.set('mid','MID');url.searchParams.set('before_did','BEFORE');url.searchParams.set('count','10');
  const r=await fetch(url.href,{method:'GET',credentials:'include'});
  return {...await r.json(),status:r.status};
-}'''.replace("'MID'",repr(str(mid)))
+}'''.replace("'MID'",repr(str(mid))).replace('BEFORE',str(before_did))
+
+
+def history(page, conversation_id, *, previous_id=None, since=None):
+    """Do not acknowledge a conversation unless its bounded history is complete."""
+    before=0
+    for _ in range(5):
+        data=read_api(page.evaluate(messages_js(conversation_id,before)))
+        yield data
+        items=data['dialogues']
+        if (len(items)<10 or any(str(m.get('id'))==previous_id for m in items)
+                or (previous_id is None and since is not None and any(m['crtimestamp']<=since for m in items))):return
+        if any(not identifier(m.get('id')) for m in items):
+            raise pages.Unverified('脉脉消息分页缺少稳定 ID；保留游标')
+        oldest=min(int(m['id']) for m in items)
+        if before and oldest>=before:raise pages.Unverified('脉脉消息分页未向后推进；保留游标')
+        before=oldest
+    raise pages.Unverified('脉脉消息分页超出安全上限；保留游标')
 
 
 def identifier(value):
@@ -89,7 +107,7 @@ def summary(row):
     return ConversationSummary(str(row['id']),str(latest['id']),unread,float(stamp))
 
 
-def events(data,row,since=None):
+def events(data,row,since=None,*,require_latest=True):
     data=read_api(data);s=summary(row);items=data.get('dialogues')
     if not s or not isinstance(items,list):raise pages.Unverified('脉脉对话结构不可读')
     ids=set()
@@ -99,7 +117,7 @@ def events(data,row,since=None):
             or d['is_me'] not in (0,1) or type(d.get('type')) is not int or not isinstance(d.get('text'),str)):
             raise pages.Unverified('脉脉消息身份、方向、时间或正文不可读')
         if d.get('id') is not None:ids.add(str(d['id']))
-    if s.last_message_id not in ids:raise pages.Unverified('脉脉最新消息尚未读到，保留游标')
+    if require_latest and s.last_message_id not in ids:raise pages.Unverified('脉脉最新消息尚未读到，保留游标')
     center=next((d['common_card']['center'] for d in items if isinstance(d.get('common_card'),dict)
                  and isinstance(d['common_card'].get('center'),dict)),{})
     link=center.get('link_object') or {}

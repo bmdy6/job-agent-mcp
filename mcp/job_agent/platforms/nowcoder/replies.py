@@ -50,7 +50,9 @@ class NowcoderReplySource:
                 try:summary=messages.summary(row)
                 except Exception:
                     parse_failed(None)
+                    if cursor is not None:cursor.record_parse_failure()
                     summary=None
+                if summary is None and cursor is not None:cursor.filter_conversation()
                 summaries.append(summary)
             ids=[s.conversation_id for s in summaries if s]
             if len(ids)!=len(set(ids)):raise pages.Unverified('牛客会话重复')
@@ -60,16 +62,22 @@ class NowcoderReplySource:
                 # A cursor is required: never open every session on an untracked poll.
                 if cursor is None:raise pages.Unverified('牛客非空会话监听需要持久化游标')
                 if not cursor.select(summary):continue
-                data=page.evaluate(messages.messages_js(summary.conversation_id))
-                # Auth/risk/API-wide failures still stop the platform. Only local
-                # conversation parsing is isolated, with its cursor left unchanged.
-                messages.flow.read_api(data)
-                try:events=messages.events(data,row,since)
-                except Exception:
-                    parse_failed(data)
-                    continue
-                result.extend(events)
-                cursor.acknowledge(summary)
+                previous=cursor.previous.get(summary.conversation_id,{}) if isinstance(cursor.previous,dict) else {}
+                buffered=[]
+                for number,data in enumerate(messages.history(page,summary.conversation_id,
+                        previous_id=previous.get('last_message_id'),since=since)):
+                    try:events=messages.events(data,row,since,require_latest=number==0)
+                    except Exception:
+                        parse_failed(data)
+                        cursor.record_parse_failure()
+                        items=data.get('data',{}).get('messageList')
+                        cursor.record_messages(len(items) if isinstance(items,list) else 0,0)
+                        break
+                    cursor.record_messages(len(data['data']['messageList']),len(events))
+                    buffered.extend(events)
+                else:
+                    result.extend(buffered)
+                    cursor.acknowledge(summary)
             return result
 
 ReplySource=NowcoderReplySource

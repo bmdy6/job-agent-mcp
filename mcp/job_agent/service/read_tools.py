@@ -183,7 +183,12 @@ def status():
 
 def daily_status():
     from job_agent.store.state import read_run
-    return read_run('daily') or {}
+    from job_agent.service.heartbeat import daily_progress
+    from job_agent.config import job_agent_home
+    report=read_run('daily') or {}
+    if report:
+        report['last_business_progress_at']=daily_progress(job_agent_home(),report) or None
+    return report
 
 
 def append_event(record):
@@ -329,10 +334,11 @@ def setup_checks(*, live_probe=False, platforms=None):
         **{k:daily[k] for k in ('status','run_id','reason_code','error_type','error_message','platform','stage','frames','finished_at','last_failure') if k in daily}}
     from job_agent.store.state import read_run
     runtime = read_run('monitor') or {}
-    checks['monitor_diagnostics'] = {'ok': bool(runtime) and all(not s.get('count') for s in runtime.get('platforms', {}).values()),
+    unhealthy=any(s.get('count') or s.get('busy_starved') for s in runtime.get('platforms', {}).values())
+    checks['monitor_diagnostics'] = {'ok': bool(runtime) and not unhealthy,
                                      'required':False,'verified':bool(runtime),
                                      'status':('not_checked' if not runtime else
-                                         'failed' if any(s.get('count') for s in runtime.get('platforms', {}).values()) else 'passed'),
+                                         'failed' if unhealthy else 'passed'),
                                      'platforms': runtime.get('platforms', {}),
                                      'last_poll_at': runtime.get('last_poll_at'),
                                      'deployment': runtime.get('deployment')}
