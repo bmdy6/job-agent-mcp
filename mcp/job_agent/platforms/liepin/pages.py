@@ -268,7 +268,11 @@ def parse_detail(data, listing):
     return jd
 
 PLATFORM = 'liepin'
-CITY_CODES = {'上海': '020', '苏州': '060080', '杭州': '070020', '南京': '060020', '合肥': '080020'}
+# Standard dq codes (sent as dqs); preserve leading zeroes as strings.
+CITY_CODES = {
+    '上海': '020', '苏州': '060080', '杭州': '070020', '南京': '060020', '合肥': '080020',
+    '北京': '010', '深圳': '050090', '广州': '050020', '无锡': '060100',
+}
 SEARCH_URL = 'https://www.liepin.com/zhaopin/'
 SEARCH_PARAMS = lambda q,c: dict(key=q.keyword,dqs=c,currentPage=q.page-1)
 JOB_HOSTS = {'www.liepin.com','wow.liepin.com'}

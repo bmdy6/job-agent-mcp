@@ -417,7 +417,12 @@ def detail_text(data, expected_id):
     return data['jd'].strip()
 
 PLATFORM = 'boss'
-CITY_CODES = {'上海': '101020100', '苏州': '101190400', '杭州': '101210100', '南京': '101190100'}
+# Standard city codes; keep aligned with config.collect.DEFAULT_CITY_CODES.
+CITY_CODES = {
+    '上海': '101020100', '苏州': '101190400', '杭州': '101210100',
+    '南京': '101190100', '北京': '101010100', '深圳': '101280600',
+    '广州': '101280100', '无锡': '101190200', '合肥': '101220100',
+}
 SEARCH_BASE = 'https://www.zhipin.com/web/geek/jobs?'
 CITY_PARAM, KEYWORD_PARAM = 'city', 'query'
 JOB_ORIGIN = 'https://www.zhipin.com'

@@ -96,7 +96,7 @@ P2 当前缺口：需要已投岗位的真实人工收件样本；需要建立�
 
 [search-list.json](../../mcp/tests/fixtures/platforms/liepin/search-list.json)、[search-detail.json](../../mcp/tests/fixtures/platforms/liepin/search-detail.json)、[search-page2.json](../../mcp/tests/fixtures/platforms/liepin/search-page2.json) 是原站 DOM 的脱敏投影。列表各保留前两条，ID、公司、标题替换，详情 JD 全文保留；没有姓名、cookie 或追踪参数。第一页投影来自探索读取，第二页和详情由生产表达式读取。
 
-城市映射在 `pages.py`。上海已真机验证；苏州、杭州、南京来自用户允许参考的配置，合肥来自同一工具的城市数据，未逐城实测。不使用参考源码中过时的三位 fallback。未知城市（包括当前未核实的无锡）直接 `ValueError`，不悄悄改成全国。关键词硬过滤与 `salary_min_k` 由调度层处理。
+城市映射在 `pages.py`，覆盖苏州、上海、杭州、南京、无锡、合肥、深圳、北京、广州，与 `config/collect.py` 的标准 `dq` 编码一致，搜索 URL 参数名为 `dqs`。上海已真机验证，九城 URL 参数均有离线测试，未逐城实测。不使用参考源码中过时的三位 fallback。未知城市直接 `ValueError`，不悄悄改成全国。关键词硬过滤与 `salary_min_k` 由调度层处理。
 
 ### O 集成补充（2026-11-24）
 

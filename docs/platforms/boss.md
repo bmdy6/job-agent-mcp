@@ -75,7 +75,7 @@ P1 当前可保守限制正常粘贴文案 ≤1000 UTF-16 单元；最终配置�
 
 2026-11-24，独立空间「job-agent 采集 A」，经 `EgoBrowser` 搜索「AI应用开发」+ 上海。只读搜索和独立详情页，未点击收藏、立即沟通或任何投递入口。未见验证码、风控或登录失效；停止和异常路径通过离线测试覆盖，未在原站主动制造。
 
-- 搜索入口实际为 `/web/geek/jobs?city=101020100&query=…`；旧 `/web/geek/job` 会跳转。城市映射集中在 `pages.py`，目前覆盖上海、苏州、杭州、南京，未知城市直接拒绝，不能静默搜全国。
+- 搜索入口实际为 `/web/geek/jobs?city=101020100&query=…`；旧 `/web/geek/job` 会跳转。城市映射集中在 `pages.py`，覆盖苏州、上海、杭州、南京、无锡、合肥、深圳、北京、广州，与 `config/collect.py` 的标准编码一致；九城 URL 参数均有离线测试，未逐城访问验证。未知城市直接拒绝，不能静默搜全国。
 - 列表 `.job-card-wrap`，标题与链接 `.job-name`，薪资 `.job-salary`。卡片 `__vue__.$props.data` 只投影 `encryptJobId / brandName / cityName / salaryDesc / jobExperience / jobDegree / brandScaleName`；不读出 HR、securityId、头像等字段。原站 ID 取详情 URL 的 encryptJobId，去掉 query。
 - 首批 15 条，无页码按钮。父 PageJobs 的 `hasMore` 是结束标记，`pageVo.pageSize=15`。滚动最后一条并等待 8–15 秒后第二批返回 15 条。每次 `search(page=N)` 新建临时页，从首批滚动到第 N 批并返回切片，用完关闭；终页返回 `[]`，未加载或缺少结束证据报错。**第 N 批会重访前 N−1 批，调度的访问预算应按实际加载批次计数，不能只按 search 调用次数。** 本轮每平台只读取首批及一次回放首批+第二批，共 3 批；未到自然终页。
 - 页面薪资为 PUA 字符，例如夹具中的加密原文与模型明文 `18-35K·14薪` 对应。当前采用同一卡片 `salaryDesc` 明文还原，不使用固定字体码表，不下载字体；明文缺失且 DOM 仍加密时抛 `collection_structure`。未来若原站连模型也加密，需要另行实现字体解码。

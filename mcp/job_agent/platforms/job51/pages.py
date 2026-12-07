@@ -304,7 +304,11 @@ def parse_detail(data, listing):
     return jd
 
 PLATFORM = '51job'
-CITY_CODES = {'上海': '020000', '苏州': '070300', '杭州': '080200', '南京': '070200'}
+# Standard six-digit jobArea codes; preserve leading zeroes as strings.
+CITY_CODES = {
+    '上海': '020000', '苏州': '070300', '杭州': '080200', '南京': '070200',
+    '北京': '010000', '深圳': '040000', '广州': '030200', '无锡': '070400', '合肥': '150200',
+}
 SEARCH_URL = 'https://we.51job.com/pc/search'
 SEARCH_PARAMS = lambda q,c: dict(keyword=q.keyword,jobArea=c,pageNum=q.page)
 JOB_HOSTS = {'jobs.51job.com'}

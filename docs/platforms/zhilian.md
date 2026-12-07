@@ -82,7 +82,7 @@ P1 若使用平台默认招呼设置，保守校验 ≤500 UTF-16 单元；若�
 
 2026-11-24，独立空间「job-agent 采集 A」，通过 `EgoBrowser` 搜索「AI应用开发」+ 上海。只读取搜索和 1 个独立详情，未点击投递、沟通、收藏；未见验证码、风控或登录失效。
 
-- 旧 `/sou/jl538/?kw=…` 跳到 `/jobs/?jl=538&kw=…`。城市名到编码由 `pages.py` 映射，已配置上海 538、苏州 639、杭州 653、南京 635，未知城市报错。页码 query 在新界面不生效。
+- 旧 `/sou/jl538/?kw=…` 跳到 `/jobs/?jl=538&kw=…`。城市名到 `jl` 编码由 `pages.py` 映射，覆盖苏州 639、上海 538、杭州 653、南京 635、无锡 636、合肥 664、深圳 765、北京 530、广州 763，与 `config/collect.py` 一致；九城 URL 参数均有离线测试，未逐城访问验证。未知城市报错。页码 query 在新界面不生效。
 - 新列表 `.job-card`，卡片 `__vue__.$props.job` 白名单读取 `number / positionURL / positionUrl / name / companyName / workingExp / education / companySize`；薪资 `.job-card__salary`，地区 `.job-card__location span`。标题虽在部分 innerText 快照缺失，模型 name 可读；不读取 HR 和追踪字段。详情链接去 query，岗位 ID 使用 number。
 - 首批 20 条，列表面板 `.job-list-panel` 的 `hasMore` 标识结束。滚动最后一条、等待 8–15 秒后第二批返回 20 条。每次 search 新建临时页并从首批滚动到请求的批次，结束时关闭。**请求第 N 批实际重访前 N−1 批，调度应按底层加载批次核算预算。** 本轮首批及一次回放首批+第二批，共 3 批；自然终页未实测，终页 `[]` 通过合成测试验证。
 - 独立详情 `/jobdetail/<number>.htm`，同时支持既有 `.html` 格式；JD 当前 `.job-description__content`，兼容旧 `.describtion__detail-content / .describtion-card__detail-content`。核对详情 URL ID，返回 JD 全文。本轮 1 个详情原文 594 字符；夹具已整体替换正文。

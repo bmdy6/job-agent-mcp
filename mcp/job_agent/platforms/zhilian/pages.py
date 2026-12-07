@@ -359,7 +359,11 @@ def detail_text(data, expected_id):
     return data['jd'].strip()
 
 PLATFORM = 'zhilian'
-CITY_CODES = {'上海': '538', '苏州': '639', '杭州': '653', '南京': '635'}
+# Standard jl codes; keep aligned with config.collect.DEFAULT_CITY_CODES.
+CITY_CODES = {
+    '上海': '538', '苏州': '639', '杭州': '653', '南京': '635',
+    '北京': '530', '深圳': '765', '广州': '763', '无锡': '636', '合肥': '664',
+}
 SEARCH_BASE = 'https://www.zhaopin.com/jobs/?'
 CITY_PARAM, KEYWORD_PARAM = 'jl', 'kw'
 JOB_ORIGIN = 'https://www.zhaopin.com'

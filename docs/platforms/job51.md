@@ -146,7 +146,7 @@ PATH=$HOME/.local/bin:$PATH uv run python cli.py reconcile-51job --database ~/.j
 
 [search-list.json](../../mcp/tests/fixtures/platforms/job51/search-list.json)、[search-detail.json](../../mcp/tests/fixtures/platforms/job51/search-detail.json)、[search-page2.json](../../mcp/tests/fixtures/platforms/job51/search-page2.json) 是脱敏 DOM/运行时投影，不是原始 API 响应。列表各保留两条，ID、公司和标题替换，详情保留全文 JD，不带姓名、cookie、追踪参数。第一页来自探索读取，第二页和详情使用生产表达式。
 
-城市映射在 `pages.py`：上海已实测，苏州、杭州、南京参照配置，其他城市暂不猜编码。未知城市抛 `ValueError`。薪资下限不拼平台筛选条件，由调度层统一做硬过滤；本源不打分、不写数据库。
+城市映射在 `pages.py`：覆盖苏州、上海、杭州、南京、无锡、合肥、深圳、北京、广州，与 `config/collect.py` 的标准六位 `jobArea` 编码一致，编码保留前导零。上海已实测，九城 URL 参数均有离线测试，未逐城访问验证。未知城市抛 `ValueError`。薪资下限不拼平台筛选条件，由调度层统一做硬过滤；本源不打分、不写数据库。
 
 ### O 集成补充（2026-11-24）
 
