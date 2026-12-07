@@ -163,6 +163,35 @@ def confirm(store, config, token, *, notify=False, exclude_ids=None, should_stop
     from job_agent.service.automation import allowed
     if not allowed('delivery'):
         return '自动投递已暂停。'
+    _bind_batch(store, config, token, notify=notify, exclude_ids=exclude_ids, daily=daily)
+    cfg = config.engine
+    from job_agent.store.followup import batch_options
+    if config.delivery.max_parallel_platforms > 1 and not batch_options(store, token):
+        from job_agent.service.parallel_delivery import run_confirmed
+        run_confirmed(store, config, [token], notify=notify, daily=daily, should_stop=should_stop)
+        records = store.records()
+    else:
+        records = _run_confirmed(store, config, token, notify=notify, daily=daily, should_stop=should_stop)
+    jobs = set(store.execution_jobs(token))
+    records = [r for r in records if r.job in jobs]
+    if all(r.status != Status.PENDING for r in records):
+        store.complete_batch(token)
+    from job_agent.service.delivery_report import today_success_counts
+    from job_agent.store.reporting import hourly_times
+    from datetime import datetime
+    text = summary(records, dry_run=cfg.dry_run, details=job_details(store, records),config=config,
+                   today_success=today_success_counts(store),
+                   hourly_times=hourly_times(store.connection,{r.job.platform for r in records},datetime.now().astimezone()),
+                   auto_resume=daily)
+    counts = generation_summary(store.get_batch(token)['greetings'])
+    if counts:
+        text += '\n\n招呼语生成：' + '、'.join(f'{k} {v}' for k, v in sorted(counts.items()))
+    if notify:
+        drain_notifications(store, config)
+    return text
+
+
+def _bind_batch(store, config, token, *, notify=False, exclude_ids=None, daily=False):
     cfg = config.engine
     if daily and not (config.daily.enabled and config.daily.deliver_enabled):
         raise ValueError('Automatic confirmation requires daily delivery opt-in')
@@ -181,6 +210,12 @@ def confirm(store, config, token, *, notify=False, exclude_ids=None, should_stop
         raise ValueError('Followup requires current enabled auto policy matching its preview')
     if not followup or store.get_batch(token)['status'] != 'confirmed':
         store.confirm_batch(token, config=cfg.model_dump(), exclude_ids=exclude_ids, daily=daily)
+
+
+def _run_confirmed(store, config, token, *, notify=False, daily=False, should_stop=lambda: False,
+                   platform=None, task_space_name=None, old_cutoff=None):
+    cfg = config.engine
+    space_name = task_space_name or cfg.task_space_name
     if cfg.dry_run:
         adapters = {p: FakeAdapter() for p in cfg.platforms}
         deps = (adapters, FakePreflight(attachments=sorted({s.attachment_name for s in cfg.platforms.values() if s.attachment_name})), FakeTaskSpaces())
@@ -191,35 +226,20 @@ def confirm(store, config, token, *, notify=False, exclude_ids=None, should_stop
     safety=None
     if not cfg.dry_run:
         from job_agent.service.safety import PlatformSafety
-        safety=PlatformSafety(preflight.browser,store,config,space_name=cfg.task_space_name)
+        safety=PlatformSafety(preflight.browser,store,config,space_name=space_name)
     configure_summary_notifications(store, config, auto_resume=daily) if notify and not cfg.dry_run else store.configure_notifications([])
-    engine = DeliveryEngine(store, cfg, adapters, preflight, spaces,safety=safety)
+    engine = DeliveryEngine(store, cfg, adapters, preflight, spaces,safety=safety,
+                            platform=platform, task_space_name=task_space_name, old_cutoff=old_cutoff)
     try:
         records = engine.run(batch_token=token, should_stop=should_stop)
     finally:
         if not cfg.dry_run:
             try:
-                spaces.shutdown(cfg.task_space_name)
+                spaces.shutdown(space_name)
             finally:
-                if safety is not None and safety.space_name != cfg.task_space_name:
+                if safety is not None and safety.space_name != space_name:
                     preflight.browser.shutdown(safety.space_name)
-    jobs = set(store.execution_jobs(token))
-    records = [r for r in records if r.job in jobs]
-    if all(r.status != Status.PENDING for r in records):
-        store.complete_batch(token)
-    from job_agent.service.delivery_report import today_success_counts
-    from job_agent.store.reporting import hourly_times
-    from datetime import datetime
-    text = summary(records, dry_run=cfg.dry_run, details=job_details(store, records),config=config,
-                   today_success=today_success_counts(store),
-                   hourly_times=hourly_times(store.connection,{r.job.platform for r in records},datetime.now().astimezone()),
-                   auto_resume=daily)
-    counts = generation_summary(store.get_batch(token)['greetings'])
-    if counts:
-        text += '\n\n招呼语生成：' + '、'.join(f'{k} {v}' for k, v in sorted(counts.items()))
-    if notify:
-        drain_notifications(store, config)
-    return text
+    return records
 
 
 def send_summary(config, text):

@@ -8,6 +8,8 @@
 
 采集、投递、监听使用 `$JOB_AGENT_HOME/<platform>.automation.lock`，非阻塞 flock，繁忙时不访问平台。锁文件不能删除，进程退出自动释放。采集与投递各在本轮持有已取得的平台锁，监听按平台读取周期持有。
 
+`delivery.max_parallel_platforms` 默认 `1`，保留原有串行投递；可通过 `settings set` 设为 `2..6`，例如 `job-agent settings set delivery.max_parallel_platforms 3 --confirm`。并发模式按平台使用独立浏览器实例、SQLite 连接和 `<engine.task_space_name>-<platform>` 空间，每个平台内仍串行，并继续遵守平台锁、持久化间隔、小时/每日额度及允许时段。daily 的旧岗位优先规则在各平台内执行，慢平台的旧岗位不会阻塞其他平台的新岗位。跨平台相同身份的冷却检查与副作用前预约在同一 SQLite 事务中完成；未确认结果不重投。平台错误分别汇总，停止请求或 SIGTERM 会先停止领取新岗位、等待在途任务落库并释放锁。跟进保留现有串行路径及共享额度。
+
 外部简历同步必须通过同一入口运行整段平台操作（包含读取、上传、保存与回读），例如：
 
 ```sh

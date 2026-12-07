@@ -1,5 +1,5 @@
 """Engine queue and immutable previews on the owned job database."""
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import asdict
 import fcntl
 import hashlib
@@ -120,7 +120,7 @@ class SQLiteDeliveryStore(DailyQueue, Store):
         return result
 
     def update(self, job, status, reason, attempted_at=None, *, error_detail=''):
-        with self.transaction():
+        with (nullcontext() if self.connection.in_transaction else self.transaction()):
             if reason.value == 'agency_identity_unverified':
                 from job_agent.platforms.boss.identity import agency_evidence
                 error_detail=agency_evidence(self.identity(job),error_detail)
@@ -172,6 +172,21 @@ class SQLiteDeliveryStore(DailyQueue, Store):
                     self.refresh_notification('delivery-summary:'+row['batch_id']+':'+channel, title, body)
             if self.result_notification_hook and status != Status.PENDING and reason != Reason.INTERRUPTED:
                 self.result_notification_hook()
+
+    def reserve_effect(self, job, settings, attempted_at):
+        """Atomically reserve identity across platforms before any external effect."""
+        with self.transaction():
+            # Parallel daily execution never replays a known application, even
+            # when an older daily identity cooldown has expired or the queue is absent.
+            if self.connection.execute("SELECT 1 FROM deliveries WHERE job_id=? AND status='sent' LIMIT 1",
+                                       (self.identity(job)['id'],)).fetchone():
+                self.update(job, Status.SKIPPED, Reason.ALREADY_APPLIED)
+                return False
+            if self.duplicate_for(job, settings, attempted_at):
+                self.update(job, Status.SKIPPED, Reason.COOLDOWN)
+                return False
+            self.update(job, Status.UNVERIFIED, Reason.INTERRUPTED, attempted_at)
+            return True
 
     def history_blocked(self, job_id):
         marker=self.connection.execute("SELECT MAX(id) FROM deliveries WHERE job_id=? AND kind='readonly_retry'",(job_id,)).fetchone()[0] or 0
