@@ -47,6 +47,7 @@ class MaimaiReplyTests(unittest.TestCase):
     def test_baseline_and_unchanged_skip_dialogue(self):
         for baseline,previous in [(None,{}),(0,{'42':{'last_message_id':'9'}})]:
             store=Mock();store.monitor_baseline.return_value=baseline;store.monitor_conversations.return_value=previous
+            store.monitor_missing_conversations.return_value={}
             cursor=ConversationCursor(store,'maimai',24)
             p=fake_page(roster={**ROSTER,'messages':[{**ROW,'badge':0}]})
             self.assertEqual(self.fetch(p,cursor),[])
@@ -56,6 +57,7 @@ class MaimaiReplyTests(unittest.TestCase):
     def test_unread_baseline_and_changed_select(self):
         for baseline,previous in [(None,{}),(0,{'42':{'last_message_id':'8'}})]:
             store=Mock();store.monitor_baseline.return_value=baseline;store.monitor_conversations.return_value=previous
+            store.monitor_missing_conversations.return_value={}
             cursor=ConversationCursor(store,'maimai',24)
             self.assertEqual(len(self.fetch(fake_page(),cursor)),1)
             self.assertIn('42',cursor.pending)

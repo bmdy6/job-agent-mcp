@@ -35,5 +35,15 @@ def ingest(store, platform, events, *, cursor=None):
             seen.add(key)
             added += 1
         if cursor is not None:
+            if platform == 'zhilian':
+                for summary in cursor.pending.values():
+                    if not summary.last_message_id.startswith('summary:') or summary.last_time is None:
+                        continue
+                    latest = next((e for e in events if e.platform == platform
+                        and e.direction in {'incoming','outgoing'} and (platform, e.message_id) in seen
+                        and e.message_id.startswith(summary.conversation_id+':')
+                        and e.occurred_at >= summary.last_time), None)
+                    if latest:
+                        store.bind_monitor_summary(platform, summary, latest.message_id)
             cursor.commit(store)
         return added

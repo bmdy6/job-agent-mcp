@@ -241,7 +241,7 @@ def prepared(changes):
         # Pydantic errors may contain credential references or arbitrary user text.
         raise ValueError('Settings validation failed; check field types, ranges and cross-field constraints') from None
     home = job_agent_home()
-    sources = {name: read_source(home/name) for name in ('config.yaml', 'daily.yaml')}
+    sources = {name: read_source(home/name) for name in ('config.yaml', 'config.override.yaml', 'daily.yaml')}
     texts = {name: (raw or b'').decode('utf-8') for name, raw in sources.items()}
     import yaml
     try:
@@ -250,6 +250,9 @@ def prepared(changes):
     except Exception:
         raise ValueError('Settings edits require valid mappings without duplicate keys, anchors, aliases or merges') from None
     main = yaml.safe_load(texts['config.yaml']) or {}
+    override = yaml.safe_load(texts['config.override.yaml']) or {}
+    from job_agent.config.layers import deep_merge
+    main = deep_merge(main, override)
     extension = yaml.safe_load(texts['daily.yaml']) or {}
     diffs = []
     for path in changes:
@@ -263,6 +266,8 @@ def prepared(changes):
         sentinel = object()
         owner = ('daily.yaml' if len(parts)>1 and lookup(main, child, sentinel) is sentinel
                  and lookup(extension, child, sentinel) is not sentinel else 'config.yaml')
+        if lookup(override, parts, sentinel) is not sentinel:
+            owner = 'config.override.yaml'
         texts[owner] = patch_value(texts[owner], parts, new)
         diffs.append(dict(path=path, before=redacted({parts[-1]: old})[parts[-1]], after=new, file=owner))
     return sources, texts, diffs
