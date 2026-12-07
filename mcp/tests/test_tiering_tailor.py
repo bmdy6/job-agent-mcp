@@ -453,3 +453,14 @@ class GuardTests(TailorFixture):
         with patch('job_agent.service.settings.atomic_write', side_effect=corrupt), self.assertRaises(ValueError):
             update_settings({'tailor.truth_sources.master_resume_path': '$JOB_AGENT_HOME/master.md'}, confirm=True)
         self.assertFalse((self.home/'config.yaml').exists())
+
+    def test_monitor_load_settings_allows_zhilian_send_message_when_tailor_enabled(self):
+        from job_agent.monitor.config import _select_monitor
+        from job_agent.config import Settings
+        raw = {
+            'tailor': {'enabled': True},
+            'engine': {'platforms': {'zhilian': {'greeting_mode': 'send_message', 'greeting_max_length': 1000}}},
+        }
+        cfg = Settings.model_validate(_select_monitor(raw))
+        self.assertEqual(cfg.engine.platforms['zhilian'].greeting_mode, 'send_message')
+        self.assertEqual(cfg.engine.platforms['zhilian'].greeting_max_length, 1000)

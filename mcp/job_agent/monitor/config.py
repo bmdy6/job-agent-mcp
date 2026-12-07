@@ -40,7 +40,7 @@ def _select_monitor(data):
         tailoring = selected.get('tailor', {})
         fields = ('rate', 'daily_limit', 'interval_seconds', 'expected_account_type')
         if isinstance(tailoring, dict) and tailoring.get('enabled') is True:
-            fields += ('greeting_max_length',)
+            fields += ('greeting_max_length', 'greeting_mode')
         engine['platforms'] = {
             name: _select(options, 'engine.platforms entry', PlatformSettings,
                           fields)
