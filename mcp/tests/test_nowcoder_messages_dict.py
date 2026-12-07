@@ -50,6 +50,96 @@ class DictMessageTests(unittest.TestCase):
             with self.subTest(content=content):
                 self.assertEqual(self.events(content), [])
 
+    def test_single_rich_text_segment(self):
+        for color, router in [(None, None), ('蓝色', '详情页')]:
+            with self.subTest(color=color, router=router):
+                content = {'richTextMsg': {'richTextList': [
+                    {'text': '  请了解岗位详情  ', 'color': color, 'router': router},
+                ]}}
+                events = self.events(content)
+                self.assertEqual(len(events), 1)
+                self.assertEqual(events[0].body, '请了解岗位详情')
+                self.assertEqual(events[0].direction, 'incoming')
+
+    def test_multiple_rich_text_segments(self):
+        content = {'richTextMsg': {'richTextList': [
+            {'text': '  欢迎了解', 'color': None, 'router': None},
+            {'text': '研发岗位', 'color': '蓝色', 'router': '岗位详情'},
+            {'text': '，可预约 沟通。  ', 'color': None, 'router': '预约页'},
+        ]}}
+        self.assertEqual(self.events(content)[0].body, '欢迎了解研发岗位，可预约 沟通。')
+
+    def test_rich_text_with_other_message_keys_none(self):
+        content = {
+            'textMsg': None,
+            'msgWithOption': None,
+            'examInviteMsg': None,
+            'resumeExchangeMsg': None,
+            'resumeMsg': None,
+            'linkMsg': None,
+            'imageMsg': None,
+            'emojiMsg': None,
+            'revokeMsg': None,
+            'jobCardMsg': None,
+            'richTextMsg': {'richTextList': [
+                {'text': '你好，', 'color': None, 'router': None},
+                {'text': '欢迎沟通。', 'color': '黑色', 'router': '会话页'},
+            ]},
+        }
+        self.assertEqual(self.events(content)[0].body, '你好，欢迎沟通。')
+
+    def test_rich_text_allows_none_and_missing_text_segments(self):
+        content = {'richTextMsg': {'richTextList': [
+            {'text': None, 'color': None, 'router': None},
+            {'text': '岗位'},
+            {'color': '蓝色', 'router': '详情页'},
+            {'text': '沟通'},
+            {'text': None},
+        ]}}
+        self.assertEqual(self.events(content)[0].body, '岗位沟通')
+
+    def test_direct_text_fields_keep_precedence(self):
+        for key in ('richTextMsg', 'msgWithOption'):
+            for field in ('text', 'content'):
+                with self.subTest(key=key, field=field):
+                    content = {key: {field: '原有正文', 'richTextList': []}}
+                    self.assertEqual(self.events(content)[0].body, '原有正文')
+
+    def test_invalid_rich_text_list_shape_is_rejected(self):
+        for segments in ([], None, {}, '正文', 1, True, ({'text': '正文'},)):
+            with self.subTest(segments=segments):
+                with self.assertRaises(pages.Unverified):
+                    self.events({'richTextMsg': {'richTextList': segments}})
+
+    def test_empty_rich_text_body_is_rejected(self):
+        for segments in ([{'text': ''}], [{'text': '  '}, {'text': '\n\t'}],
+                         [{'text': None}], [{}], [{'text': None}, {}, {'text': ' '}]):
+            with self.subTest(segments=segments):
+                with self.assertRaises(pages.Unverified):
+                    self.events({'richTextMsg': {'richTextList': segments}})
+
+    def test_non_dict_rich_text_segment_is_rejected(self):
+        for segment in (None, '正文', [], 1, True):
+            with self.subTest(segment=segment):
+                with self.assertRaises(pages.Unverified):
+                    self.events({'richTextMsg': {'richTextList': [{'text': '正文'}, segment]}})
+
+    def test_non_string_rich_text_segment_text_is_rejected(self):
+        for text in (1, True, [], {}):
+            with self.subTest(text=text):
+                with self.assertRaises(pages.Unverified):
+                    self.events({'richTextMsg': {'richTextList': [
+                        {'text': '有效正文'}, {'text': text},
+                    ]}})
+
+    def test_invalid_rich_text_does_not_fall_back_to_other_messages(self):
+        with self.assertRaises(pages.Unverified):
+            self.events({'richTextMsg': {'richTextList': []}, 'imageMsg': {}})
+
+    def test_rich_text_list_is_not_supported_for_msg_with_option(self):
+        with self.assertRaises(pages.Unverified):
+            self.events({'msgWithOption': {'richTextList': [{'text': '正文'}]}})
+
     def test_invalid_sender_still_rejected(self):
         for sender in (8, None, True, {}, 'unknown'):
             with self.subTest(sender=sender):
