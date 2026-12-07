@@ -219,7 +219,7 @@ class RiskAndCleanupTest(unittest.TestCase):
         from job_agent.engine.models import Status,Reason
         import json
         config=Settings(engine={'backend':'own','dry_run':False,'live_send_enabled':True,'platforms':{
-            p:{'enabled':True,'greeting':'hi','greeting_max_length':500,'rate':{'interval_seconds':[0,0],'allowed_hours':['09:00','18:00']}}
+            p:{'enabled':True,'greeting':'hi','greeting_max_length':200 if p=='zhilian' else 500,'rate':{'interval_seconds':[0,0],'allowed_hours':['09:00','18:00']}}
             for p in ('boss','zhilian')}})
         noon=datetime(2026,11,30,12,tzinfo=ZoneInfo(config.engine.timezone))
         engine=partial(DeliveryEngine,clock=noon.timestamp)
@@ -248,7 +248,7 @@ class EntryPointTest(unittest.IsolatedAsyncioTestCase):
         import job_agent.server as server
         with tempfile.TemporaryDirectory() as tmp,patch.dict(os.environ,{'JOB_AGENT_HOME':tmp}):
             home=Path(tmp)
-            home.joinpath('config.yaml').write_text(yaml.safe_dump({'engine':{'backend':'own','platforms':{'zhilian':{'enabled':True,'greeting_max_length':500}}}}))
+            home.joinpath('config.yaml').write_text(yaml.safe_dump({'engine':{'backend':'own','platforms':{'zhilian':{'enabled':True,'greeting_max_length':200}}}}))
             with Store() as store:pass
             from state_helpers import write_state_file
             write = lambda path, value: write_state_file(path, __import__('json').dumps(value))

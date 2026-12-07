@@ -31,7 +31,9 @@ def sync_default_greeting(platform, confirm=False):
             page.wait_for('.greeting-left-nav__item')
             page.click(site.NAV)
             page.wait_for('.greeting-list__item')
-            return {'platform':platform,'supported':True,**site.synchronize(page,text,confirm)}
+            return {'platform':platform,'supported':True,
+                    **config.engine.greeting_selection(platform),
+                    **site.synchronize(page,text,confirm)}
         finally:
             page.close()
             browser.shutdown(name)

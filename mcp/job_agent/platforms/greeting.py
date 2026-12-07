@@ -5,6 +5,19 @@ import re
 import unicodedata
 
 
+def utf16_length(text: str) -> int:
+    return len(text.encode('utf-16-le')) // 2
+
+
+# Python str.split whitespace, also usable by the browser acknowledgment regex.
+WHITESPACE_PATTERN = r'[\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]'
+
+
+def normalize_whitespace(text: str) -> str:
+    """Ignore rendered whitespace only; preserve punctuation, case and wording."""
+    return re.sub(WHITESPACE_PATTERN, '', text)
+
+
 def prepare_greeting(platform: str, text: str, separator: str = '；', *, paragraph_separator=None) -> str:
     spec = spec_for(platform)
     if separator not in {'；', ' '}:
@@ -39,8 +52,7 @@ def same_text(actual, expected):
     """
     if not isinstance(actual, str) or not isinstance(expected, str) or not expected.strip():
         return False
-    squash = lambda text: ''.join(text.split())
-    return squash(actual) == squash(expected)
+    return normalize_whitespace(actual) == normalize_whitespace(expected)
 
 
 AI_CLICHE_TERMS = (

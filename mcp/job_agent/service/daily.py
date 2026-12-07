@@ -185,9 +185,16 @@ def delivery_message(report):
                 report['next_resume_at']=next_resume(load_config(),report.get('delivery',{}),context['when'],
                                                    hourly_times=context['hourly_times'])
     from job_agent.service.llm_usage import summary, compact_text
-    extra_lines=[compact_text(summary(load_config()))]
+    config = load_config()
+    extra_lines=[compact_text(summary(config))]
     if report.get('greeting_generation'):
         extra_lines.append('招呼语生成：' + '、'.join(f'{k} {v}' for k, v in sorted(report['greeting_generation'].items())))
+    for platform in report.get('delivery', {}):
+        settings = config.engine.platforms.get(platform)
+        if settings and settings.greeting_mode == 'platform_default':
+            from job_agent.platforms.zhilian.greeting import DEFAULT_NOTICE
+            from job_agent.platforms.spec import PLATFORM_LABELS
+            extra_lines.append(PLATFORM_LABELS.get(platform, platform) + '：' + DEFAULT_NOTICE)
     title, text = render(report.get('delivery', {}), state='failed' if report.get('errors') else report.get('status', 'completed'),
                   today_success=report.get('today_success'), today_receipts=report.get('today_receipts'),
                   round_receipts=report.get('round_receipts'), receipt_date=report.get('receipt_date'),

@@ -4,6 +4,7 @@ from time import time
 from job_agent.browser.base import Browser, Page, PageTimeout, BrowserError
 from job_agent.engine.models import Job
 from job_agent.platforms.zhilian import pages, receipt_reader
+from job_agent.platforms.zhilian.greeting import MAX_UTF16_UNITS, validate_greeting
 
 
 class ApplicationNotStarted(pages.PlatformStateError):
@@ -89,9 +90,7 @@ class ZhilianAdapter:
     def send_greeting(self, greeting: str) -> None:
         if self.attempted:
             raise pages.PlatformStateError('同一会话禁止重复提交')
-        maximum = min(500, self._setting('greeting_max_length', 500))
-        if not greeting.strip() or pages.utf16_length(greeting) > maximum:
-            raise ValueError('招呼语为空或超长；拒绝截断')
+        validate_greeting(greeting, self._setting('greeting_max_length', MAX_UTF16_UNITS))
         if self._setting('greeting_mode', self.greeting_mode) != self.greeting_mode:
             raise ValueError('招呼方式与平台架构不一致')
         if self._setting('attachment_name', ''):

@@ -27,9 +27,13 @@
 
 BOSS 使用 Shift+Enter 换行；空行连按两次。回执核对继续忽略空白，其他字符必须一致。猎聘未核实的编辑器仍沿用原安全展平方式。
 
-智联为账号默认招呼语 `platform_default`，没有逐岗位输入框。2026-11-28 Ego Lite 只读检查：编辑器是 `textarea rows=4 maxlength=200`，输入逻辑保留原值，保存方法仅 `trim()` 首尾，内部空行在客户端保留；列表展示为普通空白折叠。未保存、未发送，服务端保存和实际消息显示仍需 Claude 后续验证。平台配置上限 500 和新增编辑器上限 200 是不同约束。若后续真实验收不支持空行，将智联 separator 改成 `""`。逐岗位智联预览只是草稿，不能轮流修改账号默认语。
+智联为账号默认招呼语 `platform_default`，没有逐岗位输入框。2026-11-28 Ego Lite 只读检查：编辑器是 `textarea rows=4 maxlength=200`，输入逻辑保留原值，保存方法仅 `trim()` 首尾，内部空行在客户端保留；列表展示为普通空白折叠。未保存、未发送，服务端保存和实际消息显示仍需 Claude 后续验证。智联配置、申请校验和设置同步统一限制为 200 UTF-16 单位（emoji 通常占 2 单位）；超限明确拒绝，即使站点已有旧长文案也不复用，不截断。若后续真实验收不支持空行，将智联 separator 改成 `""`。逐岗位智联预览只是草稿，不能轮流修改账号默认语。
 
 51job、牛客配置 `greeting_mode: none`，不生成、不发送招呼语。模式不被本次更新自动改变。
+
+固定招呼语按 UTF-16 长度选择 `default` 或 `short`；与短稿同文且不同于默认稿时标记 `short`，其他平台覆盖归为 `default`。预览、生成 trace 和批次保存 `selected_variant / greeting_mode / platform_cap / fallback_reason`，默认稿超限切短稿标记 `default_exceeds_platform_cap`。这些字段描述配置底稿；付费生成或通用兜底的实际来源仍看 `source / reason`，实际期望文案版本看 `greeting_version`。MCP 预览和已有投递的只读岗位查询附带 `greeting_metadata`；旧批次缺失的元数据保持未知，不按当前配置倒推。
+
+`platform_default` 的本地文案标记为 `expected_site_default`，`site_default_verified: false`；预览和摘要提示“由站点账户默认招呼语发送（需与本地短文案保持同步）”，不代表站点设置或实际发出的正文已经核验。daily 不调用同步设置。显式默认语同步预览保留原有 `current / desired` 字段，并增加不含正文的 `comparison`：`match / drift / invalid_desired / invalid_current`、双方 UTF-16 长度及上限。比较忽略空白，长度仍按完整原文计算；仅空白变化不写设置，非空白内容仍须一致。
 
 ## 51job 桌面核查（2026-11-30）
 

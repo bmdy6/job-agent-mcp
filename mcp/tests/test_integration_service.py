@@ -22,7 +22,7 @@ class IntegrationServiceTests(unittest.TestCase):
         self.db = SQLiteDeliveryStore(Path(self.tmp.name)/'dry.sqlite')
         self.addCleanup(self.db.close)
         self.config = Settings.model_validate({'engine': {'monitor': {'interval_minutes': 3}, 'platforms': {
-            p: {'enabled': True, 'greeting': '完整招呼语', 'greeting_max_length': 500,
+            p: {'enabled': True, 'greeting': '完整招呼语', 'greeting_max_length': 200 if p == 'zhilian' else 500,
                 'interval_seconds': 0, 'greeting_mode': 'platform_default' if p == 'zhilian' else 'send_message'}
             for p in ('boss','zhilian','liepin','51job')}}})
         self.ids = [self.db.upsert_job(platform=p, platform_job_id=p+'-1',url='https://example.com/'+p)

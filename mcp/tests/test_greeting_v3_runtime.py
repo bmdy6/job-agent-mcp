@@ -39,6 +39,10 @@ class RuntimeTests(unittest.TestCase):
     def test_cache_and_usage_and_unlimited_payload(self):
         text, trace = generate(self.job, self.cfg)
         self.assertEqual(text,TEXT)
+        self.assertEqual(trace['selected_variant'], 'default')
+        self.assertEqual(trace['greeting_mode'], 'send_message')
+        self.assertEqual(trace['platform_cap'], 1000)
+        self.assertEqual(trace['fallback_reason'], '')
         self.assertTrue(lint_greeting(text)['ok'])
         payload=self.request.call_args.args[0]
         self.assertEqual(payload['model'],'gpt-6.1-sol')
@@ -46,7 +50,10 @@ class RuntimeTests(unittest.TestCase):
         self.assertFalse({'max_tokens','max_completion_tokens','thinking','reasoning_effort'} & payload.keys())
         self.assertEqual(generate(self.job,self.cfg)[0],TEXT)
         self.request.assert_called_once()
-        self.assertTrue(generate(self.job,self.cfg)[1]['cache_hit'])
+        cached_trace = generate(self.job,self.cfg)[1]
+        self.assertTrue(cached_trace['cache_hit'])
+        self.assertEqual(cached_trace['greeting_version'], trace['greeting_version'])
+        self.assertEqual(cached_trace['greeting_text_role'], 'intended_message')
         with sqlite3.connect(Path(self.temp.name)/'greeting-generation.sqlite3') as db:
             row=db.execute('SELECT run_id,total_tokens,duration_ms,status FROM calls').fetchone()
             self.assertTrue(row[0]); self.assertEqual(row[1],70);self.assertGreaterEqual(row[2],0);self.assertEqual(row[3],'generated')
@@ -91,6 +98,8 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(cached, text)
         self.assertTrue(cached_trace['cache_hit'])
         self.assertEqual(cached_trace['reason'], 'lint:choppy')
+        self.assertEqual(cached_trace['greeting_mode'], 'send_message')
+        self.assertEqual(cached_trace['selected_variant'], 'default')
         self.assertEqual(self.request.call_count, 2)
 
     def test_provider_failure_is_not_retried_or_leaked(self):
@@ -200,7 +209,7 @@ class RuntimeTests(unittest.TestCase):
         from unittest.mock import MagicMock
         from job_agent.service.greeting_sync import sync_default_greeting
         self.cfg.engine.platforms['zhilian'].greeting_mode='platform_default'
-        self.cfg.engine.platforms['zhilian'].greeting_max_length=500
+        self.cfg.engine.platforms['zhilian'].greeting_max_length=200
         self.cfg.engine.platforms['zhilian'].greeting=TEXT
         self.cfg.engine.platforms['zhilian'].greeting_paragraph_separator=''
         browser=MagicMock()

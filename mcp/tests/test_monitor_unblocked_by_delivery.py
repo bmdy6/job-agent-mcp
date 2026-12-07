@@ -48,7 +48,7 @@ class MonitorUnblockedTests(unittest.TestCase):
     def run_delivery(self, platforms):
         cfg = Settings(engine={'dry_run': False, 'live_send_enabled': True,
             'timezone': 'UTC', 'platforms': {p: {'enabled': True,
-                'greeting': '你好', 'greeting_max_length': 500, 'daily_limit': 10,
+                'greeting': '你好', 'greeting_max_length': 200 if p == 'zhilian' else 500, 'daily_limit': 10,
                 'rate': {'interval_seconds': [30, 30], 'hourly_limit': 20,
                          'allowed_hours': ['00:00', '23:59'], 'timezone': 'UTC'}}
                 for p in set(platforms)}}).engine

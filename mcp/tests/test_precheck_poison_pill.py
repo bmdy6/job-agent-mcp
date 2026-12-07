@@ -51,7 +51,7 @@ class PoisonPillTests(unittest.TestCase):
 
     def test_retry_cap_preserves_safety_states(self):
         cfg = Settings().engine
-        cfg.platforms['zhilian'].greeting_max_length = 500
+        cfg.platforms['zhilian'].greeting_max_length = 200
         cfg.platforms['zhilian'].enabled = True
         for status, reason in [(Status.UNVERIFIED, Reason.EFFECT_ERROR),
                                (Status.FAILED, Reason.RISK_CONTROL),
