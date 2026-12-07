@@ -14,6 +14,17 @@ from job_agent.monitor.notification_groups import prepare_group, GroupError
 log = logging.getLogger(__name__)
 
 
+def _merged_body(group, zone):
+    """Fold whitespace-equivalent bodies for display; retain first text/time."""
+    rows = {}
+    for reply, _, stamp, _, _ in group:
+        key = ' '.join(reply['body'].split())
+        if key not in rows:
+            rows[key] = [f"[{stamp.astimezone(zone):%H:%M}] {reply['body']}", 0]
+        rows[key][1] += 1
+    return '\n'.join(text + (f'（×{count}）' if count > 1 else '') for text, count in rows.values())
+
+
 def poll_replies(store, config, *, wait_for_classification=False):
     result = {'sent': 0, 'failed': 0, 'skipped': 0, 'suppressed': 0}
     channels = {name: c for name, c in config.notify.channels.items() if c.enabled}
@@ -83,7 +94,7 @@ def poll_replies(store, config, *, wait_for_classification=False):
             if merged:
                 from zoneinfo import ZoneInfo
                 zone = ZoneInfo(config.engine.timezone)
-                body = '\n'.join(f"[{item[2].astimezone(zone):%H:%M}] {item[0]['body']}" for item in group)
+                body = _merged_body(group, zone)
             if not is_status and not prior and category != 'rejection':
                 from job_agent.service.draft_reply import suggest
                 draft_key = tuple(item[0]['id'] for item in group)
