@@ -21,7 +21,7 @@ SCHEMA = Settings.model_json_schema()
 
 def protected(name):
     return (name == 'key_source' or name.startswith('vault_')
-            or name in {'knowledge_profile_paths', 'output_dir'}
+            or name in {'knowledge_profile_paths', 'resume_template_html', 'output_dir'}
             or name.endswith(('_env', '_path', '_token', '_secret', '_key')))
 
 
@@ -174,7 +174,7 @@ def flattened(changes):
     def visit(path, value):
         parts = path_parts(path)
         if any(protected(p) for p in parts) and path not in {
-                'tailor.truth_sources.master_resume_path', 'tailor.truth_sources.knowledge_profile_paths',
+                'tailor.truth_sources.master_resume_path', 'tailor.truth_sources.resume_template_html', 'tailor.truth_sources.knowledge_profile_paths',
                 'tailor.truth_sources.greeting_facts_path', 'tailor.output_dir'}:
             raise ValueError('Credential and path fields cannot be modified')
         if len(parts)==2 and parts[0]=='prompts' and value:

@@ -19,11 +19,14 @@ class TieringTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, JOB_AGENT_HOME=home):
             update_settings({'tiering.enabled': True, 'tiering.city_bonuses.苏州': 25,
                              'tailor.truth_sources.master_resume_path': home+'/master.md',
+                             'tailor.truth_sources.resume_template_html': '$JOB_AGENT_HOME/resume.html',
                              'tailor.truth_sources.knowledge_profile_paths': [home+'/profile.md'],
                              'tailor.output_dir': home+'/artifacts'}, confirm=True)
+            self.assertEqual(load_config().tailor.truth_sources.resume_template_html, '$JOB_AGENT_HOME/resume.html')
             self.assertTrue(load_config().tiering.enabled)
             self.assertEqual(load_config().tiering.city_bonuses['苏州'], 25)
             self.assertNotIn(home, str(get_settings('tailor')['settings']))
+            self.assertEqual(get_settings('tailor')['settings']['truth_sources']['resume_template_html'], {'configured': True})
 
     def test_salary_guard_and_explanations(self):
         from job_agent.engine.tiering import evaluate
@@ -80,7 +83,7 @@ class TailorFixture(unittest.TestCase):
         (self.home/'master.md').write_text('# 示例候选人\n使用 Python 开发检索服务。\n负责离线回归测试。\n电话：13812345678\n')
         self.cfg = Settings(tailor={'enabled': True, 'truth_sources': {'master_resume_path': '$JOB_AGENT_HOME/master.md'}})
         self.job = dict(id=7, platform='boss', platform_job_id='synthetic', title='AI工程师', company='Example',
-                        jd='Python 检索服务', city='苏州', salary='8-15K', hr_name='王女士', hr_title='总监')
+                        jd='Python 检索服务，需要开发和维护检索接口，负责离线回归测试，持续改进服务质量与团队协作。', city='苏州', salary='8-15K', hr_name='王女士', hr_title='总监')
 
     def workflow(self, client=None):
         from job_agent.tailor_graph import TailorWorkflow
@@ -208,7 +211,7 @@ class TailorTests(TailorFixture):
                             with self.assertRaises((ValueError, FileNotFoundError)):
                                 flow.approve(run['id'])
 
-    def test_only_groups_with_selected_content_are_rendered(self):
+    def test_unselected_sections_are_preserved(self):
         (self.home/'master.md').write_text('# 示例候选人\n## 工作经历\n### **示例公司****开发工程师**\n'
                                          '- 使用 Python 开发检索服务。\n### 未选公司 | 测试工程师\n'
                                          '- 负责离线回归测试。\n## 项目经历\n### 空壳项目\n')
@@ -224,10 +227,10 @@ class TailorTests(TailorFixture):
         self.assertEqual(run['status'], 'pending_approval')
         for kind, path in run['preview']['artifacts'].items():
             text = Path(path).read_text()
-            self.assertIn('示例公司 · 开发工程师', text)
+            self.assertIn('示例公司', text)
             self.assertIn('使用 Python 开发检索服务', text)
             for empty in ('未选公司', '项目经历', '空壳项目'):
-                self.assertNotIn(empty, text, kind)
+                self.assertIn(empty, text, kind)
 
     def test_revision_reselects_and_rewrites_using_feedback_and_jd(self):
         client = FakeLLM(failures=1)
@@ -249,7 +252,7 @@ class TailorTests(TailorFixture):
         self.assertEqual(run['status'], 'pending_approval')
         self.assertEqual(run['revisions'], 1)
         self.assertIn('我负责过离线回归测试。', run['preview']['greeting'])
-        self.assertNotIn('Python', Path(run['preview']['artifacts']['markdown']).read_text())
+        self.assertIn('Python', Path(run['preview']['artifacts']['markdown']).read_text())
 
     def test_greeting_failure_uses_deterministic_grounded_prose(self):
         from job_agent.service.model_requests import ProviderRejected, ProviderUnknown
@@ -300,7 +303,7 @@ class TailorTests(TailorFixture):
             paths = approved['preview']['artifacts']
             self.assertEqual(set(paths), {'markdown', 'html'})
             self.assertIn('@media print', Path(paths['html']).read_text())
-            self.assertNotIn('13812345678', Path(paths['markdown']).read_text())
+            self.assertIn('13812345678', Path(paths['markdown']).read_text())
             self.assertEqual(flow.approve(ident)['status'], 'approved')
 
     def test_critic_two_revisions_then_review(self):
@@ -356,7 +359,7 @@ class IntegrationTests(TailorFixture):
         self.cfg.tiering = TieringSettings(enabled=True, city_bonuses={'苏州': 25}, hr_activity_bonuses={'刚刚活跃': 20})
         self.cfg.engine = Settings(engine={'platforms': {'boss': {'enabled': True, 'greeting_max_length': 200, 'daily_limit': 2}}}).engine
         with SQLiteDeliveryStore(self.home/'jobs.sqlite3', dry_run=False) as store:
-            common = dict(platform='boss', title='AI', city='苏州', jd='双休', url='https://example.test/job')
+            common = dict(platform='boss', title='AI', city='苏州', jd=self.job['jd']+'双休', url='https://example.test/job')
             s = store.upsert_job(platform_job_id='s', company='Example S', salary='8-15K', legacy_score=60, **common)
             low = store.upsert_job(platform_job_id='low', company='Example Low', salary='30-50K', legacy_score=40, hr_activity='unknown', **common)
             active = store.upsert_job(platform_job_id='active', company='Example Active', salary='30-50K', legacy_score=35, hr_activity='now', **common)
@@ -381,7 +384,7 @@ class IntegrationTests(TailorFixture):
                             engine={'dry_run': False, 'live_send_enabled': True, 'platforms': {'boss': {'enabled': True, 'greeting_max_length': 200, 'daily_limit': 2}}})
         self.cfg.followup.enabled = False
         with SQLiteDeliveryStore(self.home/'jobs.sqlite3', dry_run=False) as store:
-            s = store.upsert_job(platform='boss', platform_job_id='s', url='https://example.test/s', company='S', title='AI', city='苏州', salary='8-15K', legacy_score=80)
+            s = store.upsert_job(platform='boss', platform_job_id='s', url='https://example.test/s', company='S', title='AI', city='苏州', salary='8-15K', legacy_score=80, jd=self.job['jd'])
             a = store.upsert_job(platform='boss', platform_job_id='a', url='https://example.test/a', company='A', title='AI', salary='30-50K')
             attempted = []
             def confirm(store, cfg, token, **kwargs):
@@ -405,7 +408,7 @@ class IntegrationTests(TailorFixture):
         from job_agent.service.tailor import route_jobs
         import time
         with Store() as store:
-            jid = store.upsert_job(platform='boss', platform_job_id='synthetic', company='Example', title='AI')
+            jid = store.upsert_job(platform='boss', platform_job_id='synthetic', company='Example', title='AI', jd=self.job['jd'])
             store.record_delivery(jid, status='sent')
             class Source:
                 platform = 'boss'
@@ -511,8 +514,12 @@ class GuardTests(TailorFixture):
         with self.workflow() as flow:
             run = flow.run(self.job)
             content = Path(run['preview']['artifacts']['markdown']).read_text()
-            self.assertIn('负责可复用组件', content)
-            self.assertNotIn('13812345678', content)
+            self.assertNotIn('负责可复用组件', content)
+            self.assertIn('13812345678', content)
+            from job_agent.tailor_graph.truth import load_truth
+            facts, _ = load_truth(self.cfg.tailor, self.cfg.scoring.max_input_chars)
+            self.assertIn('负责可复用组件。', [f['text'] for f in facts])
+            self.assertNotIn('13812345678', str(facts))
             self.assertNotIn('fixture-value', content)
 
     def test_greeting_length_requires_revision_without_truncation(self):
@@ -589,3 +596,164 @@ class GuardTests(TailorFixture):
         cfg = Settings.model_validate(_select_monitor(raw))
         self.assertEqual(cfg.engine.platforms['zhilian'].greeting_mode, 'send_message')
         self.assertEqual(cfg.engine.platforms['zhilian'].greeting_max_length, 1000)
+
+
+class TemplateAndGuardTests(TailorFixture):
+    def test_markdown_keeps_whole_resume_and_reorders_only_projects(self):
+        source = ('# 示例候选人\n邮箱：candidate@example.test\n## 教育背景\n合成大学\n'
+                  '## 工作经历\n### 示例公司\n负责离线回归测试。\n'
+                  '## 项目经历\n### 页面项目\n- 开发静态页面。\n### 检索项目\n'
+                  '- 使用 Python 开发检索服务。\n  - 保留嵌套条目。\n## 其他\n原样保留。\n')
+        (self.home/'master.md').write_text(source)
+        with self.workflow() as flow:
+            run = flow.run(self.job)
+        actual = Path(run['preview']['artifacts']['markdown']).read_text()
+        first = '### 页面项目\n- 开发静态页面。\n'
+        second = '### 检索项目\n- 使用 Python 开发检索服务。\n  - 保留嵌套条目。\n'
+        self.assertEqual(actual, source.replace(first+second, second+first))
+        self.assertNotIn('定向简历', actual)
+
+    def template(self):
+        source = ('<!DOCTYPE html>\r\n<html lang="zh"><head><meta charset="utf-8">'
+                  '<title>原版简历</title><style>/* 原样 */ .card { color: navy; } @page{size:A4}</style>'
+                  '</head><body><header>示例候选人 candidate@example.test</header>'
+                  '<section><h2>教育背景</h2><ul><li>大学 B</li><li>大学 Python</li></ul></section>'
+                  '<section><h2>工作经历</h2><p>示例公司，完整工作经历。</p></section>'
+                  '<section><h2>项目经历</h2><div class="cards">'
+                  '<div class="card"><h3>页面项目</h3><p>开发静态页面。</p></div>\n<!-- keep -->\n'
+                  '<div class="card"><h3>检索项目</h3><p>Python 检索服务。</p>'
+                  '<ul><li>离线测试。</li><li>Python 检索接口。</li></ul></div>'
+                  '</div></section><footer>所有模块都保留 &amp; 完整。</footer></body></html>')
+        path = self.home/'原版 简历.html'
+        path.write_bytes(source.encode())
+        self.cfg.tailor.truth_sources.resume_template_html = '$JOB_AGENT_HOME/原版 简历.html'
+        return path, source
+
+    def test_html_preserves_template_bytes_except_local_sibling_order(self):
+        import hashlib
+        path, source = self.template()
+        client = FakeLLM()
+        with self.workflow(client) as flow:
+            run = flow.run(self.job)
+            state = flow._state(run['id']).values
+        actual = Path(run['preview']['artifacts']['html']).read_bytes().decode()
+        a = '<div class="card"><h3>页面项目</h3><p>开发静态页面。</p></div>'
+        b = ('<div class="card"><h3>检索项目</h3><p>Python 检索服务。</p>'
+             '<ul><li>离线测试。</li><li>Python 检索接口。</li></ul></div>')
+        reordered_b = b.replace('<li>离线测试。</li><li>Python 检索接口。</li>',
+                                '<li>Python 检索接口。</li><li>离线测试。</li>')
+        self.assertEqual(actual, source.replace(a+'\n<!-- keep -->\n'+b, reordered_b+'\n<!-- keep -->\n'+a))
+        self.assertIn(hashlib.sha256(path.read_bytes()).hexdigest(), state['source_hashes'])
+        for stage, data in client.calls:
+            self.assertNotIn('candidate@example.test', str(data), stage)
+            self.assertNotIn('<style>', str(data), stage)
+        self.assertEqual(state['artifact_hashes']['html'], hashlib.sha256(actual.encode()).hexdigest())
+
+    def test_html_keeps_education_footer_and_other_sections_fixed(self):
+        from job_agent.tailor_graph.artifacts import reorder_html
+        for newline in ('\n', '\r\n', '\r'):
+            source = newline.join(('<html><body><section><h2>教育经历</h2>',
+                '<ul><li>大学 B</li><li>Python 大学</li></ul></section>',
+                '<section><h2>项目经历</h2><ul><li>页面</li><li>Python</li></ul></section>',
+                '<section><ul><li>其他信息 B</li><li>其他 Python 信息</li></ul></section>',
+                '<footer><div><ul><li>备注 B</li><li>Python 备注</li></ul></div></footer>',
+                '</body></html>'))
+            with self.subTest(newline=repr(newline)):
+                self.assertEqual(reorder_html(source, 'Python'), source.replace(
+                    '<li>页面</li><li>Python</li>', '<li>Python</li><li>页面</li>'))
+
+    def test_template_change_or_artifact_tampering_requires_new_review(self):
+        path, source = self.template()
+        with self.workflow() as flow:
+            run = flow.run(self.job)
+            path.write_bytes((source+'<!-- change -->').encode())
+            with self.assertRaisesRegex(ValueError, 'truth_sources_changed'):
+                flow.approve(run['id'])
+            new = flow.run(self.job)
+            self.assertNotEqual(new['id'], run['id'])
+            Path(new['preview']['artifacts']['html']).write_text('changed')
+            with self.assertRaisesRegex(ValueError, 'artifact_changed'):
+                flow.approve(new['id'])
+
+    def test_missing_template_falls_back_to_full_markdown(self):
+        self.cfg.tailor.truth_sources.resume_template_html = '$JOB_AGENT_HOME/missing.html'
+        with self.workflow() as flow:
+            run = flow.run(self.job)
+        self.assertEqual(Path(run['preview']['artifacts']['markdown']).read_text(),
+                         (self.home/'master.md').read_text())
+
+    def test_recruiter_voice_is_blocked_even_when_model_critic_passes(self):
+        phrases = ('注意到您在', '期待您能', '欢迎您加入', '带入我们', '您的简历')
+        for phrase in phrases:
+            with self.subTest(phrase=phrase):
+                client = FakeLLM()
+                def reversed_voice(stage, data):
+                    return {'body': f'我看过岗位。{phrase} Python 很有经验。希望沟通。'} if stage == 'draft_greeting' else client(stage, data)
+                with self.workflow(reversed_voice) as flow:
+                    run = flow.run({**self.job, 'company': phrase})
+                self.assertEqual(run['status'], 'blocked')
+                self.assertFalse(run['preview'])
+                self.assertTrue(any('第一人称' in f for f in run['feedback']))
+
+    def test_recruiter_voice_feedback_causes_first_person_rewrite(self):
+        client = FakeLLM()
+        def revise(stage, data):
+            if stage == 'draft_greeting' and not data['feedback']:
+                return {'body': '您好。注意到您在检索服务很有经验。期待您能带入我们的团队。'}
+            return client(stage, data)
+        with self.workflow(revise) as flow:
+            run = flow.run(self.job)
+        self.assertEqual(run['status'], 'pending_approval')
+        self.assertEqual(run['revisions'], 1)
+        self.assertIn('我想应聘', run['preview']['greeting'])
+
+    def test_fallback_never_quotes_recruiter_voice(self):
+        (self.home/'master.md').write_text('# 候选人\n注意到您在 Python 开发上有经验。\n')
+        client = FakeLLM()
+        def offline(stage, data):
+            if stage == 'draft_greeting':
+                raise RuntimeError('offline')
+            return client(stage, data)
+        with self.workflow(offline) as flow:
+            run = flow.run(self.job)
+        self.assertEqual(run['status'], 'pending_approval')
+        self.assertIn('我想应聘', run['preview']['greeting'])
+        self.assertNotIn('注意到您在', run['preview']['greeting'])
+
+    def test_missing_jd_service_skips_without_opening_workflow(self):
+        from job_agent.service.tailor import route_jobs
+        for jd in (None, '', ' \n ', 'x'*39, '  '+'x'*39+'  '):
+            with self.subTest(jd=jd), patch('job_agent.tailor_graph.TailorWorkflow') as workflow:
+                result = route_jobs([{**self.job, 'jd': jd}], self.cfg)[0]
+                self.assertEqual(result['status'], 'skipped')
+                self.assertEqual(result['reason'], 'missing_jd')
+                self.assertFalse(result['deliverable'])
+                workflow.assert_not_called()
+        with self.workflow() as flow:
+            self.assertEqual(flow.run({**self.job, 'jd': 'x'*40})['status'], 'pending_approval')
+
+    def test_missing_jd_direct_workflow_cannot_create_checkpoint(self):
+        with self.workflow() as flow:
+            result = flow.run({**self.job, 'jd': 'short'})
+            self.assertEqual(result['status'], 'skipped')
+            self.assertEqual(result['reason'], 'missing_jd')
+            self.assertEqual(flow.list(), [])
+
+    def test_daily_missing_jd_s_job_stays_queued_without_tailoring(self):
+        from job_agent.store import SQLiteDeliveryStore
+        self.cfg.tiering.enabled = True
+        self.cfg.tiering.s_tier_min_score = 1.0
+        self.cfg.engine = Settings(engine={'platforms': {'boss': {'enabled': True, 'greeting_max_length': 200}}}).engine
+        with SQLiteDeliveryStore(self.home/'jobs.sqlite3', dry_run=False) as store:
+            common = dict(platform='boss', title='AI', salary='8-15K', legacy_score=80,
+                          url='https://example.test/s')
+            missing = store.upsert_job(platform_job_id='missing', company='Missing', jd='short', **common)
+            good = store.upsert_job(platform_job_id='good', company='Good', jd='x'*40, **common)
+            before = list(store.connection.execute('SELECT * FROM delivery_queue'))
+            diverted, excluded = [], {}
+            chosen = store.daily_candidates(self.cfg.engine, cutoff=999, tiering=self.cfg.tiering,
+                                            tailor_candidates=diverted, planning_exclusions=excluded)
+            self.assertEqual([j['id'] for j in diverted], [good])
+            self.assertNotIn(missing, [j['id'] for j in chosen])
+            self.assertEqual(excluded['boss']['missing_jd'], 1)
+            self.assertEqual(list(store.connection.execute('SELECT * FROM delivery_queue')), before)

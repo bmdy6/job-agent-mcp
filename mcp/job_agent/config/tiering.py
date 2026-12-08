@@ -34,6 +34,7 @@ class TieringSettings(StrictModel):
 
 class TruthSources(StrictModel):
     master_resume_path: str = ''
+    resume_template_html: str = ''
     knowledge_profile_paths: list[str] = Field(default_factory=list)
     greeting_facts_path: str = ''
 
