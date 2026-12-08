@@ -10,6 +10,8 @@ job-agent settings set tailor.enabled true --confirm
 job-agent tailor run --job-id 123
 job-agent tailor list
 job-agent tailor approve RUN_ID
+job-agent tailor deliver --id RUN_ID --database /absolute/path/to/jobs.sqlite3
+job-agent tailor deliver --confirm TOKEN --database /absolute/path/to/jobs.sqlite3
 job-agent tailor reject RUN_ID --feedback '暂不投递'
 ```
 
@@ -27,4 +29,10 @@ daily 在计算投递名额前移出 S 级，定制关闭、缺少真源或模�
 
 独立的 `$JOB_AGENT_HOME/tailor-state/state.sqlite3` 存储 LangGraph checkpoint 和本地线程索引；`jobs.sqlite3` 保持 schema v7。状态目录、数据库及产物使用私有权限，继承的 LangSmith tracing 显式关闭。流程中断后再次 `run --job-id` 会恢复；等待审批时不重复生成。相同输入的驳回/阻断保持终态，更新真源、岗位或策略后再运行会生成新线程。
 
-审批节点使用持久化 `interrupt()`；`require_human_approval=false` 仍不能绕过本工作流的人工门禁。批准前再次核对真源、策略及产物哈希，产物被修改时需重新生成审核。`approve` 仅将该线程标为 `approved/deliverable`，不会上传简历、写入普通投递队列或自动发送任何消息。批准后的实际投递尚需另外明确的发送流程。驳回持久化反馈且不可批准。已授权的 HR 简历请求通知可附带本地待审摘要；不会添加新的通知渠道。
+审批节点使用持久化 `interrupt()`；`require_human_approval=false` 仍不能绕过本工作流的人工门禁。批准前再次核对真源、策略及产物哈希，产物被修改时需重新生成审核。`approve` 仅将该线程标为 `approved/deliverable`，不会上传简历、写入普通投递队列或自动发送任何消息。驳回持久化反馈且不可批准。已授权的 HR 简历请求通知可附带本地待审摘要；不会添加新的通知渠道。
+
+任意分层（含手动运行及 HR 简历请求触发）的定制批准后用 `tailor deliver --id RUN_ID` 预览，可重复 `--id` 组成独立批次。预览与确认均重新核对策略、真源、产物和 `target.pdf` 哈希，并检查岗位、历史回执、公司冷却及平台能力。PDF 缺失或被修改时拒绝投递。智联须配置 `greeting_mode: send_message` 才可发送定制正文；`none` 平台保持空招呼语。默认 dry-run 必须显式传入独立 `--database`。
+
+预览返回完整正文、PDF 路径及 sha256、不可变 `batch_token` 和精确确认命令；`--confirm TOKEN` 复用标准投递引擎全部安全检查。`--notify` 仅支持真实确认且需通知配置启用。`target.pdf` 始终标为 `manual_upload_required`：此流程不上传定制 PDF，也不把平台申请/沟通回执当作该 PDF 送达。51job 保留原配置附件名，其他支持平台须保持空附件名。
+
+独立状态库的 `tailor_summaries` 保存只读看板投影，`tailor_deliveries` 记录批次、数据库路径和投递状态；关联及原批次均为 pending 时可重新预览并替换关联，旧 token 不再可用；已确认、已尝试和已投递线程不能重复预览。`tailor list` 可检查关联。普通 daily 排除 S 级及已有定制批次绑定的岗位。跨库中断时保守保留关联，不自动重试；未知结果须先人工核验原站。

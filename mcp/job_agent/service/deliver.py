@@ -14,7 +14,7 @@ from job_agent.platforms.greeting import prepare_greeting, greeting_version
 from job_agent.platforms.spec import PLATFORM_LABELS
 
 
-def preview(store, config, *, job_ids=None, daily=False):
+def preview(store, config, *, job_ids=None, daily=False, tailored=None):
     cfg = config.engine
     if daily and not (config.daily.enabled and config.daily.deliver_enabled):
         raise ValueError('Daily preview requires explicit opt-in')
@@ -66,12 +66,17 @@ def preview(store, config, *, job_ids=None, daily=False):
     run_id = uuid.uuid4().hex
     generation = {}
     for row in rows:
+        if tailored is not None:
+            greetings[job_key(row)] = tailored[job_key(row)]['greeting']
+            continue
         text, trace = generate(row, config, run_id=run_id)
         if trace.get('source') == 'blocked':
             raise ValueError('Greeting blocked: no valid copy under current rules')
         greetings[job_key(row)] = text
         generation[job_key(row)] = {**trace, **greeting_metadata(cfg, row['platform'], text)}
     greetings['_generation'] = generation
+    if tailored is not None:
+        greetings['_tailor'] = {key: item['metadata'] for key, item in tailored.items()}
     token = store.create_batch(jobs, greetings, next(iter(attachments), ''), cfg.model_dump())
     batch = store.get_batch(token)
     # Full greetings/attachment and immutable URLs are visible before confirmation.
@@ -123,6 +128,12 @@ def job_details(store, records):
         if row:
             out[(r.job.platform, r.job.job_id)] = dict(company=row[0] or '', title=row[1] or '',
                                                        salary=row[2] or '', city=row[3] or '')
+            queued = connection.execute('SELECT batch_id FROM delivery_queue WHERE job_id=(SELECT id FROM jobs WHERE platform=? AND platform_job_id=?)',
+                                        (r.job.platform, r.job.job_id)).fetchone()
+            if queued and queued[0]:
+                item = store.get_batch(queued[0])['greetings'].get('_tailor', {}).get(r.job.platform + ':' + r.job.job_id)
+                if item:
+                    out[(r.job.platform, r.job.job_id)]['_tailor'] = item
     return out
 
 
@@ -163,6 +174,14 @@ def confirm(store, config, token, *, notify=False, exclude_ids=None, should_stop
     from job_agent.service.automation import allowed
     if not allowed('delivery'):
         return '自动投递已暂停。'
+    if daily and not (config.daily.enabled and config.daily.deliver_enabled):
+        raise ValueError('Automatic confirmation requires daily delivery opt-in')
+    from job_agent.service.tailor import delivery_guard
+    with delivery_guard(store, config, token):
+        return _confirm(store, config, token, notify=notify, exclude_ids=exclude_ids, should_stop=should_stop, daily=daily)
+
+
+def _confirm(store, config, token, *, notify=False, exclude_ids=None, should_stop=lambda: False, daily=False):
     _bind_batch(store, config, token, notify=notify, exclude_ids=exclude_ids, daily=daily)
     cfg = config.engine
     from job_agent.store.followup import batch_options

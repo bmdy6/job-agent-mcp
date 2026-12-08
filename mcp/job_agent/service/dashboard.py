@@ -3,6 +3,10 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 import re
 import os
+import json
+import sqlite3
+import hashlib
+from contextlib import closing
 from pathlib import Path
 import tempfile
 from zoneinfo import ZoneInfo
@@ -13,6 +17,7 @@ from job_agent.engine.models import PLATFORMS
 from job_agent.engine.rate import daily_usage, operation_times
 from job_agent.monitor.diagnostics import token
 from job_agent.store.daily import DailyQueue
+from job_agent.store.connections import read_connection
 from job_agent.user_data import company_key
 from job_agent.service import read_tools
 from job_agent.service.heartbeat import problems
@@ -269,6 +274,34 @@ def ops_summary(store, config):
                 phases=dict(Counter(token(item.get('phase'), 'unknown') for item in items)))
 
 
+def tailor_summaries(home):
+    """Never import LangGraph, initialize/migrate state or open a writable connection."""
+    path = Path(home)/'tailor-state/state.sqlite3'
+    if not path.is_file():
+        return []
+    try:
+        with closing(read_connection(path)) as db:
+            db.execute('BEGIN')
+            tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if 'tailor_summaries' in tables:
+                rows = [json.loads(r[0]) for r in db.execute('SELECT summary_json FROM tailor_summaries ORDER BY rowid DESC')]
+            else:
+                from job_agent.service.tailor import project_run
+                rows = [project_run(ident, json.loads(initial)) for ident, initial in
+                        db.execute('SELECT id,initial_json FROM tailor_runs ORDER BY rowid DESC')]
+            rows.sort(key=lambda r: r.get('tier') != 'S')
+            for row in rows:
+                pdf = Path(row.get('pdf_path') or '')
+                try:
+                    row['pdf_ready'] = (pdf.name == 'target.pdf' and not pdf.is_symlink() and pdf.is_file()
+                                        and hashlib.sha256(pdf.read_bytes()).hexdigest() == row.get('pdf_sha256'))
+                except OSError:
+                    row['pdf_ready'] = False
+            return rows
+    except (sqlite3.Error, ValueError, TypeError, OSError):
+        return []
+
+
 def collect(store, config, home, *, now=None):
     now = now or datetime.now(timezone.utc)
     zone = ZoneInfo(config.engine.timezone)
@@ -311,6 +344,7 @@ def collect(store, config, home, *, now=None):
     replies.sort(key=lambda r: r['time'] or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
     from job_agent.service.llm_usage import summary as llm_summary
     return dict(roles=role_rates(jobs, records), reply_details=reply_details(store, config, jobs, records),
+        tailor_runs=tailor_summaries(home),
         ops=ops_summary(store, config), selection=funnel['own']['funnel'],
         llm_usage=llm_summary(config,now=now),funnel=funnel, greetings=funnel['greeting_stats'], companies=len(companies),
         today=sum(r['applied'] for r in trend if r['date'] == today.isoformat()),
@@ -330,7 +364,7 @@ def generate(out=None, *, now=None, redact=False):
     path = Path(out).expanduser().absolute() if out is not None else home / 'dashboard.html'
     if path.suffix.lower() != '.html':
         raise ValueError('Dashboard output must end in .html')
-    protected = [home / n for n in ('jobs.sqlite3', 'config.yaml', 'daily.yaml')]
+    protected = [home / n for n in ('jobs.sqlite3', 'config.yaml', 'daily.yaml', 'tailor-state/state.sqlite3')]
     if any(path.resolve() == p.resolve() or (path.exists() and p.exists() and path.samefile(p)) for p in protected):
         raise ValueError('Dashboard output must differ from all inputs')
     config = load_config()
