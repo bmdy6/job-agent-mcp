@@ -662,6 +662,34 @@ class TemplateAndGuardTests(TailorFixture):
                 self.assertEqual(reorder_html(source, 'Python'), source.replace(
                     '<li>页面</li><li>Python</li>', '<li>Python</li><li>页面</li>'))
 
+    def test_html_reorders_only_project_items_in_flat_work_experience(self):
+        from job_agent.tailor_graph.artifacts import reorder_html
+        first = '<div class="item"><div class="t"><div class="n">页面项目</div><div class="r">指标A</div></div></div>'
+        second = '<div class="item"><div class="t"><div class="n">Python 检索</div><div class="r">指标B</div></div></div>'
+        source = ('<html><body><h2>工作经历</h2><div class="job">公司甲</div>'
+                  '<div class="lead">负责核心开发</div>' + first + second + '<div class="sub">其他</div></body></html>')
+        for jd, expected in (('Python 检索', source.replace(first+second, second+first)), ('指标', source)):
+            with self.subTest(jd=jd):
+                self.assertEqual(reorder_html(source, jd), expected)
+
+    def test_html_runs_require_matching_normalized_classes(self):
+        from job_agent.tailor_graph.artifacts import reorder_html
+        for cls, reorder in (('card other', False), ('  card   project  ', True)):
+            first = '<div class="card project">页面项目</div>'
+            second = f'<div class="{cls}">Python 检索</div>'
+            source = '<html><body><h2>工作经历</h2>' + first + second + '</body></html>'
+            with self.subTest(cls=cls):
+                self.assertEqual(reorder_html(source, 'Python'),
+                                 source.replace(first+second, second+first) if reorder else source)
+
+    def test_html_structural_classes_stay_fixed_even_in_matching_runs(self):
+        from job_agent.tailor_graph.artifacts import reorder_html
+        for cls in ('job', 'company', 'role', 'lead', 'sub', 'meta', 'head', 'n', 'r'):
+            source = (f'<html><body><h2>工作经历</h2><div class="card {cls.upper()}">说明</div>'
+                      f'<div class="card {cls.upper()}">Python</div></body></html>')
+            with self.subTest(cls=cls):
+                self.assertEqual(reorder_html(source, 'Python'), source)
+
     def test_template_change_or_artifact_tampering_requires_new_review(self):
         path, source = self.template()
         with self.workflow() as flow:
@@ -683,7 +711,8 @@ class TemplateAndGuardTests(TailorFixture):
                          (self.home/'master.md').read_text())
 
     def test_recruiter_voice_is_blocked_even_when_model_critic_passes(self):
-        phrases = ('注意到您在', '期待您能', '欢迎您加入', '带入我们', '您的简历')
+        phrases = ('注意到您在', '看到您在', '期待您能', '期待您加入', '期待您的加入', '欢迎您加入',
+                   '欢迎加入', '加入我们', '带入我们', '您的简历', '您的背景', '邀请您')
         for phrase in phrases:
             with self.subTest(phrase=phrase):
                 client = FakeLLM()
@@ -694,6 +723,17 @@ class TemplateAndGuardTests(TailorFixture):
                 self.assertEqual(run['status'], 'blocked')
                 self.assertFalse(run['preview'])
                 self.assertTrue(any('第一人称' in f for f in run['feedback']))
+
+    def test_first_person_greeting_can_expect_further_communication(self):
+        client = FakeLLM()
+        body = '我想应聘贵公司的岗位。我使用 Python 开发过检索服务。期待和您进一步沟通。'
+        def first_person(stage, data):
+            return {'body': body} if stage == 'draft_greeting' else client(stage, data)
+        with self.workflow(first_person) as flow:
+            run = flow.run(self.job)
+        self.assertEqual(run['status'], 'pending_approval')
+        self.assertEqual(run['revisions'], 0)
+        self.assertTrue(run['preview']['greeting'].endswith(body))
 
     def test_recruiter_voice_feedback_causes_first_person_rewrite(self):
         client = FakeLLM()

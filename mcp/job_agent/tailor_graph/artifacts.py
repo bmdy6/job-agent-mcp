@@ -15,7 +15,8 @@ from job_agent.service.model_requests import ProviderRejected, ProviderUnknown
 from job_agent.tailor_graph.truth import private_text, redact, resolve_path, read_document, resume_template, HTMLBlocks
 
 
-RECRUITER_VOICE = ('注意到您在', '期待您能', '欢迎您加入', '带入我们', '您的简历')
+RECRUITER_VOICE = ('注意到您在', '看到您在', '期待您能', '期待您加入', '期待您的加入', '欢迎您加入',
+                   '欢迎加入', '加入我们', '带入我们', '您的简历', '您的背景', '邀请您')
 EXPERIENCE = re.compile(r'项目|经历|经验|projects?|experience', re.I)
 
 
@@ -76,11 +77,13 @@ def reorder_html(source, jd):
         for node in children + [None]:
             section = next((h for h in reversed(sections) if node and h['end'] <= node['start']), None)
             eligible = (node and node['end'] and not node['fixed'] and node['tag'] in {'li', 'div', 'article', 'section'}
+                        and not re.search(r'\b(?:job|company|role|lead|sub|meta|head|n|r)\b', node['cls'], re.I)
                         and section and labels[section['start']]
                         and section['scope_end'] and node['end'] <= section['scope_end']
                         and not any(node['start'] < h['start'] < node['end'] for h in sections))
             gap = source[run[-1]['end']:node['start']] if run and node else ''
-            if run and (not eligible or node['tag'] != run[-1]['tag'] or re.sub(r'<!--.*?-->', '', gap, flags=re.S).strip()):
+            if run and (not eligible or (node['tag'], node['cls']) != (run[-1]['tag'], run[-1]['cls'])
+                        or re.sub(r'<!--.*?-->', '', gap, flags=re.S).strip()):
                 source = _reorder(source, [(n['start'], n['end']) for n in run], jd)
                 run = []
             if eligible:
