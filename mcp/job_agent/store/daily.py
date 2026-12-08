@@ -9,6 +9,14 @@ from job_agent.domain.eligibility import eligibility_reasons, parse_monthly_sala
 
 
 class DailyQueue:
+    def tailor_bound_ids(self):
+        return {row[0] for row in self.connection.execute("""SELECT DISTINCT json_extract(item.value, '$.job_id')
+            FROM batches, json_each(batches.greetings_json, '$._tailor') AS item
+            WHERE item.value IS NOT NULL""")}
+
+    def tailor_bound(self, job_id):
+        return job_id in self.tailor_bound_ids()
+
     def precheck_retry_exhausted(self, job_id):
         """Two persisted pre-effect failures exhaust the single automatic retry."""
         return self.connection.execute("""SELECT COUNT(*)>=2 FROM deliveries
@@ -118,12 +126,16 @@ class DailyQueue:
                 counts=planning_exclusions.setdefault(platform,{})
                 counts[reason]=counts.get(reason,0)+1
 
+        bound = self.tailor_bound_ids()
         eligible=[]
         for row in self.connection.execute('''SELECT j.*,q.status AS queue_status,q.reason_code,q.attempted_at,q.error_detail AS queue_error_detail
                 FROM jobs j LEFT JOIN delivery_queue q ON j.id=q.job_id
                 WHERE j.deleted_at IS NULL AND j.url<>'' AND NOT EXISTS (
                     SELECT 1 FROM source_history h WHERE h.job_id=j.id AND h.action='monitor_inbound_job') '''):
             j=dict(row); p=j['platform']; status=j['queue_status']
+            if j['id'] in bound:
+                exclude(p, 'tailor_human_review')
+                continue
             if j['id'] in reconciled:
                 continue  # An audit outcome never authorizes another application.
             if p not in settings.platforms or not settings.platforms[p].enabled:
@@ -242,6 +254,8 @@ class DailyQueue:
 
     def daily_rebindable(self, row, job, config):
         from job_agent.runtime_policy import describe
+        if self.tailor_bound(self.identity(job)['id']):
+            return False
         if row and not describe(row['reason_code']).known:
             return False
         if self.connection.execute("SELECT 1 FROM deliveries WHERE job_id=? AND kind='reconcile' LIMIT 1", (self.identity(job)['id'],)).fetchone():

@@ -1,4 +1,4 @@
-"""Independent persistent LangGraph; no delivery, adapter or browser capabilities."""
+"""Persistent local approval workflow and delivery index; no sending capabilities."""
 from contextlib import AbstractContextManager
 import fcntl
 import hashlib
@@ -69,6 +69,8 @@ class TailorWorkflow(AbstractContextManager):
             os.close(fd)
             self.db = sqlite3.connect(db_path, check_same_thread=False)
             self.db.execute('CREATE TABLE IF NOT EXISTS tailor_runs (id TEXT PRIMARY KEY, job_id INTEGER NOT NULL, fingerprint TEXT NOT NULL UNIQUE, policy_hash TEXT NOT NULL, initial_json TEXT NOT NULL)')
+            self.db.execute('CREATE TABLE IF NOT EXISTS tailor_summaries (run_id TEXT PRIMARY KEY REFERENCES tailor_runs(id), summary_json TEXT NOT NULL)')
+            self.db.execute('CREATE TABLE IF NOT EXISTS tailor_deliveries (run_id TEXT PRIMARY KEY REFERENCES tailor_runs(id), batch_token TEXT NOT NULL, database_path TEXT NOT NULL, status TEXT NOT NULL)')
             self.db.commit()
             builder = StateGraph(TailorState)
             for name in ('load_truth_sources', 'analyze_jd', 'tailor_artifacts', 'critic_grounding', 'human_review_gate'):
@@ -81,6 +83,8 @@ class TailorWorkflow(AbstractContextManager):
                                           {'revise': 'tailor_artifacts', 'review': 'human_review_gate', 'stop': END})
             builder.add_edge('human_review_gate', END)
             self.graph = builder.compile(checkpointer=SqliteSaver(self.db))
+            for row in self.db.execute('SELECT id FROM tailor_runs WHERE id NOT IN (SELECT run_id FROM tailor_summaries)').fetchall():
+                self._save_summary(row[0])
             return self
         except BaseException:
             if hasattr(self, 'db'):
@@ -99,7 +103,69 @@ class TailorWorkflow(AbstractContextManager):
         # Explicitly suppress inherited LangSmith tracing of private source facts.
         from langsmith import tracing_context
         with tracing_context(enabled=False):
-            return self.graph.invoke(value, self._graph_config(ident))
+            try:
+                return self.graph.invoke(value, self._graph_config(ident))
+            finally:
+                self._save_summary(ident)
+
+    def _save_summary(self, ident):
+        from job_agent.service.tailor import project_run
+        state = self._state(ident).values
+        if not state:
+            state = json.loads(self.db.execute('SELECT initial_json FROM tailor_runs WHERE id=?', (ident,)).fetchone()[0])
+        summary = project_run(ident, state)
+        delivery = self.db.execute('SELECT batch_token,status FROM tailor_deliveries WHERE run_id=?', (ident,)).fetchone()
+        if delivery:
+            summary.update(batch_token=delivery[0], delivery_status=delivery[1])
+        with self.db:
+            self.db.execute('INSERT OR REPLACE INTO tailor_summaries VALUES(?,?)', (ident, json.dumps(summary, ensure_ascii=False)))
+
+    def delivery_link(self, ident):
+        row = self.db.execute('SELECT batch_token,database_path,status FROM tailor_deliveries WHERE run_id=?', (ident,)).fetchone()
+        return dict(zip(('batch_token', 'database_path', 'status'), row)) if row else None
+
+    def check_delivery_available(self, ident, store):
+        link = self.delivery_link(ident)
+        if not link:
+            return
+        if link['status'] == 'pending' and link['database_path'] == str(store.path):
+            try:
+                if store.get_batch(link['batch_token'])['status'] == 'pending':
+                    return
+            except KeyError:
+                pass
+        raise ValueError('tailor_run_already_bound:' + link['status'] + ':' + link['batch_token'])
+
+    def link_delivery(self, ident, token, store):
+        self.check_delivery_available(ident, store)
+        with self.db:
+            self.db.execute('INSERT OR REPLACE INTO tailor_deliveries VALUES(?,?,?,?)', (ident, token, str(store.path), 'pending'))
+            self._save_summary(ident)
+
+    def delivery_result(self, ident, status):
+        with self.db:
+            self.db.execute('UPDATE tailor_deliveries SET status=? WHERE run_id=?', (status, ident))
+            self._save_summary(ident)
+
+    def _verify_review(self, ident, state):
+        row = self.db.execute('SELECT policy_hash FROM tailor_runs WHERE id=?', (ident,)).fetchone()
+        if row[0] != self.policy_hash:
+            raise ValueError('tailor_policy_changed_requires_new_review')
+        _, hashes = load_truth(self.config.tailor, self.config.scoring.max_input_chars)
+        if hashes != state['source_hashes']:
+            raise ValueError('truth_sources_changed_requires_new_review')
+        verify_artifacts(state)
+
+    def approved_for_delivery(self, ident):
+        state = self._state(ident).values
+        if state.get('status') != 'approved' or state.get('deliverable') is not True:
+            raise ValueError('tailor_run_requires_approval')
+        self._verify_review(ident, state)
+        from pathlib import Path
+        pdf = state.get('preview', {}).get('artifacts', {}).get('pdf')
+        if not pdf or Path(pdf).name != 'target.pdf' or not state.get('artifact_hashes', {}).get('pdf'):
+            raise ValueError('tailor_verified_pdf_required')
+        return state
 
     def _state(self, ident):
         if not self.db.execute('SELECT 1 FROM tailor_runs WHERE id=?', (ident,)).fetchone():
@@ -111,7 +177,8 @@ class TailorWorkflow(AbstractContextManager):
         row = self.db.execute('SELECT job_id FROM tailor_runs WHERE id=?', (ident,)).fetchone()
         return {'id': ident, 'job_id': row[0], 'status': state.get('status', 'running'),
                 'deliverable': state.get('deliverable', False), 'revisions': max(0, state.get('revisions', 0)),
-                'preview': state.get('preview', {}), 'feedback': [redact(v) for v in state.get('feedback', [])]}
+                'preview': state.get('preview', {}), 'feedback': [redact(v) for v in state.get('feedback', [])],
+                'delivery': self.delivery_link(ident)}
 
     def list(self):
         return [self._public(row[0]) for row in self.db.execute('SELECT id FROM tailor_runs ORDER BY rowid DESC').fetchall()]
@@ -151,18 +218,12 @@ class TailorWorkflow(AbstractContextManager):
         snapshot = self._state(ident)
         state = snapshot.values
         if state.get('status') == 'approved' and action == 'approve':
-            verify_artifacts(state)
+            self._verify_review(ident, state)
             return self._public(ident)
         if state.get('status') != 'pending_approval' or snapshot.next != ('human_review_gate',):
             raise ValueError('tailor_run_not_pending_approval')
         if action == 'approve':
-            row = self.db.execute('SELECT policy_hash FROM tailor_runs WHERE id=?', (ident,)).fetchone()
-            if row[0] != self.policy_hash:
-                raise ValueError('tailor_policy_changed_requires_new_review')
-            _, hashes = load_truth(self.config.tailor, self.config.scoring.max_input_chars)
-            if hashes != state['source_hashes']:
-                raise ValueError('truth_sources_changed_requires_new_review')
-            verify_artifacts(state)
+            self._verify_review(ident, state)
         if not isinstance(feedback, str) or len(feedback) > 2000:
             raise ValueError('feedback_too_long')
         self._invoke(Command(resume={'action': action, 'feedback': redact(feedback)}), ident)

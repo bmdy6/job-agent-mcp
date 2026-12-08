@@ -18,6 +18,8 @@ job-agent deliver --database /absolute/path/to/offline.sqlite3 --confirm TOKEN
 
 `--notify` 是真实执行后的 TG 汇总显式开关，还需 notify 和渠道配置启用；preview/dry-run 禁止该开关。本轮未发 TG。
 
+已人工批准的任意分层定制使用独立的 `job-agent tailor deliver --id RUN_ID [--id RUN_ID ...] [--database PATH]` 预览及 `--confirm TOKEN` 确认，详见 [定制审批与投递](tailor.md)。确认复用本页的标准引擎，普通 daily 不领取这些定制批次。`target.pdf` 只提供已验证的本地路径与哈希，始终提示本人手动上传，不声称浏览器已上传该 PDF。
+
 schema v3 增量接续 schema v2：回复按 (platform,message_id) 唯一，历史重复行原样归档在 replies_legacy_duplicates；补 chat_url 和队列/流水 error_detail。副作用异常保留说明并标 unverified，停同平台本批剩余岗位；登录/风控同样暂停本批该平台。历史其他批次的 unverified 不阻挡当前批准的新岗位，每日限额仍读取整个平台历史。
 
 监听工厂使用无参 ReplySource()；回复链接存入 SQLite，旧 monitor-state 链接只作读兼容。猎聘仍缺真实雇主收件映射验收；51job 正文入口未验证，回复源保持显式失败。

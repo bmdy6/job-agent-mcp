@@ -3,11 +3,17 @@ import json
 
 
 def add_parser(sub):
-    parser = sub.add_parser('tailor', help='Generate/review private grounded artifacts; never sends')
+    parser = sub.add_parser('tailor', help='Generate/review artifacts; explicit deliver preview and confirmation')
     actions = parser.add_subparsers(dest='tailor_action', required=True)
     execute = actions.add_parser('run')
     execute.add_argument('--job-id', type=int, required=True)
     actions.add_parser('list')
+    delivery = actions.add_parser('deliver')
+    mode = delivery.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--id', action='append', dest='ids', help='Approved run ID; repeat for a batch')
+    mode.add_argument('--confirm', metavar='TOKEN')
+    delivery.add_argument('--database', help='Explicit isolated database required for dry-run')
+    delivery.add_argument('--notify', action='store_true', help='Live confirmation only')
     for name in ('approve', 'reject'):
         action = actions.add_parser(name)
         action.add_argument('id')
@@ -22,6 +28,20 @@ def run(args):
     from job_agent.tailor_graph import TailorWorkflow
     try:
         config = load_config()
+        if args.tailor_action == 'deliver':
+            from job_agent.store import SQLiteDeliveryStore
+            from job_agent.service.tailor import delivery_preview
+            from job_agent.service.deliver import confirm
+            if args.ids and args.notify:
+                raise ValueError('Preview cannot notify')
+            with SQLiteDeliveryStore(args.database, dry_run=config.engine.dry_run) as store:
+                if args.ids:
+                    print(json.dumps(delivery_preview(store, config, args.ids), ensure_ascii=False))
+                else:
+                    if not store.get_batch(args.confirm)['greetings'].get('_tailor'):
+                        raise ValueError('Tailor batch required')
+                    print(confirm(store, config, args.confirm, notify=args.notify))
+            return 0
         if args.tailor_action == 'run':
             with snapshot() as store:
                 job = store.get_job(args.job_id)

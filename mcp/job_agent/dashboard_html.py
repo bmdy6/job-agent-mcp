@@ -139,7 +139,7 @@ def render_ops(data):
 def redacted_data(data):
     """Copy the projection and remove identifying free text before HTML rendering."""
     hidden = {'company', 'title', 'salary', 'city', 'excerpt', 'time_text', 'greeting_version',
-              'hr_name', 'description', 'jd', 'body', 'question'}
+              'hr_name', 'description', 'jd', 'body', 'question', 'match_points', 'pdf_path', 'pdf_sha256', 'batch_token'}
     def mask(value):
         if isinstance(value, dict):
             return {key: ('' if key.endswith('url') else '已隐藏' if key in hidden else mask(item))
@@ -220,6 +220,26 @@ def render(data, *, redact=False):
     parts.append('<section><h2>各岗位类型回复率</h2>' + table(['岗位类型','投递','回复','回复率'],
         [[e(r['role']), str(r['applied']), str(r['replied']), rate(r['rate'])] for r in data['roles']], '暂无投递') +
         '<p class="note">按原站标题关键词近似分类，每个已投递岗位计入一类；无法匹配归为其他，空标题归为未知。</p></section>')
+    tailor_rows = []
+    labels = {'pending_approval': '待人工审批', 'approved': '已批准待投', 'blocked': '阻断',
+              'rejected': '已驳回', 'delivered': '已投递', 'attempted': '已尝试，需核验', 'running': '生成中'}
+    for run in data.get('tailor_runs', []):
+        status = run.get('delivery_status') if run.get('delivery_status') in {'delivered', 'attempted'} else run['status']
+        ident = run['run_id']
+        command = ('job-agent tailor approve ' + ident if status == 'pending_approval' else
+                   'job-agent tailor deliver --id ' + ident if status == 'approved' and not run.get('batch_token') else
+                   'job-agent tailor deliver --confirm ' + run['batch_token'] if status == 'approved' else 'job-agent tailor list')
+        points = run.get('match_points', [])
+        reasons = points if isinstance(points, str) else '；'.join(str(p) for p in points)
+        reasons += f' · 匹配事实 {run.get("matched_facts", 0)} · 缺口 {run.get("gaps_count", 0)}'
+        tailor_rows.append([f'<span class="pill">{e(labels.get(status, "状态未知"))}</span>', platform(run['platform']),
+            e(run['company']), e(run['title']), e(run['city']), e(run['salary']),
+            e(str(run.get('tier') or '未知') + ' · ' + str(run.get('tier_score', '未知')) + '分'),
+            e(reasons), e(str(run.get('greeting_length', 0))+'字'),
+            e('target.pdf 已生成，需手动上传' if run.get('pdf_ready') else 'target.pdf 未就绪'), '<code>'+e(command)+'</code>'])
+    parts.append('<section><h2>定制待审与放行</h2>' + table(
+        ['状态','平台','公司','岗位','城市','薪资','分层 / 分数','匹配理由','招呼语长度','PDF','下一步 CLI'],
+        tailor_rows, '暂无定制记录') + '<p class="note">S 级优先展示；审批仅本地放行，投递须先预览再确认。target.pdf 需手动上传，平台回执不证明定制 PDF 已送达。</p></section>')
     details = data['reply_details']
     reasons = {'experience': '经验 / 年限', 'education': '学历 / 专业', 'position_filled': '招聘结束 / 暂停',
                'salary': '薪资 / 预算', 'location': '地点 / 通勤', 'unknown': '未说明或无法确认'}
@@ -255,8 +275,18 @@ def render(data, *, redact=False):
     greetings = data['greetings']
     def interval(value):
         return '—' if value is None else f'{rate(value[0])}–{rate(value[1])}'
-    rows = [[platform(g['platform']),e(g['greeting_version']),str(g['applied']),str(g['replied']),str(g['interview_invited']),rate(g['reply_rate']),interval(g['reply_ci95']),e(g['assessment'])] for g in greetings['platform_groups']]
+    rows = [[platform(g['platform']),e(g.get('label', ''))+' · '+e(g['greeting_version'][:19]),str(g['applied']),str(g['replied']),str(g['interview_invited']),rate(g['reply_rate']),interval(g['reply_ci95']),e(g['assessment'])] for g in greetings['platform_groups']]
     parts.append('<section><h2>招呼语版本效果</h2><p class="note">'+e(greetings['advice'])+'</p>' + table(['平台','版本','投递样本','回复','面试邀约','回复率','回复率 95% 区间','判断'],rows,'样本不足 · 暂无成功投递的招呼语样本') + f'<p class="note">最低样本数 {greetings["min_samples"]}；{e(greetings["semantics"])}</p></section>')
+    ab = greetings.get('ab_comparison', {})
+    rows = [[platform(g['platform']) if 'platform' in g else '总体', e(g['label']),
+             str(g['applied']), str(g['replied']), str(g['interview_invited']),
+             e(f'{g["avg_length"]:.1f} / {g["min_length"]}–{g["max_length"]}'),
+             rate(g['reply_rate']), rate(g['interview_rate']), rate(g['reply_to_interview_rate']),
+             interval(g['reply_ci95']), interval(g['interview_ci95']), e(g['assessment'])]
+            for g in [*ab.get('overall', []), *ab.get('by_platform', [])]]
+    parts.append('<section><h2>招呼语 A/B 转化率对比（884字详版 vs 350字一屏精炼版）</h2>' + table(
+        ['范围','版本','投递','回复','面试邀约','平均字数 / 范围','回复率','面试率','回复转面试率','回复 Wilson 95%','面试 Wilson 95%','判断'],
+        rows, '暂无成功投递样本') + '<p class="note">按实际正文长度分组；空正文单独统计。平台、岗位、观察时长不同，不能据此认定因果或版本优劣。</p></section>')
     parts.append(render_ops(data))
     parts.append('<footer>累计数字复用 funnel_stats；HR 回复数表示回复过的岗位数，不是消息条数。公司名按现有规则归一化去重，缺失名称不计。趋势只分配已有日期，不使用采集或导入时间。<br>个人求职数据 · HTML 快照 · 页面不自动联网；点击岗位或聊天链接后会打开对应网站。</footer></main></body></html>')
     document = ''.join(parts)
