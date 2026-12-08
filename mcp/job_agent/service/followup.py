@@ -115,6 +115,7 @@ def run(store, config, *, blocked=(), confirm_fn=None):
         greetings[row['platform']] = config.engine.platforms[row['platform']].greeting
         greetings[row['platform']+':'+row['platform_job_id']] = text
         report['items'].append({'company':row['company'],'title':row['title'],'job_id':row['id'],
+            'score':row['score'],'tier':row['tier'],'url':row['url'],
             'message':text,'source':trace['source'],'status':'preview'})
     if not config.followup.auto:
         store.append_event(report,source_key=preview_key)
@@ -146,9 +147,14 @@ def render(report):
         status = STATUS_LABELS.get(item['status'],item['status'])
         if item.get('reason'):
             status += '·' + short_reason(item['reason'])
-        rows.append([str(index), clip(item['company'],14), clip(item['title'],14), '建议见下' if item.get('message') else status])
+        label = '建议见下' if item.get('message') else status
+        if 'score' in item:
+            label += f" [{item['tier']} · {item['score']:g}分]"
+        rows.append([str(index), clip(item['company'],14), clip(item['title'],14), label])
         if item.get('message'):
             drafts.append(f"{index}. {item['message']}")
+            if item.get('url'):
+                drafts.append(item['url'])
     lines += table(['#','公司','岗位','状态'], rows)
     if drafts:
         lines += ['', '建议话术（未发送）：', *drafts]

@@ -72,6 +72,11 @@ def identifier(value):
     return (type(value) is int and value>0) or (isinstance(value,str) and value.isascii() and value.isdigit() and int(value)>0)
 
 
+def conversation_url(row):
+    uid=(row.get('u2') or {}).get('id')
+    return f'https://maimai.cn/chat?target={uid}' if identifier(uid) else 'https://maimai.cn/chat'
+
+
 def timestamp(value):
     return type(value) in (int,float) and math.isfinite(value) and value>0
 
@@ -143,6 +148,6 @@ def events(data,row,since=None,*,require_latest=True):
         if since is not None and stamp<=since:continue
         recruitment=bool(center or re.search(r'hr|招聘|猎头|人力资源|recruit|talent',row['u2'].get('position',''),re.I))
         out.append(ReplyEvent('maimai',f"{s.conversation_id}:{mid}",f'maimai-chat:{s.conversation_id}',
-                              company,job_title,direction,body,stamp,'https://maimai.cn/chat',
+                              company,job_title,direction,body,stamp,conversation_url(row),
                               {'recruitment':recruitment}))
     return out

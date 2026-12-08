@@ -31,6 +31,38 @@ class FollowupFixture(unittest.TestCase):
 
 
 class FollowupTests(FollowupFixture):
+    def test_scores_rank_before_global_and_platform_caps(self):
+        low, high, tie = [self.job() for _ in range(3)]
+        self.store.connection.executemany('UPDATE jobs SET legacy_score=? WHERE id=?',[(60,low),(90,high),(90,tie)])
+        rows=self.candidates()
+        self.assertEqual([(r['id'],r['score'],r['tier']) for r in rows],[(high,90,'A'),(tie,90,'A'),(low,60,'A')])
+        self.assertEqual([r['id'] for r in self.candidates(self.config(daily_limit=1))],[high])
+        cfg=self.config();cfg.engine.platforms['boss'].daily_limit=1
+        self.assertEqual([r['id'] for r in self.candidates(cfg)],[high])
+
+    def test_native_scores_override_legacy_including_zero(self):
+        from job_agent.store.scoring import reserve
+        low, high = self.job(), self.job()
+        cfg=self.config()
+        for jid, legacy, native in ((low,99,0),(high,10,85)):
+            self.store.connection.execute('UPDATE jobs SET legacy_score=? WHERE id=?',(legacy,jid))
+            reserve(self.store,str(jid),[self.store.get_job(jid)],{},cfg.scoring,'test')
+            self.store.connection.execute('INSERT INTO job_scores VALUES(?,?,?,?,?,?,?,?)',
+                (jid,str(jid),native,'synthetic','2026-12-08','test','test','test'))
+        self.assertEqual([(r['id'],r['score']) for r in self.candidates(cfg)],[(high,85),(low,0)])
+        cfg.followup.min_score=85
+        self.assertEqual([r['id'] for r in self.candidates(cfg)],[high])
+        self.store.connection.execute("UPDATE jobs SET salary='8-15K' WHERE id=?",(high,))
+        cfg.tiering.enabled=True;cfg.followup.min_score=100
+        self.assertEqual([(r['id'],r['score'],r['tier']) for r in self.candidates(cfg)],[(high,105,'S')])
+
+    def test_48h_threshold_uses_effective_tier_score(self):
+        early=self.job(age=2-1/86400);due=self.job(age=2);low=self.job(age=2)
+        self.store.connection.executemany("UPDATE jobs SET legacy_score=?,salary='8-15K' WHERE id=?",[(70,early),(70,due),(69,low)])
+        cfg=self.config(after_days=[2,2],min_score=90)
+        cfg.tiering.enabled=True
+        self.assertEqual([(r['id'],r['score'],r['tier']) for r in self.candidates(cfg)],[(due,90,'S')])
+
     def test_time_boundaries(self):
         for age, expected in [(0.99999,False),(1,True),(7,True),(7.00001,False),(-1,False)]:
             with self.subTest(age=age):
@@ -64,6 +96,19 @@ class FollowupTests(FollowupFixture):
         self.assertEqual(self.store.connection.execute('PRAGMA user_version').fetchone()[0],7)
 
 class FollowupFlowTests(FollowupFixture):
+    def test_scored_preview_keeps_url_draft_and_never_creates_batch(self):
+        from job_agent.service.followup import run, render
+        jid=self.job()
+        self.store.connection.execute('UPDATE jobs SET legacy_score=90 WHERE id=?',(jid,))
+        with patch('job_agent.service.followup.time.time',return_value=self.at),patch.object(self.store,'create_batch') as batch,patch('job_agent.service.followup.execute') as execute:
+            report=run(self.store,self.config(after_days=[2,2],min_score=90))
+        batch.assert_not_called();execute.assert_not_called()
+        item=report['items'][0]
+        self.assertEqual((item['score'],item['tier'],item['url']),(90,'A','https://example.invalid/job'))
+        text=render(report)[1]
+        self.assertIn('[A · 90分]',text);self.assertIn(item['url'],text);self.assertIn(item['message'],text)
+        self.assertRegex(text,r'1 +测试公司 +工程师 ')
+
     def test_preview_never_enqueues_and_is_once_per_day(self):
         from job_agent.service.followup import run
         self.job()
@@ -153,6 +198,11 @@ class FollowupQuotaTests(FollowupFixture):
         cfg=Settings()
         self.assertFalse(cfg.followup.enabled);self.assertFalse(cfg.followup.auto)
         self.assertEqual(cfg.followup.after_days,(1,3));self.assertEqual(cfg.followup.daily_limit,10)
+        self.assertEqual(cfg.followup.max_age_days,7);self.assertIsNone(cfg.followup.min_score)
+        for value in (None,0,85.5,1000):
+            self.assertEqual(Settings(followup={'min_score':value}).followup.min_score,value)
+        for value in (-1,1001,float('inf'),float('-inf'),float('nan')):
+            with self.subTest(min_score=value),self.assertRaises(ValueError):Settings(followup={'min_score':value})
         for values in ({'after_days':[3,1]},{'after_days':[0,1]},{'after_days':[True,3]},
                        {'after_days':['1',3]},{'after_days':[1,8]},{'daily_limit':-1},{'messages':[]}):
             with self.subTest(values=values),self.assertRaises(ValueError):Settings(followup=values)

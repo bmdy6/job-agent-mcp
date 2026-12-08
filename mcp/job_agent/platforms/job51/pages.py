@@ -324,7 +324,7 @@ SEARCH_JS = r'''(async () => { /* collect.job51.search */ const read=()=>{
  const v=[...document.querySelectorAll('*')].map(e=>e.__vue__).find(v=>v?.$options?.name==='PCSearch');
  const loggedIn=!!document.querySelector('#app')?.__vue__?.$store?.state?.commonStore?.accountId;
  return {ready:!!v&&!v.isLoading&&Array.isArray(v.joblist),loggedIn,login,risk,page:Number(v?.searchParams?.pageNum),empty:v?.isEmpty===true,items:(v?.joblist||[]).map(j=>({id:String(j.jobId||''),url:(j.jobHref||'').split('?')[0],title:j.jobName,company:j.fullCompanyName||j.companyName,city:j.jobAreaString,salary:j.provideSalaryString,hr_activity_raw:j.hrIsOnline===true?'在线':(j.onlineHrLabelList||j.hrLabels||[]).filter(x=>typeof x==='string').join('；'),experience:j.workYearString,education:j.degreeString}))};
-}; let d; for(let i=0;i<40;i++){d=read(); if(d.risk||d.login||(d.ready&&d.loggedIn))return d; await new Promise(r=>setTimeout(r,250));} return d; })()'''
+}; let d; for(let i=0;i<60;i++){d=read(); if(d.risk||d.login||(d.ready&&d.loggedIn))return d; await new Promise(r=>setTimeout(r,250));} return d; })()'''
 DETAIL_JS = r'''(async () => { /* collect.job51.detail */ const read=()=>{
  const visible=e=>!!e.getClientRects().length;
  const text=document.body?.innerText||'';
@@ -335,7 +335,7 @@ DETAIL_JS = r'''(async () => { /* collect.job51.detail */ const read=()=>{
  const e=document.querySelector('.job_msg > div');
  const v=[...document.querySelectorAll('*')].map(e=>e.__vue__).find(v=>v?.$options?.name==='ApplyjobBtn');
  return {ready:!!e&&!!v?.detailData?.jobId,loggedIn:!!document.querySelector('#app')?.__vue__?.$store?.state?.commonStore?.accountId,login,risk,id:String(v?.detailData?.jobId||''),jd:e?.innerText};
-}; let d; for(let i=0;i<40;i++){d=read(); if(d.risk||d.login||(d.ready&&d.loggedIn))return d; await new Promise(r=>setTimeout(r,250));} return d; })()'''
+}; let d; for(let i=0;i<60;i++){d=read(); if(d.risk||d.login||(d.ready&&d.loggedIn))return d; await new Promise(r=>setTimeout(r,250));} return d; })()'''
 
 def pagination_js(page):
     """Use the site's observed read-only pagination handler; URL pageNum is ignored."""
