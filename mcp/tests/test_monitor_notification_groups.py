@@ -1,7 +1,9 @@
 """Legacy reply groups must prove completeness without replaying successful parts."""
 import json
 import os
+import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
 import test_monitor_notification_channels as channels
@@ -9,6 +11,7 @@ from job_agent.monitor.notifications import poll_replies
 from job_agent.monitor.receipts import digest
 from job_agent.notify import channel_identity
 from job_agent.store import Store
+from job_agent.store.notifications import notification_sender
 
 
 class ReplyGroupTests(unittest.TestCase):
@@ -18,6 +21,43 @@ class ReplyGroupTests(unittest.TestCase):
     old_title = '历史标题'
     old_prefix = '历史元数据\n\nHR 回复：\n'
     old_url = 'https://example.invalid/original'
+
+    def test_slow_reply_preparation_does_not_hold_outbox_lock(self):
+        self.config.tailor.enabled = True
+        self.add_reply('请发一份简历')
+
+        def acquire_sender():
+            # A separate thread/connection must acquire the real file lock;
+            # re-entering with self.store would bypass contention by design.
+            with Store(self.store.path) as other:
+                with notification_sender(time.monotonic() + 0.05, other):
+                    return True
+
+        def suggest(*args, **kwargs):
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                self.assertTrue(pool.submit(acquire_sender).result(timeout=2))
+            return {'text': '草稿内容'}
+
+        def review(*args, **kwargs):
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                self.assertTrue(pool.submit(acquire_sender).result(timeout=2))
+            return '\n定制审核内容'
+
+        with patch('job_agent.service.draft_reply.suggest', side_effect=suggest) as draft, \
+             patch('job_agent.service.tailor.review_summary', side_effect=review) as summary, \
+             patch('job_agent.notify.send_one', return_value={'success': True}) as send:
+            self.assertEqual(poll_replies(self.store, self.config)['sent'], 4)
+        draft.assert_called_once()
+        summary.assert_called_once()
+        for call in send.call_args_list:
+            self.assertIn('草稿内容', call.args[2])
+            self.assertIn('定制审核内容', call.args[2])
+
+    def test_empty_poll_does_not_acquire_outbox_lock(self):
+        with patch('job_agent.store.notifications.notification_sender') as sender:
+            self.assertEqual(poll_replies(self.store, self.config),
+                             {'sent': 0, 'failed': 0, 'skipped': 0, 'suppressed': 0})
+        sender.assert_not_called()
 
     def legacy(self, body, indices=(0,), *, states=None, draft=None, draft_time=None, cached_text=None, cache=True):
         self.config.notify.channels = {'tg': self.config.notify.channels['tg']}

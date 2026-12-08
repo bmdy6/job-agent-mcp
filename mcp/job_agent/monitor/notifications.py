@@ -31,57 +31,79 @@ def poll_replies(store, config, *, wait_for_classification=False):
     if not config.notify.enabled or not channels:
         return result
     from job_agent.store.notifications import notification_sender
-    with notification_sender(time.monotonic()+50, store):
-        policy = store.monitor_policy({'activated_at': time.time(),
-            'backfill_hours': config.engine.monitor.backfill_hours,
-            'cutoff': time.time()-config.engine.monitor.backfill_hours*3600})
-        jobs = sent_jobs(store)
-        from job_agent.store.signals import invitations
-        invitation_rows = {i['reply_id']:i for i in invitations(store)}
-        links = store.monitor_state().get('_links', {})
-        seen = set()
-        eligible_replies = []
-        for reply in store.list_replies():
-            job = jobs.get(reply['job_id'])
-            if not job or reply['direction'] != 'inbound':
-                continue
-            options = config.engine.monitor.for_platform(job['platform'])
-            if not config.engine.monitor.enabled(job['platform']):
-                result['suppressed'] += 1
-                continue
-            identity = (job['platform'], reply['message_id'])
-            if identity in seen:
-                continue
-            seen.add(identity)
-            try:
-                stamp = datetime.fromisoformat(reply['occurred_at'].replace('Z', '+00:00'))
-                if stamp.tzinfo is None:
-                    raise ValueError('Unknown timezone')
-                eligible = stamp.timestamp() >= policy['activated_at'] - options.backfill_hours * 3600
-            except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
-                eligible = False
-            if not eligible:
-                result['suppressed'] += 1
-                continue
-            if wait_for_classification and config.engine.monitor.classification_enabled and reply.get('classification_source') in {'pending','processing'}:
-                result['skipped'] += 1
-                continue
-            is_status = job['platform'] == '51job' and reply.get('id_origin') == 'application_status'
-            status_category = {'感兴趣':'interest', '邀面试':'interview', '不合适':'rejection', '不匹配':'rejection'}.get(
-                reply['message_id'].rsplit(':', 1)[-1]) if is_status else None
-            if is_status and status_category is None and not options.notify.status_change:
-                result['suppressed'] += 1
-                continue
-            category = status_category or reply.get('classification')
-            if not category:
-                from job_agent.service.reply_classification import rule
-                category = (rule(reply['body']) or {}).get('category', 'other')
-            if not options.notify.allows(category):
-                result['suppressed'] += 1
-                continue
-            eligible_replies.append((reply, job, stamp, category, is_status))
+    policy = store.monitor_policy({'activated_at': time.time(),
+        'backfill_hours': config.engine.monitor.backfill_hours,
+        'cutoff': time.time()-config.engine.monitor.backfill_hours*3600})
+    jobs = sent_jobs(store)
+    from job_agent.store.signals import invitations
+    invitation_rows = {i['reply_id']:i for i in invitations(store)}
+    links = store.monitor_state().get('_links', {})
+    seen = set()
+    eligible_replies = []
+    for reply in store.list_replies():
+        job = jobs.get(reply['job_id'])
+        if not job or reply['direction'] != 'inbound':
+            continue
+        options = config.engine.monitor.for_platform(job['platform'])
+        if not config.engine.monitor.enabled(job['platform']):
+            result['suppressed'] += 1
+            continue
+        identity = (job['platform'], reply['message_id'])
+        if identity in seen:
+            continue
+        seen.add(identity)
+        try:
+            stamp = datetime.fromisoformat(reply['occurred_at'].replace('Z', '+00:00'))
+            if stamp.tzinfo is None:
+                raise ValueError('Unknown timezone')
+            eligible = stamp.timestamp() >= policy['activated_at'] - options.backfill_hours * 3600
+        except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
+            eligible = False
+        if not eligible:
+            result['suppressed'] += 1
+            continue
+        if wait_for_classification and config.engine.monitor.classification_enabled and reply.get('classification_source') in {'pending','processing'}:
+            result['skipped'] += 1
+            continue
+        is_status = job['platform'] == '51job' and reply.get('id_origin') == 'application_status'
+        status_category = {'感兴趣':'interest', '邀面试':'interview', '不合适':'rejection', '不匹配':'rejection'}.get(
+            reply['message_id'].rsplit(':', 1)[-1]) if is_status else None
+        if is_status and status_category is None and not options.notify.status_change:
+            result['suppressed'] += 1
+            continue
+        category = status_category or reply.get('classification')
+        if not category:
+            from job_agent.service.reply_classification import rule
+            category = (rule(reply['body']) or {}).get('category', 'other')
+        if not options.notify.allows(category):
+            result['suppressed'] += 1
+            continue
+        eligible_replies.append((reply, job, stamp, category, is_status))
 
-        drafts = {}
+    tasks = list(_reply_groups(store, eligible_replies, channels, config.notify))
+    if not tasks:
+        return result
+    drafts, reviews = {}, {}
+    # Slow preparation must not block daily summaries or other outbox senders.
+    for group, _, prior in tasks:
+        reply, job, _, category, is_status = group[0]
+        merged = len(group) > 1
+        if merged:
+            priority = {'interview': 0, 'resume_request': 1, 'question': 2, 'other': 3, 'rejection': 4}
+            category = min((item[3] for item in group), key=lambda value: priority.get(value, 3))
+        if not is_status and not prior and category != 'rejection':
+            from job_agent.service.draft_reply import suggest
+            draft_key = tuple(item[0]['id'] for item in group)
+            if draft_key not in drafts:
+                from zoneinfo import ZoneInfo
+                draft_input = {**group[-1][0], 'body': _merged_body(group, ZoneInfo(config.engine.timezone))} if merged else reply
+                drafts[draft_key] = suggest(store,draft_input,config,job=job,category=category)
+        if category == 'resume_request' and config.tailor.enabled and job['id'] not in reviews:
+            from job_agent.service.tailor import review_summary
+            reviews[job['id']] = review_summary(store, config, job['id'])
+
+    with notification_sender(time.monotonic()+50, store):
+        # Another sender may have frozen or completed groups during preparation.
         for group, name, prior in _reply_groups(store, eligible_replies, channels, config.notify):
             reply, job, stamp, category, is_status = group[0]
             identity = (job['platform'], reply['message_id'])
@@ -96,17 +118,12 @@ def poll_replies(store, config, *, wait_for_classification=False):
                 zone = ZoneInfo(config.engine.timezone)
                 body = _merged_body(group, zone)
             if not is_status and not prior and category != 'rejection':
-                from job_agent.service.draft_reply import suggest
                 draft_key = tuple(item[0]['id'] for item in group)
-                if draft_key not in drafts:
-                    draft_input = {**group[-1][0], 'body': body} if merged else reply
-                    drafts[draft_key] = suggest(store,draft_input,config,job=job,category=category)
-                draft = drafts[draft_key]
+                draft = drafts.get(draft_key)
                 if draft:
                     body += '\n\n建议回复（未发送）：\n' + draft['text']
             if category == 'resume_request' and config.tailor.enabled:
-                from job_agent.service.tailor import review_summary
-                body += review_summary(store, config, job['id'])
+                body += reviews.get(job['id'], '')
             invitation = category == 'interview'
             label = ('📋 51job 状态：' + reply['message_id'].rsplit(':', 1)[-1]) if is_status else {
                 'interview': '🎯 面试邀约（待确认）', 'resume_request': '📄 HR 要简历',
