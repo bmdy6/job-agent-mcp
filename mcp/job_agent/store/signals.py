@@ -78,8 +78,22 @@ def cohorts(store):
                     and (stamp(r['occurred_at']) is not None and stamp(r['occurred_at'])>=when)]
         result.append(dict(job_id=job_id,platform=jobs[job_id]['platform'],
             greeting_version=greeting_version(d['greeting']) if d['greeting'] else 'unknown',
+            greeting_length=len(d['greeting']) if d['greeting'] else 0,
+            bucket=greeting_bucket(len(d['greeting']) if d['greeting'] else 0),
             applied=True,replied=bool(qualifying),interview_invited=any(r['classification']=='interview' for r in qualifying)))
     return result
+
+
+GREETING_BUCKETS = {'long_detailed': '详版 (>450字，含884字版)',
+                    'short_concise': '一屏精炼版 (≤450字，含350字版)', 'empty': '无招呼语/纯简历'}
+
+
+def greeting_bucket(length):
+    return 'long_detailed' if length > 450 else 'short_concise' if length else 'empty'
+
+
+def greeting_length_label(length):
+    return f'{length}字·' + ('详版' if length > 450 else '一屏精炼版') if length else GREETING_BUCKETS['empty']
 
 
 def wilson(successes,total):
@@ -106,13 +120,26 @@ def summarize(items,min_samples):
 
 def greeting_statistics(store,*,min_samples=20):
     rows=cohorts(store)
-    groups={}; platform_groups={}
+    groups={}; platform_groups={}; ab={}; platform_ab={}
     for r in rows:
         groups.setdefault(r['greeting_version'],[]).append(r)
         platform_groups.setdefault((r['platform'],r['greeting_version']),[]).append(r)
+        ab.setdefault(r['bucket'], []).append(r)
+        platform_ab.setdefault((r['platform'], r['bucket']), []).append(r)
+    def version_summary(items):
+        length = items[0]['greeting_length']
+        return dict(greeting_length=length, label=greeting_length_label(length), **summarize(items, min_samples))
+    def bucket_summary(bucket, items):
+        lengths = [r['greeting_length'] for r in items]
+        return dict(bucket=bucket, label=GREETING_BUCKETS[bucket], avg_length=sum(lengths)/len(lengths),
+                    min_length=min(lengths), max_length=max(lengths), **summarize(items, min_samples))
+    bucket_order = ('long_detailed', 'short_concise', 'empty')
     return dict(total=summarize(rows,min_samples),
-        groups=[dict(greeting_version=k,**summarize(v,min_samples)) for k,v in sorted(groups.items())],
-        platform_groups=[dict(platform=p,greeting_version=k,**summarize(v,min_samples)) for (p,k),v in sorted(platform_groups.items())],
+        groups=[dict(greeting_version=k,**version_summary(v)) for k,v in sorted(groups.items())],
+        platform_groups=[dict(platform=p,greeting_version=k,**version_summary(v)) for (p,k),v in sorted(platform_groups.items())],
+        ab_comparison=dict(overall=[bucket_summary(k,ab[k]) for k in bucket_order if k in ab],
+                           by_platform=[dict(platform=p, **bucket_summary(k,v)) for (p,k),v in
+                                        sorted(platform_ab.items(), key=lambda item: (item[0][0], bucket_order.index(item[0][1])))]),
         min_samples=min_samples,interval_method='Wilson 95%',
         advice='样本不足，继续积累；暂不判断招呼语版本优劣。' if not groups or any(len(v)<min_samples for v in groups.values()) else '结合平台、岗位和观察时长比较区间；当前数据不能证明招呼语的因果效果。',
         semantics='每个岗位归于首次成功投递的正文哈希（与招呼语版本哈希相同）；缺失正文为 unknown。只计投递后完整原站 HR 回复；邀约不代表已接受。全时段观察，未校正平台、岗位、观察时长或重复投递。')

@@ -98,9 +98,25 @@ for name,data in {'monitor-state.json':diag,'monitor-runtime.json':dict(state='r
             checks['platform_sessions']['platforms']['boss'] = dict(platform='boss',ok=False,required=True,status='not_checked',verified=False,reason='live_probe_required')
             # Dashboard additions are intentional; retain exact old data comparison
             # and compare the stable metric contract across the new HTML layout.
-            for key in ('ops', 'roles', 'selection', 'reply_details'):
+            for key in ('ops', 'roles', 'selection', 'reply_details', 'tailor_runs'):
                 self.assertIn(key, after['dashboard'])
                 after['dashboard'].pop(key)
+            # Length-based A/B data is additive. Keep comparing every existing
+            # cohort count, rate, confidence interval and hash with the v6 code.
+            def strip_length_statistics(value):
+                if isinstance(value, dict):
+                    if 'ab_comparison' in value:
+                        comparison = value.pop('ab_comparison')
+                        self.assertEqual(comparison['overall'][0]['applied'], 1)
+                        for group in value['groups'] + value['platform_groups']:
+                            self.assertEqual(group.pop('greeting_length'), len('synthetic'))
+                            self.assertTrue(group.pop('label'))
+                    for item in value.values():
+                        strip_length_statistics(item)
+                elif isinstance(value, list):
+                    for item in value:
+                        strip_length_statistics(item)
+            strip_length_statistics(after)
             from test_dashboard import Document
             old_html = before.pop('dashboard_html')
             new_html = after.pop('dashboard_html')

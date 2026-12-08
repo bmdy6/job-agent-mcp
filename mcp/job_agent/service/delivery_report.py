@@ -201,6 +201,8 @@ def render(stats, *, state='completed', today_success=None, next_resume_at=None,
             meaning.append(f'{PLATFORM_LABELS[p]} 成功＝{detail}')
     if meaning:lines.append('口径：'+'；'.join(meaning))
     lines.extend(extra_lines)
+    if any(item.get('_tailor') for item in items):
+        lines.append('S 级定制：target.pdf 仍需本人手动上传；本批次未上传定制 PDF，平台回执不证明该 PDF 已送达。')
     lines.append(DETAIL_MARK)
     details=[line for item in items if (line:=job_line(item))]
     if not items:

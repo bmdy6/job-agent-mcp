@@ -9,6 +9,8 @@
 - `ReadStore` 以 SQLite URI `mode=ro` 和一个 `BEGIN` 事务读取，不调用 `Store.__init__`，不迁移数据。
 - 累计数字 / 平台漏斗复用 `read_tools.funnel_from_store`；公司数使用其 `funnel_population` 的 applied 岗位和现有 `company_key` 规则。
 - 招呼语效果直接显示同一次 funnel 的 `greeting_stats`，保留样本门槛、Wilson 区间和归因边界。
+- 定制区展示所有分层，S 级优先；以 `mode=ro` 读取独立 `tailor-state/state.sqlite3` 的 `tailor_summaries`，不加载 LangGraph；旧库回退 `tailor_runs.initial_json`（未知状态不猜测），缺失库显示空记录。展示分层匹配理由、事实/缺口数量、审批/投递状态与 CLI 下一步；脱敏模式隐藏公司、岗位、地点、薪资、匹配理由和批次确认 token。
+- 招呼语 A/B 按首次成功投递的实际正文长度分为详版（>450 字）和一屏精炼版（1–450 字）；空正文独列，避免纯简历平台混入。总体及分平台显示回复/邀约率、Wilson 95% 区间与长度范围；原版本哈希统计保持兼容。此观察比较不能证明因果。
 - 趋势对同一人口按首次已知阶段时间去重，补齐配置时区的连续 14 天。投递回执、真实历史和显式事件提供日期；旧 `legacy_snapshot.updated_at` 不当作投递日期。日期缺失单独报告。
 - 今日额度复用投递限速器的 `operation_times` / `daily_usage`；从 `DailyQueue.attempt_times` 获取旧尝试，按平台 `rate_policy()` 的时区与限额统计预留，失败尝试也可能占额度。
 - 平台诊断读取 monitor-runtime / monitor-state 和 durable pauses；心跳只调用既有 `heartbeat.problems`，不会调用发告警的 `run_once`。
