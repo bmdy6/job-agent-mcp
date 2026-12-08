@@ -53,6 +53,40 @@ JOB = Job('51job', 'example', 'https://jobs.51job.com/all/example.html')
 
 
 class Job51PrecheckTests(unittest.TestCase):
+    def test_collection_hydration_waits_fifteen_seconds_and_keeps_guards(self):
+        harness = r'''
+let waits=0;
+globalThis.setTimeout=(resolve,ms)=>{if(ms!==250)throw Error('poll interval');waits++;resolve();};
+globalThis.location={href:'https://we.51job.com/pc/search',pathname:'/pc/search'};
+const search={$options:{name:'PCSearch'},joblist:[],isLoading:false,searchParams:{pageNum:1}};
+const detail={$options:{name:'ApplyjobBtn'},detailData:{jobId:'12345'}};
+globalThis.document={body:{innerText:''},
+ querySelector:selector=>selector==='#app'?{__vue__:{$store:{state:{commonStore:{accountId:1}}}}}:
+   selector==='.job_msg > div'&&waits>=READY_AT?{innerText:'示例岗位描述'}:null,
+ querySelectorAll:selector=>selector==='*'&&waits>=READY_AT?[{__vue__:search},{__vue__:detail}]:[]};
+const data=await SCRIPT;
+console.log(JSON.stringify({waits,data}));
+'''
+        for script in (pages.SEARCH_JS, pages.DETAIL_JS):
+            for ready_at, expected_waits, ready in ((45,45,True),(100,60,False)):
+                with self.subTest(script=script[:65],ready_at=ready_at):
+                    code=harness.replace('READY_AT',str(ready_at)).replace('SCRIPT',script)
+                    result=json.loads(subprocess.check_output(['node','--input-type=module'],input=code,text=True,timeout=5))
+                    self.assertEqual(result['waits'],expected_waits)
+                    self.assertEqual(result['data']['ready'],ready)
+                    if ready:
+                        pages.collection_guard(result['data'])
+                    else:
+                        with self.assertRaises(pages.CollectionError) as caught:
+                            pages.collection_guard(result['data'])
+                        self.assertEqual(caught.exception.code,'page_structure')
+            for path, error in (('/login',pages.CollectionLoginRequired),('/verify',pages.CollectionRiskControl)):
+                code=harness.replace('READY_AT','100').replace("pathname:'/pc/search'","pathname:"+json.dumps(path))
+                code=code.replace("href:'https://we.51job.com/pc/search'","href:"+json.dumps('https://we.51job.com'+path)).replace('SCRIPT',script)
+                result=json.loads(subprocess.check_output(['node','--input-type=module'],input=code,text=True,timeout=5))
+                self.assertEqual(result['waits'],0)
+                with self.assertRaises(error):pages.collection_guard(result['data'])
+
     def test_visible_waf_is_risk_before_waiting_for_missing_apply(self):
         page = WafPage()
         adapter = setup(page)

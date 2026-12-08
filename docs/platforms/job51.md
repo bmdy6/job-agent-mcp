@@ -1,5 +1,16 @@
 # 51job 原站取证与投递验收
 
+## P2-1 只读复核：默认附件、无弹窗分支与桌面 IM
+
+以下是 P2-1 提供的实时 Ego Lite 与前端包只读取证，没有新增申请、发送消息或更改附件设置：
+
+- `https://www.51job.com/resume/center` 的目标附件状态显示 `defaultPost: true`。该默认状态不能证明某一次申请已发送该附件。
+- 已加载 `6.1793270085109.js` 中的 `PCApplyJob.applyJobFun` 在 `popupAttachResumeList.attachResumeList` 缺失或为空时走 `case 17 → 33`，直接设置 `applySuccess = true`，跳过挂载 `.attachment_resume_dialog`（`SelectAttachmentResume`）。因此成功申请后没有附件弹窗是原站存在的分支；父组件成功标志仍不能作为附件成功回执。
+- `https://i.51job.com/userset/my_apply.php` 的 `.jl` 仍只显示「申请简历：...」的在线简历名称，没有附件文件名。即使名称与目标附件相同，也必须保持 `attachment_confirmed=False`；申请已确认但附件未知时不重投。
+- `https://we.51job.com/pc/my/myjob` 桌面 IM 入口仍显示「微信扫码与HR沟通」，本次未取得桌面 IM 收件箱或 API。扫码引导不等于可读取聊天正文，不能返回假定的空收件箱。
+
+列表与详情采集的 Vue hydration 轮询现为最多 `60 × 250ms = 15s`，与 `page.goto(..., wait_ms=15000)` 的等待预算一致；加上求值开销仍在 Ego `timeout_s=30` 内。登录、风控仍立即返回，轮询耗尽仍走原有 `page_structure` 校验；附件选择与回执规则未放宽。
+
 ## 只读申请对账（2026-11-26）
 
 ```bash

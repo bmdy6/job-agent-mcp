@@ -17,6 +17,12 @@
 
 ## Web Chat 入口的离线核对（2026-12-07）
 
-当前 `messages.py` 的通知链接和 `replies.py` 的采集入口均硬编码为 `https://maimai.cn/chat`，`test_maimai_replies.py` 也直接使用此地址作为合成夹具。仓库文档及 Git 历史没有保存入口导航或跳转证据，因此这些离线测试不能证明此地址真实可用。修正入口仍需已确认的网页 URL 或脱敏页面证据；本次按约束未访问网站，尚未修改该地址。
+当时 `messages.py` 的通知链接和 `replies.py` 的采集入口均硬编码为 `https://maimai.cn/chat`，`test_maimai_replies.py` 也直接使用此地址作为合成夹具。仓库文档及 Git 历史没有保存入口导航或跳转证据，因此这些离线测试不能证明此地址真实可用。当次按约束未访问网站，尚未修改该地址。
 
 已实现的只读请求中，`mid` 是 `/groundhog/msg/v5/get_dlg` 的 API 会话标识，不是已验证的网页深链参数。没有证据证明 `dialog_id`、`ent` 或 `/web/im` 的导航契约，也不能据此断言脉脉不支持单会话直达。
+
+## 单会话深链的只读核验（P2-1）
+
+P2-1 提供的实时 Ego Lite 与已加载 `bundle.pc.min.js` 只读取证确认：`openMessageByMMID(e)` 执行 `window.open("/chat?target=" + e)`。导航到 `https://maimai.cn/chat?target=<u2.id>` 后，组件 `target` prop 与会话列表的 `u2.id` 一致，并渲染对应聊天标题和编辑器；`raw_mid` 或会话行 `row.id` 不能替代该联系人 ID。此次核验没有发送消息。
+
+`messages.conversation_url(row)` 因此只用有效的 `u2.id` 生成通知深链：正整数（排除布尔值），或仅含 ASCII 数字且值大于零的字符串。缺失或无效时回退 `https://maimai.cn/chat`，不猜测其他参数。`replies.py` 仍从聊天首页只读采集；API 的 `mid` 继续只作会话读取标识。这些导航证据不代表网页投递或消息发送已验收。

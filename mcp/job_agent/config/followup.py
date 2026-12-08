@@ -15,6 +15,7 @@ class FollowupSettings(BaseModel):
     after_days: tuple[Annotated[int, Field(strict=True)], Annotated[int, Field(strict=True)]] = (1, 3)
     max_age_days: int = Field(default=7, ge=1, le=365, strict=True)
     daily_limit: int = Field(default=10, ge=0, le=200, strict=True)
+    min_score: float | None = Field(default=None, ge=0, le=1000, allow_inf_nan=False)
     messages: list[str] = Field(default_factory=lambda: [
         '你好，我还在关注这个岗位。有需要补充的材料或项目细节，随时找我就好。'], min_length=1, max_length=100)
     generate: GenerateSettings = Field(default_factory=GenerateSettings)

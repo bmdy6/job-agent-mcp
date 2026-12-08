@@ -7,6 +7,8 @@ from zoneinfo import ZoneInfo
 from job_agent.config.calendar import effective_limit
 from job_agent.config.followup import FollowupSettings
 from job_agent.platforms.spec import spec_for
+from job_agent.engine import tiering
+from job_agent.store.scoring import scores
 
 
 def epoch(stamp):
@@ -98,19 +100,32 @@ def candidates(store, config, *, clock=None, blocked=()):
         limit = effective_limit(config.engine,p,at)
         remaining[p] = None if limit is None else max(0,limit-used)
     cap = max(0,options.daily_limit-used_today(store,config.engine,at))
+    if not cap:
+        return []
     result = []
     with store.transaction():
+        native = scores(store)
+        ranked = []
         for row in store.list_jobs():
-            if len(result)>=cap:
-                break
             p = row['platform']
             if p in blocked or (remaining.get(p,0) is not None and remaining.get(p,0)<=0):
                 continue
             found = eligible(store,row['id'],options,config.engine,at)
             if found:
-                result.append(found)
-                if remaining[p] is not None:
-                    remaining[p]-=1
+                score = native.get(row['id'],{}).get('score',row.get('legacy_score') or 0)
+                tier = tiering.evaluate(row,config.tiering,base_score=score) if config.tiering.enabled else {'tier_score':score,'tier':'A'}
+                found.update(score=tier['tier_score'],tier=tier['tier'])
+                if options.min_score is None or found['score']>=options.min_score:
+                    ranked.append(found)
+        for found in sorted(ranked,key=lambda r:(-float(r['score']),r['id'])):
+            if len(result)>=cap:
+                break
+            p = found['platform']
+            if remaining[p] is not None and remaining[p]<=0:
+                continue
+            result.append(found)
+            if remaining[p] is not None:
+                remaining[p]-=1
     return result
 
 

@@ -54,6 +54,19 @@ class MaimaiReplyTests(unittest.TestCase):
             self.assertFalse(any('maimai.messages' in str(a) for a in p.actions))
             self.assertIn('42',cursor.pending)
 
+    def test_conversation_url_uses_contact_id(self):
+        for uid in (12345, '12345'):
+            row={**ROW,'raw_mid':67890,'u2':{**ROW['u2'],'id':uid}}
+            self.assertEqual(messages.events(DIALOGUE,row)[0].chat_url,
+                             'https://maimai.cn/chat?target=12345')
+
+    def test_conversation_url_falls_back_for_missing_or_invalid_contact_id(self):
+        for uid in (None, True, False, '', -1, '-1', 'abc', 0, '0', 1.5, ' 12345'):
+            row={**ROW,'u2':{**ROW['u2'],'id':uid}}
+            with self.subTest(uid=uid):
+                self.assertEqual(messages.events(DIALOGUE,row)[0].chat_url,'https://maimai.cn/chat')
+        self.assertEqual(messages.events(DIALOGUE,ROW)[0].chat_url,'https://maimai.cn/chat')
+
     def test_unread_baseline_and_changed_select(self):
         for baseline,previous in [(None,{}),(0,{'42':{'last_message_id':'8'}})]:
             store=Mock();store.monitor_baseline.return_value=baseline;store.monitor_conversations.return_value=previous
