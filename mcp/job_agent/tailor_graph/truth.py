@@ -63,7 +63,8 @@ class HTMLBlocks(HTMLParser):
         return self.offsets[line-1] + column
 
     def handle_starttag(self, tag, attrs):
-        node = {'tag': tag, 'start': self.position(), 'end': None,
+        node = {'tag': tag, 'cls': ' '.join(dict(attrs).get('class', '').split()),
+                'start': self.position(), 'end': None,
                 'parent': self.stack[-1] if self.stack else None, 'depth': len(self.stack),
                 'fixed': tag in {'header', 'footer', 'nav'} or bool(self.stack and self.nodes[self.stack[-1]]['fixed'])}
         self.nodes.append(node)
