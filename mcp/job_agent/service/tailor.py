@@ -7,19 +7,29 @@ from datetime import datetime
 def route_jobs(jobs, config, *, client=None):
     if not jobs:
         return []
-    if not config.tailor.enabled:
-        return [{'job_id': j['id'], 'status': 'disabled_held', 'deliverable': False} for j in jobs]
-    from job_agent.tailor_graph import TailorWorkflow
-    results = []
-    try:
-        with TailorWorkflow(config, client=client) as flow:
-            for job in jobs:
-                try:
-                    results.append(flow.run(job, base_score=job.get('score_breakdown', {}).get('jd_score')))
-                except Exception:
-                    results.append({'job_id': job['id'], 'status': 'tailor_error_held', 'deliverable': False})
-    except Exception:
-        return [{'job_id': j['id'], 'status': 'tailor_error_held', 'deliverable': False} for j in jobs]
+    results = [None] * len(jobs)
+    ready = []
+    for index, job in enumerate(jobs):
+        if len((job.get('jd') or '').strip()) < 40:
+            results[index] = {'job_id': job['id'], 'status': 'skipped', 'reason': 'missing_jd', 'deliverable': False}
+        elif not config.tailor.enabled:
+            results[index] = {'job_id': job['id'], 'status': 'disabled_held', 'deliverable': False}
+        else:
+            ready.append((index, job))
+    if ready:
+        from job_agent.tailor_graph import TailorWorkflow
+        try:
+            with TailorWorkflow(config, client=client) as flow:
+                for index, job in ready:
+                    try:
+                        results[index] = flow.run(job, base_score=job.get('score_breakdown', {}).get('jd_score'))
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+        for index, job in ready:
+            if results[index] is None:
+                results[index] = {'job_id': job['id'], 'status': 'tailor_error_held', 'deliverable': False}
     return results
 
 

@@ -92,7 +92,8 @@ class CircuitBreakerTests(unittest.TestCase):
     def test_deploy_failure_disables_with_backup_history_and_user_action(self):
         from job_agent.config import load_config
         from job_agent.service.settings import settings_history
-        self.c.perform_deploy(self.item,'c'*40,AT)
+        with patch('job_agent.ops.controller.time.time', return_value=AT):
+            self.c.perform_deploy(self.item,'c'*40,AT)
         self.assertFalse(self.c.config.ops.auto_merge)
         current=load_config()
         self.assertFalse(current.ops.auto_merge)

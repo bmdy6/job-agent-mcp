@@ -1,6 +1,7 @@
 """Explicit UTF-8 truth sources; private contact/credential lines never become facts."""
 import hashlib
 import re
+from html.parser import HTMLParser
 from pathlib import Path
 import yaml
 from job_agent.config import job_agent_home, reject_test_production_path
@@ -24,6 +25,66 @@ def resolve_path(raw):
     path = Path(raw.replace('$JOB_AGENT_HOME', str(job_agent_home()))).expanduser().resolve()
     reject_test_production_path(path)
     return path
+
+
+def read_document(path, max_chars):
+    try:
+        if path.stat().st_size > max_chars * 4:
+            raise ValueError('truth_input_too_large')
+        content = path.read_bytes().decode('utf-8')
+    except (OSError, UnicodeError):
+        raise ValueError('truth_source_unreadable') from None
+    if len(content) > max_chars:
+        raise ValueError('truth_input_too_large')
+    return content
+
+
+def resume_template(sources, max_chars):
+    if sources.resume_template_html:
+        path = resolve_path(sources.resume_template_html)
+        if path.exists():
+            if path.suffix.lower() not in {'.html', '.htm'}:
+                raise ValueError('resume_template_requires_html')
+            return read_document(path, max_chars)
+    return ''
+
+
+class HTMLBlocks(HTMLParser):
+    """Locate original element spans without ever serializing or normalizing HTML."""
+    def __init__(self, source):
+        super().__init__(convert_charrefs=False)
+        self.source = source
+        self.offsets = [0] + [m.end() for m in re.finditer('\n', source)]
+        self.nodes, self.stack = [], []
+        self.feed(source)
+
+    def position(self):
+        line, column = self.getpos()
+        return self.offsets[line-1] + column
+
+    def handle_starttag(self, tag, attrs):
+        node = {'tag': tag, 'start': self.position(), 'end': None,
+                'parent': self.stack[-1] if self.stack else None, 'depth': len(self.stack),
+                'fixed': tag in {'header', 'footer', 'nav'} or bool(self.stack and self.nodes[self.stack[-1]]['fixed'])}
+        self.nodes.append(node)
+        if tag not in {'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr'}:
+            self.stack.append(len(self.nodes)-1)
+        else:
+            node['end'] = self.position() + len(self.get_starttag_text())
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        self.nodes[-1]['end'] = self.position() + len(self.get_starttag_text())
+        if self.stack and self.stack[-1] == len(self.nodes)-1:
+            self.stack.pop()
+
+    def handle_endtag(self, tag):
+        for index in range(len(self.stack)-1, -1, -1):
+            node = self.nodes[self.stack[index]]
+            if node['tag'] == tag:
+                node['end'] = self.source.index('>', self.position()) + 1
+                self.stack[index:] = []
+                break
 
 
 def _strings(value):
@@ -50,12 +111,7 @@ def load_truth(settings, max_chars):
         path = resolve_path(raw)
         if path.name.startswith('.') or path.suffix.lower() not in {'.md', '.txt', '.yaml', '.yml'}:
             raise ValueError('truth_requires_explicit_utf8_document')
-        try:
-            if path.stat().st_size > max_chars * 4:
-                raise ValueError('truth_input_too_large')
-            content = path.read_text(encoding='utf-8')
-        except (OSError, UnicodeError):
-            raise ValueError('truth_source_unreadable') from None
+        content = read_document(path, max_chars)
         total += len(content)
         if total > max_chars:
             raise ValueError('truth_input_too_large')
@@ -85,6 +141,9 @@ def load_truth(settings, max_chars):
                     headings.append((level, ident))
         if index == 0 and not source_count:
             raise ValueError('master_resume_has_no_safe_facts')
+    template = resume_template(sources, max_chars)
+    if template:
+        fingerprints.append(hashlib.sha256(template.encode()).hexdigest())
     if not facts:
         raise ValueError('truth_has_no_safe_facts')
     return facts, fingerprints

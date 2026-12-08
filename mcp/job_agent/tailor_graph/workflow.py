@@ -14,7 +14,7 @@ from langgraph.types import Command, interrupt
 from job_agent.config import job_agent_home
 from job_agent.engine.tiering import evaluate
 from job_agent.tailor_graph.truth import load_truth, resolve_path, redact
-from job_agent.tailor_graph.artifacts import render, write_artifacts, verify_artifacts, preview
+from job_agent.tailor_graph.artifacts import render, write_artifacts, verify_artifacts, preview, recruiter_voice
 from job_agent.tailor_graph.client import RoutedClient
 
 
@@ -121,6 +121,8 @@ class TailorWorkflow(AbstractContextManager):
             raise ValueError('tailor_disabled')
         if not job.get('id') or job.get('deleted_at'):
             raise ValueError('owned_active_job_required')
+        if len((job.get('jd') or '').strip()) < 40:
+            return {'job_id': job['id'], 'status': 'skipped', 'reason': 'missing_jd', 'deliverable': False}
         job = {k: job.get(k) for k in ('id', 'platform', 'platform_job_id', 'url', 'title', 'company', 'jd', 'city',
                                       'salary', 'hr_name', 'hr_title', 'hr_activity', 'hr_activity_raw', 'legacy_score',
                                       'company_type', 'company_intro')}
@@ -195,7 +197,7 @@ class TailorWorkflow(AbstractContextManager):
 
     def tailor_artifacts(self, state):
         platform = self.config.engine.platforms.get(state['job'].get('platform'))
-        previous = state.get('rendered', {})
+        previous = {'greeting': state.get('rendered', {}).get('greeting', '')}
         selection = self._call('tailor_artifacts', state, {'facts': state['facts'], 'analysis': state['analysis'], 'job': state['job'],
                                'feedback': state['feedback'], 'previous_artifacts': previous,
                                'greeting_max_length': platform.greeting_max_length if platform and platform.greeting_max_length else 200})
@@ -206,9 +208,12 @@ class TailorWorkflow(AbstractContextManager):
 
     def critic_grounding(self, state):
         errors = list(state['errors'])
+        greeting = state['rendered'].get('greeting', '')
+        if greeting and (recruiter_voice(greeting) or '我' not in greeting):
+            errors.append('必须以求职者第一人称“我”向招聘方“您”自我介绍，禁止 HR/招聘方口吻；请重写招呼语')
         if not errors:
             review = self._call('critic_grounding', state, {'facts': state['facts'], 'analysis': state['analysis'], 'job': state['job'],
-                                'selection': state['selection'], 'artifacts': state['rendered']})
+                                'selection': state['selection'], 'artifacts': {'greeting': greeting}})
             if (not isinstance(review, dict) or type(review.get('passed')) is not bool
                     or not isinstance(review.get('feedback'), list) or any(not isinstance(v, str) for v in review['feedback'])):
                 errors.append('Critic must return passed boolean and feedback list')

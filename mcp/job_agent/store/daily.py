@@ -205,6 +205,9 @@ class DailyQueue:
                 for job in group:
                     job.update(evaluate(job, tiering, base_score=native.get(job['id'], {}).get('score', job.get('legacy_score') or 0)))
                     if job['tier'] == 'S':
+                        if len((job.get('jd') or '').strip()) < 40:
+                            exclude(job['platform'], 'missing_jd')
+                            continue
                         exclude(job['platform'], 'tailor_human_review')
                         if tailor_candidates is not None and job['platform'] not in blocked:
                             tailor_candidates.append(job)

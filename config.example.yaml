@@ -108,6 +108,7 @@ tailor:
   enabled: false # model generation uses the existing llm.draft_reply route/budget
   truth_sources:
     master_resume_path: "" # required explicit UTF-8 Markdown/text file
+    resume_template_html: "" # optional original HTML; supports $JOB_AGENT_HOME, preserves layout
     knowledge_profile_paths: [] # explicit Markdown/text/YAML documents only
     greeting_facts_path: "" # optional YAML facts or Markdown/text
   max_revisions: 2 # initial attempt plus at most two critic-driven rewrites
