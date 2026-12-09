@@ -57,8 +57,20 @@ def prefix(text, identity='', settings=None, *, hr_name='', hr_title='', max_len
     surname = _surname(name)
     suffix = SUFFIXES.search(name)
     senior = name.endswith('总') or SENIOR.search(title) or (suffix and SENIOR.search(suffix[0]))
-    address = (surname + ('总' if senior else '经理') + '您好，'
-               if surname else (settings.default if settings is not None else '您好，'))
+    formal_address = (surname + ('总' if senior else '经理') + '您好，'
+                      if surname else (settings.default if settings is not None else '您好，'))
+    address = formal_address
+    if settings is not None and settings.style == 'playful':
+        if senior and surname:
+            address = settings.playful_senior_template.format(surname=surname)
+        elif not senior and re.search(r'(?:女士|小姐)$', name):
+            address = settings.playful_female_template.format(surname=surname)
+        elif not senior and name.endswith('先生') and surname:
+            address = settings.playful_male_template.format(surname=surname)
+        elif surname:
+            address = settings.playful_neutral_template.format(surname=surname)
+        else:
+            address = settings.playful_default
     body = text
     # Include the source full name to repair greetings produced by the old engine.
     source = re.compile(r'^\s*' + re.escape(name) + r'您好') if surname else None
@@ -66,10 +78,15 @@ def prefix(text, identity='', settings=None, *, hr_name='', hr_title='', max_len
         if body.startswith(address):
             body = body[len(address):]
             continue
+        if body.startswith(formal_address):
+            body = body[len(formal_address):]
+            continue
         match = OPENING.match(body) or (source.match(body) if source else None)
         if not match:
             break
         body = SEPARATORS.sub('', body[match.end():])
     result = address + body
     from job_agent.platforms.greeting import utf16_length
+    if max_length > 0 and utf16_length(result) > max_length:
+        result = formal_address + body
     return result if max_length <= 0 or utf16_length(result) <= max_length else body

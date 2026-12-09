@@ -1,8 +1,10 @@
 """Synthetic recruiter identities and repeated preparation across delivery layers."""
 import unittest
 
+from pydantic import ValidationError
+
 from job_agent.config import SalutationSettings
-from job_agent.platforms.greeting import apply_hr_salutation
+from job_agent.platforms.greeting import apply_hr_salutation, utf16_length
 from job_agent.platforms.salutation import prefix
 
 
@@ -59,3 +61,72 @@ class SalutationRegression(unittest.TestCase):
         settings = SalutationSettings(default='早上好，')
         once = prefix('正文', 'Alice', settings)
         self.assertEqual(prefix(once, 'Alice', settings), once)
+
+    def test_style_validation_and_formal_default(self):
+        settings = SalutationSettings()
+        self.assertEqual(settings.style, 'formal')
+        for identity in ('王女士', '徐先生 | HR', '吕嘉雄 | 招聘者', '李先生 | CEO', '招聘者'):
+            with self.subTest(identity=identity):
+                self.assertEqual(prefix('您好，正文', identity, settings), prefix('您好，正文', identity))
+        self.assertEqual(SalutationSettings(style='playful').style, 'playful')
+        with self.assertRaises(ValidationError):
+            SalutationSettings(style='invalid')
+
+    def test_playful_addresses_and_idempotency(self):
+        settings = SalutationSettings(style='playful')
+        for identity, address in [
+            ('李先生 | CEO', '李总您好，2段实习1段全职，能直接上手干活！'),
+            ('王女士 | 创始人', '王总您好，2段实习1段全职，能直接上手干活！'),
+            ('王女士', 'HR姐姐看看我！2段实习1段全职，能直接上手干活，'),
+            ('林小姐 | HRBP', 'HR姐姐看看我！2段实习1段全职，能直接上手干活，'),
+            ('徐先生 | HR', '徐哥徐哥，你的KPI来了！2段实习1段全职，能直接上手干活，'),
+            ('吕嘉雄 | 招聘者', '吕经理您好，您的AI应用候选人已就位，2段实习1段全职，能直接上手干活，'),
+            ('招聘者', '您好，您的AI应用候选人已就位，2段实习1段全职，能直接上手干活，'),
+        ]:
+            for opening in ('', '您好，', '你好，', identity.split(' | ')[0] + '您好，'):
+                # Generic identities have no legacy name-based address.
+                if identity == '招聘者' and opening == '招聘者您好，':
+                    continue
+                with self.subTest(identity=identity, opening=opening):
+                    once = prefix(opening + '正文', identity, settings)
+                    self.assertEqual(once, address + '正文')
+                    self.assertEqual(prefix(once, identity, settings), once)
+
+    def test_playful_seniority_always_precedes_gender(self):
+        settings = SalutationSettings(style='playful')
+        for title in ('CEO', 'CTO', '创始人', '总监', '总裁', '负责人', '老板'):
+            for name in ('李先生', '王女士'):
+                with self.subTest(title=title, name=name):
+                    self.assertEqual(prefix('正文', settings=settings, hr_name=name, hr_title=title),
+                                     name[0] + '总您好，2段实习1段全职，能直接上手干活！正文')
+
+    def test_playful_custom_templates(self):
+        settings = SalutationSettings(
+            style='playful', playful_senior_template='{surname}总好！',
+            playful_female_template='{surname}姐姐好！', playful_male_template='{surname}哥好！',
+            playful_neutral_template='{surname}经理好！', playful_default='招聘团队好！',
+            default='早上好，',
+        )
+        for identity, address in [('李先生 | CEO', '李总好！'), ('王女士', '王姐姐好！'),
+                                  ('徐先生', '徐哥好！'), ('吕嘉雄', '吕经理好！'),
+                                  ('招聘者', '招聘团队好！')]:
+            with self.subTest(identity=identity):
+                once = prefix('正文', identity, settings)
+                self.assertEqual(once, address + '正文')
+                self.assertEqual(prefix(once, identity, settings), once)
+        self.assertEqual(prefix('早上好，正文', '招聘者', settings), '招聘团队好！正文')
+        self.assertEqual(prefix('您好，正文', '王女士', settings.model_copy(update={'enabled': False})),
+                         '您好，正文')
+
+    def test_playful_utf16_fallback(self):
+        settings = SalutationSettings(style='playful')
+        body = '😀正文'
+        playful = prefix(body, '徐先生', settings)
+        formal = '徐经理您好，' + body
+        for limit, expected in [(0, playful), (-1, playful), (utf16_length(playful), playful),
+                                (utf16_length(playful) - 1, formal), (utf16_length(formal), formal),
+                                (utf16_length(formal) - 1, body), (1, body)]:
+            with self.subTest(limit=limit):
+                once = prefix('您好，' + body, '徐先生', settings, max_length=limit)
+                self.assertEqual(once, expected)
+                self.assertEqual(prefix(once, '徐先生', settings, max_length=limit), once)
