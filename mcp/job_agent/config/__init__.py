@@ -86,8 +86,14 @@ class GreetingGenerateSettings(ConfigModel):
 
 class SalutationSettings(ConfigModel):
     enabled: bool = True
+    style: Literal['formal', 'playful'] = 'formal'
     title_priority: list[str] = Field(default_factory=lambda: ['经理', '总监', '主管', '女士', '先生'])
     default: str = Field(default='您好，', min_length=1, max_length=30)
+    playful_senior_template: str = Field(default='{surname}总您好，2段实习1段全职，能直接上手干活！', min_length=1, max_length=80)
+    playful_female_template: str = Field(default='HR姐姐看看我！2段实习1段全职，能直接上手干活，', min_length=1, max_length=80)
+    playful_male_template: str = Field(default='{surname}哥{surname}哥，你的KPI来了！2段实习1段全职，能直接上手干活，', min_length=1, max_length=80)
+    playful_neutral_template: str = Field(default='{surname}经理您好，您的AI应用候选人已就位，2段实习1段全职，能直接上手干活，', min_length=1, max_length=80)
+    playful_default: str = Field(default='您好，您的AI应用候选人已就位，2段实习1段全职，能直接上手干活，', min_length=1, max_length=80)
 
 
 class GreetingSettings(ConfigModel):
