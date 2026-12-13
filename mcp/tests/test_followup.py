@@ -31,6 +31,15 @@ class FollowupFixture(unittest.TestCase):
 
 
 class FollowupTests(FollowupFixture):
+    def test_city_guard_on_prior_contacts(self):
+        from job_agent.domain.fit import FitPolicy
+        cfg = self.config()
+        cfg.engine.fit = FitPolicy(allowed_cities=['甲市'])
+        first, second = self.job(), self.job()
+        self.store.connection.execute("UPDATE jobs SET city='甲市' WHERE id=?", (first,))
+        self.store.connection.execute("UPDATE jobs SET city='乙市' WHERE id=?", (second,))
+        self.assertEqual([r['id'] for r in self.candidates(cfg)], [first])
+
     def test_scores_rank_before_global_and_platform_caps(self):
         low, high, tie = [self.job() for _ in range(3)]
         self.store.connection.executemany('UPDATE jobs SET legacy_score=? WHERE id=?',[(60,low),(90,high),(90,tie)])

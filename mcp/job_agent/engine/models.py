@@ -23,6 +23,7 @@ class Reason(str, Enum):
             return member
         return None
 
+    FIT_BLOCKED = 'fit_blocked'
     FOLLOWUP_INELIGIBLE = 'followup_ineligible'
     PLATFORM_BUSY = 'platform_busy'
     NONE = ''  # No failure/defer reason.

@@ -112,6 +112,9 @@ class DeliveryEngine:
                        (r.job in self._run_jobs if self.platform is not None else
                         not batch_token or r.job in self.store.batch_jobs(batch_token)) for r in self.store.records()):
                     break
+                if self._fit_blocked(job):
+                    self.store.update(job, Status.PENDING, Reason.FIT_BLOCKED)
+                    continue
                 pauses = self.store.paused_platforms()
                 if job.platform in pauses:
                     from job_agent.platforms.pause import pause_status
@@ -262,6 +265,13 @@ class DeliveryEngine:
                 error_detail=(error_detail+'; consecutive_unverified_stop').lstrip('; ')
         self.store.update(job,status,reason,attempted_at,error_detail=error_detail)
 
+    def _fit_blocked(self, job):
+        if not self.settings.fit:
+            return False
+        from job_agent.domain.fit import screen
+        row = self.store.identity(job) if hasattr(self.store, 'identity') else None
+        return not row or row.get('deleted_at') is not None or bool(screen(row, self.settings))
+
     def _deliver(self, job, cfg, space_name, *, already_open=False):
         adapter = self.adapters.get(job.platform)
         effect = False
@@ -331,6 +341,9 @@ class DeliveryEngine:
                 hr_title = getattr(job, 'hr_title', '') or extra.get('hr_title') or (stored or {}).get('hr_title', '')
                 greeting = apply_hr_salutation(greeting, hr_name, hr_title=hr_title,
                     max_length=cfg.greeting_max_length, settings=getattr(adapter, 'salutation', None))
+            if self._fit_blocked(job):
+                self.store.update(job, Status.PENDING, Reason.FIT_BLOCKED)
+                return
             # Commit BEFORE the first possible external effect. Crash cannot become a retry.
             if not followup:
                 if not self.store.reserve_effect(job, self.settings.cooldown, self.clock()):
