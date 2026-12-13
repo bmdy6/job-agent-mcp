@@ -35,6 +35,7 @@ _GROUPS = (
         '': '无失败原因', 'job_closed': '岗位已关闭', 'job_unavailable': '岗位不可用',
         'cooldown': '间隔等待', 'daily_limit': '每日额度耗尽', 'hourly_limit': '小时额度耗尽',
         'outside_hours': '不在允许时段', 'disabled': '功能未启用', 'already_applied': '原站已申请',
+        'fit_blocked': '岗位不符合当前筛选条件',
         'followup_ineligible': '不符合跟进条件', 'platform_busy': '平台锁被占用',
         'not_due': '尚未到执行时间', 'already_running': '任务已运行',
         'budget_exhausted': '本轮预算用尽', 'collection_timeout': '采集截止，已保存岗位保留',

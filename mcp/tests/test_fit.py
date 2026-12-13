@@ -64,3 +64,13 @@ class FitTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'fit policy'):
                 store.confirm_batch(batch, config=data)
             self.assertEqual(store.get_batch(batch)['status'], 'pending')
+
+    def test_city_guard(self):
+        p = FitPolicy(allowed_cities=['杭州'])
+        for city in ('杭州', '杭州市', '杭州·西湖区', '杭州-城区', '杭州 上城'):
+            self.assertIsNone(check_fit(dict(city=city), p))
+        for job in [dict(city=''), dict(city='上海', company='杭州公司'),
+                    dict(city='杭州路'), dict(city='杭州/上海'), dict(city='杭州', title='开发 (base 北京)'),
+                    dict(city='杭州', jd='工作地点：上海')]:
+            self.assertTrue(check_fit(job,p))
+            self.assertTrue(check_fit(job,p,listing=True))

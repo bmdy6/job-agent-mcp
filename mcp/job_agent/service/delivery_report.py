@@ -6,6 +6,7 @@ DETAIL_MARK = '—— 明细 ——'
 STATUS_LABELS = {'sent':'成功','unverified':'不明','failed':'失败','skipped':'跳过','pending':'待续'}
 STATUS_MARKS = {'sent':'✅','unverified':'⚠️','failed':'❌'}
 REASON_LABELS = {
+    'fit_blocked': '岗位不符合当前筛选条件',
     'followup_ineligible': '已不符合跟进条件',
     'platform_busy':'平台正忙，稍后继续', 'disabled':'平台未启用',
     'daily_limit':'今日额度已用完', 'hourly_limit':'本小时额度已用完', 'outside_hours':'不在投递时段',

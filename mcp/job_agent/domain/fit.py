@@ -10,6 +10,7 @@ Money = Annotated[float, Field(ge=0, allow_inf_nan=False)]
 
 class FitPolicy(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
+    allowed_cities: list[Annotated[str, Field(min_length=1, pattern=r'\S')]] = Field(default_factory=list)
     excluded_employers: list[str] = Field(default_factory=list)
     excluded_terms: list[str] = Field(default_factory=list)
     min_k_by_area: dict[str, Money] = Field(default_factory=dict)
@@ -45,6 +46,29 @@ def minimum_years(experience, jd):
     return years
 
 
+def city_block(city, title, jd, allowed):
+    """Require an explicit city, never infer it from employer or search origin."""
+    if not allowed:
+        return None
+    names = {name.strip().casefold().removesuffix('市') for name in allowed}
+    address = unicodedata.normalize('NFKC', city).casefold().strip()
+    if not address:
+        return 'unknown_city'
+    if re.search(r'[/、,;|或+]', address):
+        return 'ambiguous_city'
+    root = re.split(r'[\s·\-—(]', address, maxsplit=1)[0].removesuffix('市')
+    if root not in names:
+        return 'outside_city'
+    # Hold conflicting or ambiguous explicit worksite declarations for review.
+    for part in (title, jd):
+        text = unicodedata.normalize('NFKC', part).casefold()
+        for match in re.finditer(r'(?:工作地点|工作地址|上班地址|办公地点|工作城市|工作地|(?<![a-z])base(?![a-z]))\s*[:为在]?\s*([^\n。;]{1,60})', text):
+            place = match[1].strip()
+            if not place.startswith(root) or re.search(r'[/、或]', place):
+                return 'location_conflict'
+    return None
+
+
 def check_fit(row, policy, *, listing=False):
     """Return the first blocker. Unknown fields on a listing allow detail fetch."""
     if policy is None:
@@ -53,6 +77,8 @@ def check_fit(row, policy, *, listing=False):
         row = {**getattr(row, 'extra', {}), **{k: v for k, v in vars(row).items() if v}}
     company, title, city, salary, jd, experience = (
         row.get(k) or '' for k in ('company', 'title', 'city', 'salary', 'jd', 'experience'))
+    if reason := city_block(city, title, jd, policy.allowed_cities):
+        return reason
     if any(compact(t) and compact(t) in compact(company) for t in policy.excluded_employers):
         return 'excluded_employer'
     text = compact(title + ' ' + jd)

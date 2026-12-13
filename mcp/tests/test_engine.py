@@ -50,6 +50,20 @@ class EngineTest(unittest.TestCase):
                 self.assertEqual(self.adapter.calls,[])
                 self.assertEqual(self.store.paused_platforms(),{'boss':pause})
 
+    def test_prior_queue_city_guard(self):
+        from job_agent.domain.fit import FitPolicy
+        self.engine.enqueue(self.jobs(2))
+        for i, city in enumerate(('上海', '杭州')):
+            self.store.connection.execute('UPDATE jobs SET city=? WHERE platform_job_id=?', (city, str(i)))
+        self.store.connection.commit()
+        self.cfg.fit = FitPolicy(allowed_cities=['杭州'])
+        self.engine.run()
+        blocked, sent = self.store.records()
+        self.assertEqual(blocked.reason, Reason.FIT_BLOCKED)
+        self.assertIsNone(blocked.attempted_at)
+        self.assertEqual(sent.status, Status.SENT)
+        self.assertEqual(self.adapter.calls.count('send_greeting'), 1)
+
     def test_normal_and_duplicate(self):
         self.assertEqual(self.engine.enqueue(self.jobs() + self.jobs()), 3)
         self.engine.run()

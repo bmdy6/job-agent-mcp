@@ -31,6 +31,10 @@ def eligible(store, job_id, options, engine, at, *, batch_token=None):
     row = store.get_job(job_id)
     if not row or row['deleted_at'] or not row['url']:
         return None
+    if getattr(engine, 'fit', None):
+        from job_agent.domain.fit import screen
+        if screen(row, engine):
+            return None
     pcfg = engine.platforms.get(row['platform'])
     if (not pcfg or not pcfg.enabled or pcfg.greeting_mode != 'send_message'
             or not spec_for(row['platform']).supports_followup):

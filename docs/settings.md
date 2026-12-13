@@ -237,11 +237,16 @@ job-agent settings set notify.draft_reply_categories '["question","resume_reques
 
 Set `filters.fit` in YAML for shared collection and delivery rules. Explicit
 `engine.fit` and `collect.filters.fit` override shorthand at their respective
-stages. Omit the policy to keep legacy behavior. These are fictional examples.
+stages. Omit the policy to keep legacy behavior. An empty or omitted
+`allowed_cities` imposes no location constraint. When set, missing or
+out-of-scope cities and conflicting worksite declarations are held, including
+for existing queued jobs and follow-ups. Align `collect.cities` with this
+list to also narrow searches. These are fictional examples.
 
 ```yaml
 filters:
   fit:
+    allowed_cities: ["示例市"]
     excluded_employers: ["Example Staffing"]
     excluded_terms: ["外包", "驻场"]
     min_k_by_area: {"示例城区": 9}
