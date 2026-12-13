@@ -1,4 +1,5 @@
 """Coordinate JobSource calls. Browser driver and SQLite are opaque interfaces."""
+from job_agent.domain.fit import check_fit
 from job_agent.platforms.pause import pause_status
 from job_agent.observability import observed, report_error
 from job_agent.browser.platform_lock import platform_lock, PlatformBusy
@@ -149,6 +150,10 @@ class Collector:
                     for listing in listings:
                         if listing.platform != name or not listing.platform_job_id:
                             raise ValueError('JobSource returned invalid identity')
+                        if check_fit(listing, self.settings.filters.fit, listing=True):
+                            result['filtered'] += 1
+                            result['jobs'] += 1
+                            continue
                         reasons = filter_reasons(listing, self.settings.filters)
                         existed = self.repo.contains(listing)
                         job = self.repo.ingest(listing, reasons)
@@ -168,7 +173,7 @@ class Collector:
             backlog = self.repo.pending_details(name, include_filtered=self.settings.refresh_daily,
                 limit=details.bounds['cycle_limit'] + len(details.current_ids))
             # Fresh candidates first; catch-up spends only the same remaining cap.
-            details.backlog(backlog)
+            details.backlog([j for j in backlog if not check_fit(j, self.settings.filters.fit, listing=True)])
         result['details_selected'] = len(details.selected)
         consecutive_errors = 0
         for listing in details.selected.values():

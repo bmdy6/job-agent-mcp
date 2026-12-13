@@ -2,10 +2,10 @@
 import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
+from job_agent.domain.fit import screen
 from job_agent.engine.cooldown import (duplicate, company_duplicate, same_company, normalize,
                                       CONFIRMED_APPLICATION_REASONS, CooldownSettings)
 from job_agent.config.calendar import effective_limit
-from job_agent.domain.eligibility import eligibility_reasons, parse_monthly_salary_lower_k
 
 
 class DailyQueue:
@@ -140,26 +140,9 @@ class DailyQueue:
                 continue  # An audit outcome never authorizes another application.
             if p not in settings.platforms or not settings.platforms[p].enabled:
                 continue
-            reasons = eligibility_reasons(j, salary_min_k=settings.salary_min_k,
-                                          title_include=settings.title_include,
-                                          title_exclude=settings.title_exclude,
-                                          company_exclude=settings.company_exclude)
-            if reasons:
-                exclude(p, reasons[0])
+            if reason := screen(j, settings):
+                exclude(p, reason)
                 continue
-            if settings.jd_exclude:
-                jd=(j.get('jd') or '').casefold()
-                for phrase in settings.jd_exclude_ignore:
-                    if phrase.strip():
-                        jd=jd.replace(phrase.casefold(),'')
-                if any(w.strip() and w.casefold() in jd for w in settings.jd_exclude):
-                    exclude(p,'jd_excluded')
-                    continue
-            if settings.salary_floor_max_k is not None:
-                floor=parse_monthly_salary_lower_k(j['salary'] or '')
-                if floor is not None and floor>settings.salary_floor_max_k:
-                    exclude(p,'salary_floor_too_high')
-                    continue
             from job_agent.runtime_policy import describe
             if status and not describe(j['reason_code']).known:
                 exclude(p, 'unknown_reason')

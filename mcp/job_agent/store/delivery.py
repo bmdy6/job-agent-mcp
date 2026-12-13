@@ -7,6 +7,7 @@ import json
 import os
 import secrets
 import time
+from job_agent.domain.fit import screen
 from job_agent.engine.models import Job, Record, Status, Reason
 from job_agent.platforms.spec import spec_for
 from job_agent.store.database import Store, now
@@ -265,8 +266,15 @@ class SQLiteDeliveryStore(DailyQueue, Store):
                 raise ValueError('Batch already confirmed or executed')
             excluded = set(exclude_ids or [])
             batch_jobs = self.batch_jobs(token)
+            fit_settings = None
+            if config and config.get('fit'):
+                from job_agent.config.engine import EngineSettings
+                fit_settings = EngineSettings.model_validate(config)
             for job in batch_jobs:
                 row = self.connection.execute('SELECT * FROM jobs WHERE platform=? AND platform_job_id=?', (job.platform,job.job_id)).fetchone()
+                if fit_settings and (not row or str(row['id']) not in excluded):
+                    if not row or screen(dict(row), fit_settings):
+                        raise ValueError('Job blocked by fit policy')
                 if row and (row['deleted_at'] or row['url'] != job.url):
                     raise ValueError('Job changed; preview again')
             from job_agent.store.followup import batch_options, execution_allowed

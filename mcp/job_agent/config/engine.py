@@ -1,5 +1,6 @@
 """Configuration for the owned delivery engine."""
 from typing import Literal
+from job_agent.domain.fit import FitPolicy
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from job_agent.engine.models import Platform, PLATFORMS
 from job_agent.config.monitor import MonitorSettings
@@ -74,6 +75,7 @@ class EngineSettings(BaseModel):
     company_exclude: list[str] = Field(default_factory=list)
     # Optional positive role rules and minimum monthly salary (K).
     title_include: list[str] = Field(default_factory=list)
+    fit: FitPolicy | None = None
     salary_min_k: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     # Case-insensitive title exclusions, e.g. 实习 / intern.
     title_exclude: list[str] = Field(default_factory=list)

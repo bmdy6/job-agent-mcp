@@ -27,9 +27,9 @@ def expand_shorthand(data):
         return data
     data = deepcopy(data)
     defaults = {}
-    engine_filters = {'salary_min_k', 'salary_floor_max_k', 'title_include', 'title_exclude',
+    engine_filters = {'fit', 'salary_min_k', 'salary_floor_max_k', 'title_include', 'title_exclude',
                       'company_exclude', 'jd_exclude', 'jd_exclude_ignore'}
-    collect_filters = {'salary_min_k', 'title_include', 'title_exclude', 'company_exclude', 'blocked_companies'}
+    collect_filters = {'fit', 'salary_min_k', 'title_include', 'title_exclude', 'company_exclude', 'blocked_companies'}
     if 'filters' in data:
         filters = _mapping(data.pop('filters'), 'filters', engine_filters | collect_filters | {'keywords', 'cities'})
         defaults['collect'] = {k: v for k, v in filters.items() if k in {'keywords', 'cities'}}

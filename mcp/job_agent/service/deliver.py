@@ -2,6 +2,7 @@
 
 Live delivery requires explicit config opt-in; default remains offline.
 """
+from job_agent.domain.fit import screen
 from job_agent.observability import observed
 import json
 from job_agent.engine.models import Job, Status
@@ -30,6 +31,11 @@ def preview(store, config, *, job_ids=None, daily=False, tailored=None):
         attempted = {r.job for r in store.records() if r.status != Status.PENDING}
         rows = [j for j in rows if cfg.platforms[j['platform']].enabled and j['url']
                 and Job(j['platform'], j['platform_job_id'], j['url']) not in attempted]
+    if getattr(cfg, 'fit', None):
+        allowed = [j for j in rows if not screen(j, cfg)]
+        if job_ids is not None and len(allowed) != len(rows):
+            raise ValueError('Job blocked by fit policy')
+        rows = allowed
     # Both explicit and automatic previews reject every historical uncertain effect.
     blocked = {j['id'] for j in rows if store.history_blocked(j['id'])}
     blocked.update(r['job_id'] for r in store.connection.execute(
