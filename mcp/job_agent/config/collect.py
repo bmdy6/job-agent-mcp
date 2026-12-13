@@ -1,6 +1,7 @@
 """Collection settings, independent of delivery."""
 from job_agent.config.rate import RatePolicy
 from zoneinfo import ZoneInfo
+from job_agent.domain.fit import FitPolicy
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from job_agent.platforms.spec import PLATFORMS, Platform
@@ -58,6 +59,7 @@ class PlatformSettings(Model):
 
 
 class Filters(Model):
+    fit: FitPolicy | None = None
     salary_min_k: int = Field(default=8, ge=0, strict=True)
     title_include: list[str] = Field(default_factory=list)
     title_exclude: list[str] = Field(default_factory=list)

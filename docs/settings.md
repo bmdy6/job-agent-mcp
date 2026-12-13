@@ -232,3 +232,47 @@ job-agent settings set notify.draft_reply_categories '["question","resume_reques
 `llm.draft_reply` 支持 `model_ref`、`daily_calls`、`daily_cost`、`currency`；共用 `llm.budget` 总预算及计费记录。未设置命名模型时沿用评分模型（旧配置显式设置 `notify.ai.model` 时兼容该模型与地址）；凭据与超时使用共享 scoring 设置。`prompts.draft_reply` 或 `$JOB_AGENT_HOME/prompts/draft_reply.md` 可覆盖提示词。不要在 settings 的 reason 或公开日志中填写薪资答案、HR 姓名、消息正文和聊天 URL。
 
 分层评分与定制真源、审批门禁及 CLI 说明见 [定制工作流](tailor.md)。
+
+## Optional candidate filters and offline replay
+
+Set `filters.fit` in YAML for shared collection and delivery rules. Explicit
+`engine.fit` and `collect.filters.fit` override shorthand at their respective
+stages. Omit the policy to keep legacy behavior. These are fictional examples.
+
+```yaml
+filters:
+  fit:
+    excluded_employers: ["Example Staffing"]
+    excluded_terms: ["外包", "驻场"]
+    min_k_by_area: {"示例城区": 9}
+    default_min_k: 12
+    max_floor_k: 24
+    exclude_from_years: 6
+    exclude_java_fullstack: true
+    require_weekends: true
+    require_jd: true
+    review_jd_terms: ["知识库", "智能体"]
+```
+
+Area matching uses the longest substring of the saved city, not a travel
+time estimate. Salary checks compare the lower end in monthly thousands.
+The existing global salary and title rules still apply. Only use an area
+minimum above or equal to the global minimum. Experience uses the interval
+floor and explicit minimum years in the JD. Text rules are heuristic.
+When weekend evidence is required, missing evidence holds the job.
+A title miss with a matching review term remains blocked pending review.
+
+Run in mcp/ with the installed environment. Supply a JSON object containing
+only the proposed fit fields on stdin. This replaces the fit section in
+memory for comparison. It does not update settings or call a model.
+
+```sh
+echo '{"require_weekends":true}' | python -m job_agent.service.fit_replay
+```
+
+The report contains local IDs, first blocking reasons and existing tier
+breakdowns. Null reason means static pass only. Delivery history, cooldown,
+live availability and authorization still apply. Missing match scores are
+null, with zero contribution to tier totals. Legacy zero has no independent
+proof of scoring and is treated as missing. The daily worker consumes saved
+scores only. Keep the report private.

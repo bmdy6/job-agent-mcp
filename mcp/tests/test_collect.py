@@ -57,6 +57,16 @@ class CollectTest(unittest.TestCase):
         return Collector(self.browser, sources, self.repo, settings or self.settings,
                          clock=lambda: self.clock[0], sleep=sleep, alert=lambda *a: None).run()
 
+    def test_fit_blocks_refresh_and_backlog(self):
+        from job_agent.domain.fit import FitPolicy
+        source = Source()
+        self.settings.refresh_daily = True
+        self.settings.filters.fit = FitPolicy(excluded_employers=['公司','外包'])
+        self.repo.ingest(JobListing('boss', '1', 'https://example.test/1', '公司', 'AI工程师'), [])
+        self.run_collect([source])
+        self.assertEqual(source.details, [])
+        self.assertEqual(len(self.store.list_jobs()), 1)
+
     def test_dedup_filter_and_details(self):
         source = Source()
         self.run_collect([source])
