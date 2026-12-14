@@ -12,7 +12,7 @@ from job_agent.notification_topics import classify, entry_topic
 from job_agent.ops.controller import Controller, enqueue, drain, run_check
 from job_agent.store import Store
 
-TOPICS = ['reply','reply_reminder','delivery_summary','user_action','alert','ops','daily_other']
+TOPICS = ['reply','reply_reminder','delivery_summary','user_action','alert','ops','daily_other','s_tier_digest']
 
 
 class TelegramTopicsTests(unittest.TestCase):
@@ -29,6 +29,7 @@ class TelegramTopicsTests(unittest.TestCase):
 
     def test_default_all_topics_and_invalid_values(self):
         self.assertEqual(NotifySettings().telegram_topics, TOPICS)
+        self.assertEqual(classify('digest'), 's_tier_digest')
         with self.assertRaises(ValueError): NotifySettings(telegram_topics=['typo'])
         with self.assertRaises(ValueError): NotifySettings(telegram_topics='reply')
 
@@ -67,7 +68,7 @@ class TelegramTopicsTests(unittest.TestCase):
         self.assertEqual(self.store.notifications(pending=True), [])
         self.assertEqual(collect(self.store, self.config, Path(self.tmp.name), 1796045400)['unsent_notifications'], 0)
         suppressed = [r for r in self.store.notifications() if r['error']=='telegram_topic_suppressed']
-        self.assertEqual({entry_topic(r) for r in suppressed}, {'alert','ops','daily_other'})
+        self.assertEqual({entry_topic(r) for r in suppressed}, {'alert','ops','daily_other','s_tier_digest'})
         drain(self.store, self.config, sender=sender)
         self.assertEqual(sender.call_count, 4)
 

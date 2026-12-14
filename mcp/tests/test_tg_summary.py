@@ -27,8 +27,9 @@ class TelegramSummaryTests(unittest.TestCase):
         self.assertIn('今日累计 未记录',title)
         self.assertIn('本轮：未记录',text)
         self.assertNotIn('今日成功',title)
-        self.assertRegex(text,r'BOSS +15 +0 +15 +52 本小时额度已用完 32、不在投递时段 20')
-        self.assertRegex(text,r'智联 +0 +1 +0 +48 今日额度已用完 48')
+        self.assertIn('BOSS · 成功 15 · 跳过 15 · 待续 52\n说明：本小时额度已用完 32、不在投递时段 20', text)
+        self.assertIn('智联 · 不明 1 · 待续 48\n说明：今日额度已用完 48', text)
+        self.assertNotIn('```', text)
         self.assertIn('口径：BOSS 成功＝沟通回执',text)
         self.assertNotIn('智联 成功＝',text)
         self.assertIn('本轮无动作：猎聘、脉脉',text)
@@ -159,7 +160,7 @@ class TelegramSummaryTests(unittest.TestCase):
         title,text=delivery_message(dict(today_success={},next_resume_at=None,
             delivery={'boss':stats(), 'liepin':stats(stop_reason='risk_control_paused'), 'maimai':stats()}))
         self.assertIn('本轮无动作：BOSS、脉脉',text)
-        self.assertRegex(text,r'猎聘 +0 +0 +0 +0 原站风控暂停')
+        self.assertIn('猎聘 · 原站风控暂停', text)
 
 
 class TelegramTableTests(unittest.TestCase):

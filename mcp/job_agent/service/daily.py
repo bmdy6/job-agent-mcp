@@ -97,19 +97,35 @@ def should_notify_delivery(report, previous):
                         for stats in report.get('delivery', {}).values()
                         for key in ('sent', 'failed', 'unverified', 'skipped', 'pending'))):
         return False
-    if report.get('status') == 'completed' or report.get('errors') or report.get('error'):
+    if report.get('errors') or report.get('error'):
         return True
     if any(stats.get(key, 0) for stats in report.get('delivery', {}).values()
            for key in ('sent', 'failed', 'unverified', 'skipped')):
         return True
     def holds(value):
-        return ({p: s['stop_reason'] for p, s in value.get('delivery', {}).items() if s.get('stop_reason')},
+        return ({p: (s.get('stop_reason'), s.get('resume_block_reason'))
+                 for p, s in value.get('delivery', {}).items() if s.get('stop_reason') or s.get('resume_block_reason')},
                 {p: s['error'] for p, s in value.get('collection', {}).get('platforms', {}).items() if s.get('error')})
     prior = previous if same_day(previous) else {}
     current_holds, current_errors = holds(report)
     old_holds, old_errors = holds(prior)
+    if report.get('status') == 'completed':
+        return prior.get('status') != 'completed' or (current_holds, current_errors) != (old_holds, old_errors)
     return (any(old_holds.get(p) != reason for p, reason in current_holds.items()) or
             any(old_errors.get(p) != error for p, error in current_errors.items()))
+
+
+def _notify_digest(config, *, store=None):
+    if not config.notify.s_tier_digest.enabled:
+        return
+    from contextlib import nullcontext
+    from job_agent.service.s_tier_digest import run_scheduled_digest
+    from job_agent.store import Store
+    try:
+        with (nullcontext(store) if store is not None else Store()) as db:
+            run_scheduled_digest(db, config)
+    except Exception as error:
+        report_error(error, stage='s_tier_digest', config=config, alert=False)
 
 
 def delivery_checkpoint(store, result, config):
@@ -536,6 +552,7 @@ def _daily_once(*, result, previous, config=None, max_per_platform=None, collect
                     except Exception as e:
                         report_error(e,stage='notification',config=config,alert=False)
                         result['notifications']['delivery_error']=type(e).__name__
+                _notify_digest(config, store=store)
                 return result
             except BaseException as e:
                 if config.delivery.max_parallel_platforms > 1:
@@ -570,6 +587,8 @@ def daily_once(*, config=None, max_per_platform=None, collect_fn=None, confirm_f
                         previous = read_run('daily', home) or {}
                         if (previous.get('status') == 'completed' and same_day(previous)
                                 and not current_config.daily.continuous):
+                            if current_config.daily.enabled:
+                                _notify_digest(current_config)
                             return {**previous, 'already_completed': True}
                         if not current_config.daily.enabled:
                             return {'disabled': True, 'status': 'deferred', 'reason_code': 'daily_disabled'}
@@ -585,9 +604,12 @@ def daily_once(*, config=None, max_per_platform=None, collect_fn=None, confirm_f
                             result['last_failure']=previous['last_failure']
                         if previous.get('status') in {'failed','interrupted'}:
                             result['last_failure']={k:previous[k] for k in ('run_id','reason_code','error_type','error_message','platform','stage','frames','finished_at') if k in previous}
-                        if (previous.get('status')=='completed' and same_day(previous)
-                                and not (current_config or load_config()).daily.continuous):
-                            return {**previous,'already_completed':True}
+                        if previous.get('status') == 'completed' and same_day(previous):
+                            current_config = current_config or load_config()
+                            if not current_config.daily.continuous:
+                                if current_config.daily.enabled:
+                                    _notify_digest(current_config)
+                                return {**previous, 'already_completed': True}
                         save(home,result)
                         started=True
                         output=_daily_once(result=result,previous=previous,config=current_config,
