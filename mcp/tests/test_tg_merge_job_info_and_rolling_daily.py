@@ -60,21 +60,25 @@ class BurstTests(unittest.TestCase):
                 self.assertNotIn('```', body)
                 self.assertNotIn('示例公司', body)
                 self.assertNotIn('AI工程师', body)
-                fields = ('薪资', '城市', '是否双休', '回复时间') if category == 'rejection' else (
-                    '薪资', '城市', '要求', '是否双休', '岗位要点', '回复时间')
-                for field in fields:
-                    self.assertIn(field, body)
+                summary, content = body.split('\n\nHR 回复：\n', 1)
+                self.assertLessEqual(len(summary.splitlines()), 2)
+                self.assertRegex(summary.splitlines()[0], r'^BOSS · 杭州 · 15-25K · 双休待确认 · \d{2}-\d{2} \d{2}:\d{2}$')
+                self.assertTrue(content.startswith('消息0'))
                 if category == 'rejection':
                     draft.assert_not_called()
                     self.assertNotIn('建议回复', body)
                     self.assertNotIn('岗位要点', body)
+                else:
+                    self.assertIn('要求：3年 / 本科', summary)
+                    self.assertTrue(content.startswith('消息0\n\n建议回复（未发送）：\n好的'))
+                    self.assertIn('岗位要点', content)
                 if category == 'interview':
-                    self.assertIn('形式：待确认', body)
+                    self.assertIn('形式：待确认 · 需本人决定是否接受。', summary)
                     self.assertNotIn('unknown', body)
 
     def test_rest_and_salary_reach_notification(self):
         for category, jd, salary, expected in [
-            ('other', '', '1.5-2.2万', '不确定'),
+            ('other', '', '1.5-2.2万', '双休待确认'),
             ('other', '双休，14薪', '1.5-2.2万', '双休'),
             ('rejection', '大小周，13-15薪', '1.5-2.2万', '大小周'),
             ('other', '双休', '15-20K·13薪', '双休'),
@@ -87,7 +91,7 @@ class BurstTests(unittest.TestCase):
                 self.replies((category,))
                 _, send = self.poll()
                 body = send.call_args.args[2]
-                self.assertIn('是否双休：' + expected, body)
+                self.assertIn(f' · {expected} · ', body)
                 if '14薪' in jd:
                     self.assertIn('1.5-2.2万（14薪）', body)
                 if '13-15薪' in jd:

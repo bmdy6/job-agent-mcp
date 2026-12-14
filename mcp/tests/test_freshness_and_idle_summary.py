@@ -95,3 +95,38 @@ class FreshnessAndIdleSummaryTests(unittest.TestCase):
             self.assertEqual(second['status'], 'deferred')
             summaries = [c for c in notify.call_args_list if c.kwargs.get('topic') == 'delivery']
             self.assertEqual(len(summaries), 1)
+
+    def test_completed_summary_only_notifies_for_first_run_or_changes(self):
+        from datetime import datetime, timedelta
+        from job_agent.service.daily import should_notify_delivery
+
+        today = datetime.now().astimezone()
+        idle = dict(status='completed', started_at=today.isoformat(), delivery={'boss': {}})
+        self.assertFalse(should_notify_delivery(idle, idle))
+        self.assertTrue(should_notify_delivery(idle, {}))
+        self.assertTrue(should_notify_delivery(idle, dict(idle, started_at=(today - timedelta(days=1)).isoformat())))
+        self.assertTrue(should_notify_delivery(idle, dict(idle, status='deferred')))
+        for action in ('sent', 'failed', 'unverified', 'skipped'):
+            with self.subTest(action=action):
+                self.assertTrue(should_notify_delivery(dict(idle, delivery={'boss': {action: 1}}), idle))
+        for change in ({'error': 'TimeoutError'}, {'errors': [{'error': 'timeout'}]},
+                       {'delivery': {'boss': {'stop_reason': 'hourly_limit'}}},
+                       {'delivery': {'boss': {'resume_block_reason': 'resume_flow_unverified'}}},
+                       {'collection': {'platforms': {'boss': {'error': 'page_timeout'}}}}):
+            with self.subTest(change=change):
+                changed = idle | change
+                self.assertTrue(should_notify_delivery(changed, idle))
+                is_error = bool(change.keys() & {'error', 'errors'})
+                self.assertEqual(should_notify_delivery(idle, changed), not is_error)
+                self.assertEqual(should_notify_delivery(changed, changed), is_error)
+
+    def test_continuous_completed_empty_round_sends_once(self):
+        cfg = self.config()
+        cfg.daily.continuous = True
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, JOB_AGENT_HOME=tmp), \
+             patch('job_agent.service.daily.send_summary', return_value=[]) as notify:
+            for _ in range(2):
+                result = daily_once(config=cfg, collect_fn=lambda: {'platforms': {}})
+                self.assertEqual(result['status'], 'completed')
+            summaries = [call for call in notify.call_args_list if call.kwargs.get('topic') == 'delivery']
+            self.assertEqual(len(summaries), 1)

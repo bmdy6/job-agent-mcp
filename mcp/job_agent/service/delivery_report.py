@@ -186,12 +186,19 @@ def render(stats, *, state='completed', today_success=None, next_resume_at=None,
         date = ' '.join(str(v) for v in (receipt_date, receipt_timezone) if v)
         lines.append('今日累计'+(f'（{date}）' if date else '')+'：'+('；'.join(receipt_labels(today_receipts)) if today_receipts is not None else '未记录'))
         lines.append('本轮：'+('；'.join(receipt_labels(round_receipts)) if round_receipts is not None else '未记录'))
-        lines.append('本轮状态（成功列为已确认主动作，完整回执见上方）：')
     if kind == '每日投递' and today_receipts is None and today_success:
         lines.append('旧版今日成功（平台原有回执口径，申请拆分未知）：' +
                      '、'.join(f'{PLATFORM_LABELS.get(p,p)} {n}' for p,n in today_success.items()))
     if rows:
-        lines.extend(table(['平台','成功','不明','跳过','待续','说明'],rows,numeric={1,2,3,4}))
+        if kind == '每日投递':
+            for platform, sent, unverified, skipped, pending, notes in rows:
+                counts = [f'{label} {count}' for label, count in (
+                    ('成功', sent), ('不明', unverified), ('跳过', skipped), ('待续', pending)) if count]
+                lines.append(' · '.join([platform, *counts] if counts else [platform, notes]))
+                if counts and notes:
+                    lines.append(f'说明：{notes}')
+        else:
+            lines.extend(table(['平台','成功','不明','跳过','待续','说明'],rows,numeric={1,2,3,4}))
     if empty:lines.append('本轮无动作：'+'、'.join(empty))
     partial_reasons = {'application_confirmed_greeting_unknown', 'application_confirmed_attachment_unknown'}
     meaning = []

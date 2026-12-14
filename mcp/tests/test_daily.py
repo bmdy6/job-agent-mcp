@@ -277,7 +277,7 @@ class DailyRoundTest(DailyQueueTest):
         self.assertEqual(result['planning_exclusions']['boss'],{'known_cooldown':1})
         self.assertEqual(result['delivery']['boss']['skipped'],1)
         self.assertEqual(result['delivery']['boss']['sent'],0)
-        self.assertRegex(delivery_message(result)[1],r'BOSS +0 +0 +1 +0 岗位已关闭 1')
+        self.assertIn('BOSS · 跳过 1\n说明：岗位已关闭 1', delivery_message(result)[1])
         self.assertNotIn('规划排除',delivery_message(result)[1])
 
     def test_independent_switches_never_send_or_collect_when_disabled(self):

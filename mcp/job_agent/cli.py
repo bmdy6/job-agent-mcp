@@ -77,6 +77,8 @@ def main(argv=None):
     daily.add_argument('--once', action='store_true', required=True)
     daily.add_argument('--collection-page-limit', type=int, choices=range(1,21), help='Temporary lower collection page ceiling for acceptance')
     daily.add_argument('--max-per-platform', type=int, help='Acceptance-only cap, 1..3 jobs per platform')
+    digest = sub.add_parser('digest', help='Preview the Telegram shortlist for manual applications')
+    digest.add_subparsers(dest='digest_action', required=True).add_parser('preview', help='Read-only; no notification is sent')
     audit = sub.add_parser('verify-receipt', help='Read the original site for one uncertain application; never submits or rewrites history')
     audit.add_argument('--job-id', type=int, required=True, help='Owned database row ID of the uncertain attempt')
     reconcile = sub.add_parser('reconcile', help='Read-only original-site reconciliation; writes a review artifact only')
@@ -133,6 +135,20 @@ def main(argv=None):
     from job_agent.tailor_graph.cli import add_parser as add_tailor_parser
     add_tailor_parser(sub)
     args = parser.parse_args(argv)
+    if args.command == 'digest':
+        from job_agent.service.s_tier_digest import render_digest, select_digest_candidates
+        from job_agent.store.readonly import snapshot
+        try:
+            config = load_config()
+            with snapshot() as store:
+                candidates = select_digest_candidates(store, config)
+            title, body = render_digest(candidates, config)
+            print(title + '\n\n' + body if body else title)
+            return 0
+        except Exception:
+            import sys
+            print('无法预览精选岗位，请检查本地配置和数据库。', file=sys.stderr)
+            return 1
     if args.command == 'tailor':
         from job_agent.tailor_graph.cli import run as run_tailor
         return run_tailor(args)

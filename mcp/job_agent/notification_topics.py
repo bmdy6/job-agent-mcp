@@ -7,6 +7,7 @@ from fnmatch import fnmatchcase
 def classify(kind, title='', text='', *, user_required=None):
     """Fallback for old outbox rows and generic user alerts."""
     if kind == 'reply': return 'reply'
+    if kind == 'digest': return 's_tier_digest'
     if kind == 'delivery': return 'delivery_summary'
     if kind == 'ops': return 'reply_reminder' if title == '待你回复' else 'ops'
     if kind == 'daily':

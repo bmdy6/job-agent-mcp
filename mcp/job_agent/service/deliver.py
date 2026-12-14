@@ -338,6 +338,7 @@ def drain_daily_notifications(store, config, *, title=None, run_id=None):
     import time
     from job_agent.store.notifications import notification_sender
     from job_agent.notify import send_one
+    from job_agent.notification_topics import entry_topic, suppress
     channels = notification_channels(config)
     sent = []
     if not channels:
@@ -350,9 +351,12 @@ def drain_daily_notifications(store, config, *, title=None, run_id=None):
                 continue
             if run_id is not None and not entry['dedupe_key'].startswith('daily:'+run_id+':'):
                 continue
-            from job_agent.notification_topics import suppress
-            if suppress(store, entry, config.notify, channels[entry['channel']]): continue
-            result = send_one(channels[entry['channel']],entry['title'],entry['body'],durable=False)
+            topic = entry_topic(entry)
+            if topic == 's_tier_digest' and not config.notify.s_tier_digest.enabled:
+                continue
+            channel = channels[entry['channel']]
+            if suppress(store, entry, config.notify, channel, topic=topic): continue
+            result = send_one(channel, entry['title'], entry['body'], durable=False, topic=topic)
             store.notification_result(entry['id'], result['success'],result.get('error_code',''))
             if result['success']:
                 sent.append(entry['channel'].split(':',2)[1])

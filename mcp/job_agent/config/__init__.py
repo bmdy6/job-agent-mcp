@@ -149,6 +149,14 @@ class DraftSettings(ConfigModel):
     resume_path: str = '~/.job-agent/resume.md'
 
 
+class STierDigestSettings(ConfigModel):
+    enabled: bool = False
+    hours: list[Annotated[int, Field(ge=0, le=23, strict=True)]] = Field(default_factory=lambda: [12, 18])
+    max_items: int = Field(default=5, ge=1, le=20, strict=True)
+    include_review_candidates: bool = True
+    min_tier_score: float = Field(default=50.0, allow_inf_nan=False)
+
+
 class NotifySettings(ConfigModel):
     enabled: bool = False
     interval_minutes: int = Field(default=5, ge=1, le=1440, strict=True)
@@ -157,9 +165,10 @@ class NotifySettings(ConfigModel):
     # Reply categories that get a draft even without a QA match (drafted from
     # profile + greeting facts + confirmed anecdotes). Empty = QA matches only.
     draft_reply_categories: list[Literal['interview','resume_request','question','rejection','other']] = Field(default_factory=list)
-    telegram_topics: list[Literal['reply','reply_reminder','delivery_summary','user_action','alert','ops','daily_other']] = Field(
-        default_factory=lambda: ['reply','reply_reminder','delivery_summary','user_action','alert','ops','daily_other'])
+    telegram_topics: list[Literal['reply','reply_reminder','delivery_summary','user_action','alert','ops','daily_other','s_tier_digest']] = Field(
+        default_factory=lambda: ['reply','reply_reminder','delivery_summary','user_action','alert','ops','daily_other','s_tier_digest'])
     delivery_summary: bool = True
+    s_tier_digest: STierDigestSettings = Field(default_factory=STierDigestSettings)
     ai: DraftSettings = Field(default_factory=DraftSettings)
     channels: dict[str, Annotated[TelegramSettings | WebhookSettings, Field(discriminator='type')]] = Field(default_factory=dict)
 

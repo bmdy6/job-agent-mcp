@@ -31,6 +31,14 @@ def compare(store, config, policy):
                    match_score=score, tier_score=tier['tier_score'], breakdown=tier['score_breakdown'])
 
 
+def application_hold_ids(store):
+    """Jobs with confirmed application evidence or an unresolved delivery."""
+    excluded = {str(row['job_id']) for row in store.list_deliveries()
+                if row['status'] in {'sent', 'unverified', 'pending'}
+                or row['reason_code'] in (*CONFIRMED_APPLICATION_REASONS, 'already_applied')}
+    return excluded | {str(event['job_id']) for event in events_from(store) if 'applied' in stages([event['event']])}
+
+
 def review_candidates(store, config, *, policy=None, limit=50):
     """Return jobs that would pass the static screen after one review blocker clears."""
     if limit <= 0:
@@ -41,10 +49,7 @@ def review_candidates(store, config, *, policy=None, limit=50):
     without_weekends = settings.model_copy(update={
         'fit': settings.fit.model_copy(update={'require_weekends': False}),
     })
-    excluded = {str(row['job_id']) for row in store.list_deliveries()
-                if row['status'] in {'sent', 'unverified', 'pending'}
-                or row['reason_code'] in (*CONFIRMED_APPLICATION_REASONS, 'already_applied')}
-    excluded.update(str(event['job_id']) for event in events_from(store) if 'applied' in stages([event['event']]))
+    excluded = application_hold_ids(store)
     native = scores(store)
     candidates = []
     for job in store.list_jobs():

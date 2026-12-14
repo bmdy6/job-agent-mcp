@@ -151,13 +151,32 @@ def poll_replies(store, config, *, wait_for_classification=False):
                 interview_reply = next((item[0] for item in group if item[3] == 'interview'), reply)
                 item = invitation_rows.get(interview_reply['id'], {})
                 rows += [('面试时间', item.get('time_text') or '未说明'), ('形式', {'online': '线上', 'onsite': '线下', 'phone': '电话'}.get(item.get('form'), '待确认'))]
-            text_prefix = '\n'.join(f'{label}：{value}' for label, value in rows) + '\n'
+            if channels[name].type == 'telegram':
+                fields = {label: ' '.join(value.split()) for label, value in rows}
+                fields['是否双休'] = '双休待确认' if fields.get('是否双休') == '不确定' else fields.get('是否双休', '')
+                primary = ('平台', '城市', '薪资', '薪资结构', '是否双休', '回复时间')
+                if is_status:
+                    primary = ('平台', '申请状态', '观测时间')
+                lines = [' · '.join(fields[label] for label in primary if fields.get(label))]
+                details = [f'{label}：{fields[label]}' for label in ('要求', '面试时间', '形式') if fields.get(label)]
+                if invitation:
+                    details.append('需本人决定是否接受。')
+                if details:
+                    lines.append(' · '.join(details))
+                extra = [f'{label}：{fields[label]}' for label in ('作息/福利', '岗位要点') if fields.get(label)]
+                if extra:
+                    body += '\n\n' + ' · '.join(extra)
+                text_prefix = '\n'.join(lines) + '\n'
+            else:
+                text_prefix = '\n'.join(f'{label}：{value}' for label, value in rows) + '\n'
+                if invitation and not is_status:
+                    text_prefix += '需本人决定是否接受。\n'
             if is_status:
                 # Status rows carry no HR text; the stored body only repeats the table.
                 body = '原站没有正文；首次抓取可能是已有状态。'
                 text_prefix += '\n'
             else:
-                text_prefix += ('需本人决定是否接受。\n' if invitation else '') + '\nHR 回复：\n'
+                text_prefix += '\nHR 回复：\n'
             # Fingerprint and transmit using the same destination, even if the
             # environment or the secrets file rotates between network attempts.
             channel = channels[name].model_copy()
