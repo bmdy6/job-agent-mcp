@@ -194,17 +194,22 @@ class Collector:
                 result['detail_errors'] = result.get('detail_errors', 0) + 1
                 if isinstance(error, PageTimeout):
                     result['detail_timeouts'] = result.get('detail_timeouts', 0) + 1
+                if not result['details']:
+                    result['detail_degraded'] = True
                 self.repo.defer_detail(listing, error.code)
                 consecutive_errors += 1
                 log.warning('detail error platform=%s job=%s code=%s consecutive=%s',
                             name, listing.platform_job_id, error.code, consecutive_errors)
                 if consecutive_errors >= 3:
+                    result['detail_degraded'] = True
+                    result['detail_abort_reason'] = 'consecutive_detail_errors'
                     break
                 continue
             consecutive_errors = 0
             if jd:
                 self.repo.set_jd(listing, jd)
                 result['details'] += 1
+                result.pop('detail_degraded', None)
 
     @observed('collection')
     def run(self):

@@ -99,6 +99,25 @@ class PerPlatformStageTest(unittest.TestCase):
         self.assertEqual(result['status'], 'completed')
         self.assertEqual(result['reason_code'], 'ok')
 
+    def test_detail_degradation_surfaces_without_failing_the_daily_run(self):
+        self.cfg.daily.deliver_enabled = False
+        stats = {'pages': 1, 'detail_degraded': True, 'detail_timeouts': 3,
+                 'detail_abort_reason': 'consecutive_detail_errors'}
+        with patch('job_agent.service.daily.send_summary', return_value=[]) as send:
+            result = daily_once(config=self.cfg, collect_fn=lambda: {
+                'platforms': {'boss': stats, '51job': {'detail_timeouts': 1, 'details': 2}}, 'failed': 0})
+        self.assertEqual(result['status'], 'completed')
+        self.assertEqual(result['reason_code'], 'collection_detail_degraded')
+        self.assertTrue(result['collection_complete'])
+        self.assertEqual(result['summary']['boss']['collection_status'], 'detail_degraded')
+        self.assertTrue(result['summary']['boss']['detail_degraded'])
+        self.assertEqual(result['summary']['boss']['detail_timeouts'], 3)
+        self.assertEqual(result['summary']['51job']['collection_status'], 'completed')
+        self.assertEqual(result['summary']['51job']['detail_timeouts'], 1)
+        message = send.call_args.args[4]
+        for detail in ('详情连续失败', '详情超时 3 次', '详情超时 1 次'):
+            self.assertIn(detail, message)
+
     def test_pending_old_does_not_block_other_platform_new(self):
         result, ids, attempted = self.run_round('51job', 'boss')
         self.assertGreater(ids['healthy'], result['old_cutoff_id'])

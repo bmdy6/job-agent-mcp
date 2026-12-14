@@ -1,25 +1,7 @@
 """Pure rules shared by collection and daily delivery."""
 from collections.abc import Mapping, Sequence
 import re
-
-
-def is_part_time_salary(salary: str) -> bool:
-    text = salary.replace(' ', '')
-    return any(word in text for word in ('/天', '/时', '/小时', '每天', '每小时', '日薪', '时薪'))
-
-
-def parse_monthly_salary_lower_k(salary: str) -> float | None:
-    """Monthly K, monthly 万, annual 万 and yuan; unknown/negotiable passes."""
-    text = salary.replace(',', '').strip().lower()
-    if '面议' in text or is_part_time_salary(text):
-        return None
-    match = re.search(r'(\d+(?:\.\d+)?)\s*(?:[-~～—至]\s*\d+(?:\.\d+)?)?\s*(k|千|万|元)', text)
-    if not match:
-        return None
-    value = float(match[1]) * {'k': 1, '千': 1, '万': 10, '元': .001}[match[2]]
-    if '/年' in text or '年薪' in text:
-        value /= 12
-    return value
+from job_agent.domain.job_facts import is_part_time_salary, parse_monthly_salary_lower_k
 
 
 def _contains(text, patterns):

@@ -34,11 +34,17 @@ from job_agent.platforms.base import JobListing
 
 class DetailRecovery(CollectTest):
     def test_timeout_sequences(self):
-        for failures, expected in [({'1'}, 5), ({'1', '2', '3'}, 3), ({'1', '2', '4', '5'}, 5)]:
+        for count, failures, expected, degraded, aborted in [
+            (5, {'1'}, 5, False, False),
+            (5, {'1', '2', '3'}, 3, True, True),
+            (5, {'1', '2', '4', '5'}, 5, False, False),
+            (5, {'2', '3', '4'}, 4, True, True),
+            (2, {'1', '2'}, 2, True, False),
+        ]:
             source = Source()
             source.search = lambda space, query: [
                 JobListing('boss', str(i), f'https://example.test/{i}', '公司', 'AI工程师')
-                for i in range(1, 6)] if query.page == 1 else []
+                for i in range(1, count + 1)] if query.page == 1 else []
             calls = []
             def detail(space, listing):
                 calls.append(listing.platform_job_id)
@@ -59,7 +65,35 @@ class DetailRecovery(CollectTest):
             list(Collector(self.browser, [source], repo, settings)._platform_pages(source, None, stats))
             self.assertEqual(len(calls), expected)
             self.assertEqual(stats['detail_timeouts'], len(failures))
-            self.assertEqual(repo.ingest.call_count, 5)
+            self.assertEqual(repo.ingest.call_count, count)
+            self.assertEqual(stats.get('detail_degraded', False), degraded)
+            self.assertEqual(stats.get('detail_abort_reason'), 'consecutive_detail_errors' if aborted else None)
+
+    def test_refresh_backlog_prioritizes_untried_eligible_under_detail_cap(self):
+        self.repo.clock = lambda: self.clock[0]
+        for key, filtered, retried in (
+            ('eligible-retry-old', False, True), ('eligible-retry-new', False, True),
+            ('eligible-fresh-old', False, False), ('eligible-fresh-new', False, False),
+            ('filtered-fresh', True, False), ('filtered-retry', True, True),
+            ('filtered-poison-1', True, False), ('filtered-poison-2', True, False),
+        ):
+            listing = JobListing('boss', key, '', 'Example', '工程师')
+            self.repo.ingest(listing, ['title_excluded'] if filtered else [])
+            if retried:
+                self.repo.defer_detail(listing, 'page_timeout')
+            self.clock[0] += 1
+        eligible = ['eligible-fresh-new', 'eligible-fresh-old', 'eligible-retry-old', 'eligible-retry-new']
+        self.assertEqual([j.platform_job_id for j in self.repo.pending_details('boss')], eligible)
+        self.assertEqual([j.platform_job_id for j in self.repo.pending_details('boss', include_filtered=True)],
+                         eligible + ['filtered-poison-2', 'filtered-poison-1', 'filtered-fresh', 'filtered-retry'])
+        source = Source()
+        source.search = lambda *args: []
+        self.settings.refresh_daily = True
+        self.settings.platforms['boss'].daily_page_limit = 1
+        self.settings.details_per_page = 2
+        stats = self.run_collect([source])['platforms']['boss']
+        self.assertEqual(source.details, eligible[:2])
+        self.assertEqual(stats['details'], 2)
 
     def test_page_errors_rotate_backlog_and_preserve_jobs(self):
         from job_agent.browser.base import BrowserError
