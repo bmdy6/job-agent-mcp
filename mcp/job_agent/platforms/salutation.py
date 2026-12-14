@@ -19,7 +19,14 @@ SUFFIXES = re.compile(r'(?:联合创始人|创始人|合伙人|董事长|副总�
 GENERIC = re.compile(r'HR|CEO|招聘|人事|助手|未知|匿名|管理|系统|专员|顾问|猎头|负责人|老板|经理|总监|主管|组长|老师|先生|女士|小姐', re.I)
 SENIOR = re.compile(r'(?<![a-z])(?:CEO|CTO|COO|CFO|CIO|CPO|Founder|SVP|EVP|VP|HRD|HRM)(?![a-z])|'
     r'创始人|合伙人|董事长|总裁|总经理|总监|总|首席|负责人|老板|院长|所长|部长|主任|厂长|校长|架构师', re.I)
-OPENING = re.compile(r'^\s*(?:(?:[\u4e00-\u9fff]{1,4})(?:总监|经理|主管|先生|女士|总))?您好|^\s*你好')
+TECHNICAL_TITLE = re.compile(r'工程师|研发|算法|开发|技术专家|程序员|研究员')
+TECHNICAL_SUFFIX = re.compile(
+    r'(?:初级|中级|高级|资深)?(?:软件|硬件|前端|后端|全栈|测试|运维|数据|技术|研发|算法|开发)*'
+    rf'(?:{TECHNICAL_TITLE.pattern})$')
+NON_TECHNICAL = re.compile(r'(?<![a-z])HR|招聘|人事|行政|销售|市场', re.I)
+OPENING = re.compile(
+    r'^\s*(?:(?:[\u4e00-\u9fff]{1,4}(?:总监|经理|主管|先生|女士|总))?您好'
+    r'|[\u4e00-\u9fff]{1,2}工你好|你好)')
 SEPARATORS = re.compile(r'^[，,！!。\s]*')
 
 
@@ -57,12 +64,22 @@ def prefix(text, identity='', settings=None, *, hr_name='', hr_title='', max_len
     surname = _surname(name)
     suffix = SUFFIXES.search(name)
     senior = name.endswith('总') or SENIOR.search(title) or (suffix and SENIOR.search(suffix[0]))
+    playful = settings is not None and settings.style == 'playful'
+    engineer = False
+    if (playful and not senior and settings.playful_engineer_template
+            and not NON_TECHNICAL.search(title) and not NON_TECHNICAL.search(name)):
+        technical_suffix = TECHNICAL_SUFFIX.search(name)
+        if technical_suffix:
+            surname = _surname(name[:technical_suffix.start()].strip())
+        engineer = bool(technical_suffix or TECHNICAL_TITLE.search(title))
     formal_address = (surname + ('总' if senior else '经理') + '您好，'
                       if surname else (settings.default if settings is not None else '您好，'))
     address = formal_address
-    if settings is not None and settings.style == 'playful':
+    if playful:
         if senior and surname:
             address = settings.playful_senior_template.format(surname=surname)
+        elif engineer and surname:
+            address = settings.playful_engineer_template.format(surname=surname)
         elif not senior and re.search(r'(?:女士|小姐)$', name):
             address = settings.playful_female_template.format(surname=surname)
         elif not senior and name.endswith('先生') and surname:

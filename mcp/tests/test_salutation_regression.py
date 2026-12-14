@@ -118,6 +118,57 @@ class SalutationRegression(unittest.TestCase):
         self.assertEqual(prefix('您好，正文', '王女士', settings.model_copy(update={'enabled': False})),
                          '您好，正文')
 
+    def test_playful_engineer_titles_and_name_suffixes(self):
+        settings = SalutationSettings(style='playful')
+        for name, title, surname in [
+            ('严女士', '高级软件工程师', '严'), ('张先生', '算法工程师', '张'),
+            ('周女士', '研发工程师', '周'), ('吴先生', '开发工程师', '吴'),
+            ('陈先生', '后端开发', '陈'), ('孙女士', '前端开发', '孙'),
+            ('赵女士', '技术专家', '赵'), ('王女士后端开发', '', '王'),
+            ('欧阳明高级软件工程师', '', '欧阳'),
+        ]:
+            with self.subTest(name=name, title=title):
+                once = prefix('你好，正文', settings=settings, hr_name=name, hr_title=title)
+                self.assertEqual(once, surname + '工你好，正文')
+                self.assertEqual(prefix(once, settings=settings, hr_name=name, hr_title=title), once)
+        self.assertEqual(prefix('正文', '高级软件工程师', settings), settings.playful_default + '正文')
+
+    def test_playful_engineer_yields_to_seniority_and_excludes_nontechnical_titles(self):
+        settings = SalutationSettings(style='playful')
+        for title in ('技术总监', '研发总监', 'cto', '架构师'):
+            with self.subTest(title=title):
+                self.assertEqual(prefix('正文', '李先生', settings, hr_title=title),
+                                 settings.playful_senior_template.format(surname='李') + '正文')
+        for name, title in [('许女士', '人事主管'), ('孟女士', '人事经理'),
+                            ('周女士', '研发招聘专员'), ('孙女士', '研发hrbp'),
+                            ('吴女士', '研发行政助理'), ('郑女士', '销售工程师'),
+                            ('王女士', '市场开发')]:
+            with self.subTest(name=name, title=title):
+                self.assertEqual(prefix('正文', name, settings, hr_title=title),
+                                 settings.playful_female_template.format(surname=name[0]) + '正文')
+
+    def test_empty_playful_engineer_template_uses_existing_fallbacks(self):
+        settings = SalutationSettings(style='playful', playful_engineer_template='')
+        for name, template in [('严女士', settings.playful_female_template),
+                               ('张先生', settings.playful_male_template),
+                               ('王明', settings.playful_neutral_template)]:
+            with self.subTest(name=name):
+                self.assertEqual(prefix(f' {name[0]}工你好！正文', name, settings, hr_title='算法工程师'),
+                                 template.format(surname=name[0]) + '正文')
+
+    def test_custom_playful_engineer_template_and_utf16_fallback(self):
+        settings = SalutationSettings(style='playful', playful_engineer_template='{surname}工你好，很高兴认识你！')
+        identity = '张先生 | 算法工程师'
+        body = '😀正文'
+        playful = '张工你好，很高兴认识你！' + body
+        formal = '张经理您好，' + body
+        for limit, expected in [(utf16_length(playful), playful),
+                                (utf16_length(formal), formal), (utf16_length(formal) - 1, body)]:
+            with self.subTest(limit=limit):
+                self.assertEqual(prefix(body, identity, settings, max_length=limit), expected)
+                self.assertEqual(prefix(playful, identity, settings, max_length=limit), expected)
+                self.assertEqual(prefix(expected, identity, settings, max_length=limit), expected)
+
     def test_playful_utf16_fallback(self):
         settings = SalutationSettings(style='playful')
         body = '😀正文'
