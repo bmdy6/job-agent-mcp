@@ -126,7 +126,9 @@ class CollectionRepository:
             JOIN collection_filters f ON f.job_id=j.id
             LEFT JOIN source_history retry ON retry.source_key='collection:detail_retry:' || j.id
             WHERE j.platform=? AND j.deleted_at IS NULL AND j.jd=''
-                AND (? OR f.reasons='[]') ORDER BY retry.occurred_at ASC, j.id DESC LIMIT ?""",
+                AND (? OR f.reasons='[]')
+            ORDER BY (f.reasons='[]') DESC, (retry.occurred_at IS NULL) DESC,
+                     retry.occurred_at ASC, j.id DESC LIMIT ?""",
             (platform, include_filtered, limit))
         return [JobListing(**{key:row[key] for key in
             ('platform','platform_job_id','url','company','title','city','salary',

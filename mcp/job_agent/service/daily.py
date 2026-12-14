@@ -230,11 +230,15 @@ def summarize(report, config):
                  'no_eligible_candidates' if not report.get('candidate_counts',{}).get(p,0) else
                  'no_confirmed_receipt')) if not sent else ''
         report['summary'][p]=dict(collection_status=collection.get('error') or
-            ('limited' if collection.get('limited') else 'completed' if collection else
+            ('detail_degraded' if collection.get('detail_degraded') else
+             'limited' if collection.get('limited') else 'completed' if collection else
              'not_started' if config.daily.collect_enabled and config.collect.platforms.get(p) and config.collect.platforms[p].enabled else 'disabled'),
             collected_pages=collection.get('pages',0),last_page=collection.get('last_page'),
             eligible_candidates=report.get('candidate_counts',{}).get(p,0),
             cooldown_excluded=excluded.get('known_cooldown',0)+excluded.get('company_cooldown',0),actual_deliveries=sent,zero_reason=reason)
+        for key in ('detail_degraded', 'detail_timeouts', 'detail_abort_reason'):
+            if key in collection:
+                report['summary'][p][key] = collection[key]
 
 
 def unverified_today(store, now=None):
@@ -513,8 +517,10 @@ def _daily_once(*, result, previous, config=None, max_per_platform=None, collect
                 if config.daily.deliver_enabled and any(v=='unverified_cooldown' for v in cooling.values()):
                     # Not finished: the cooled platform resumes on the next periodic trigger.
                     retry_pending=True
+                detail_degraded = any(s.get('detail_degraded') for s in result['collection'].get('platforms', {}).values())
                 result['reason_code']=(retry_errors[0] if retry_errors else 'delivery_pending' if retry_pending else
-                                       result['errors'][0]['error'] if result.get('errors') else 'ok')
+                                       result['errors'][0]['error'] if result.get('errors') else
+                                       'collection_detail_degraded' if detail_degraded else 'ok')
                 result['status']='failed' if result.get('errors') or retry_errors else 'deferred' if retry_pending else 'completed'
                 result['current_step']='complete' if result['status']=='completed' else result['current_step']
                 from job_agent.service.delivery_report import today_success_counts, next_resume

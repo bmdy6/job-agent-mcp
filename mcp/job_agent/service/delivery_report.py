@@ -215,9 +215,19 @@ def collection_lines(platforms):
     """Collection round as one table; stop reasons in Chinese."""
     if not platforms:
         return ['本轮没有启用的采集平台']
-    rows=[[PLATFORM_LABELS.get(p,'其他平台'),s.get('new',0),s.get('refreshed',0),s.get('filtered',0),s.get('pages',0),
-           short_reason(s['error']) if s.get('error') else '']
-          for p,s in platforms.items()]
+    rows = []
+    for platform, stats in platforms.items():
+        notes = []
+        if stats.get('error'):
+            notes.append(short_reason(stats['error']))
+        if stats.get('detail_abort_reason') == 'consecutive_detail_errors':
+            notes.append('详情连续失败，已停止')
+        elif stats.get('detail_degraded'):
+            notes.append('详情采集异常')
+        if timeouts := stats.get('detail_timeouts'):
+            notes.append(f'详情超时 {timeouts} 次')
+        rows.append([PLATFORM_LABELS.get(platform, '其他平台'), stats.get('new', 0), stats.get('refreshed', 0),
+                     stats.get('filtered', 0), stats.get('pages', 0), '；'.join(notes)])
     return table(['平台','新增','刷新','过滤','页面','停止'],rows,numeric={1,2,3,4})
 
 
