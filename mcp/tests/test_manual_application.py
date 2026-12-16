@@ -272,3 +272,15 @@ class ManualApplicationTests(unittest.TestCase):
             self.db.confirm_batch(token, config=self.cfg.engine.model_dump(), daily=True)
         self.assertEqual(self.db.get_batch(token)['status'], 'pending')
         self.assertEqual(self.db.list_deliveries(), [])
+
+    def test_later_cross_platform_application_stops_a_queued_reminder(self):
+        self.add('first')
+        self.run_daily()
+        self.send.return_value = {'success': False, 'error_code': 'transport'}
+        self.tick(1)
+        other = self.db.upsert_job(platform='zhilian', platform_job_id='other',
+                                   company='示例first', title='开发工程师')
+        self.db.record_delivery(other, status='sent')
+        self.tick(2)
+        self.assertEqual(self.send.call_count, 2)
+        self.assertFalse(self.db.notifications(pending=True))

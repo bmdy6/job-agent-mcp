@@ -2,6 +2,7 @@
 import json
 
 from job_agent.store.clock import now
+from job_agent.store.daily import DailyQueue
 
 KEY = 'manual_application:'
 
@@ -45,6 +46,14 @@ def mark(store, job_id, decision):
         store.connection.execute(
             'INSERT INTO source_history(source_key,job_id,action,detail,occurred_at) VALUES(?,?,?,?,?)',
             (key, job_id, action, detail, stamp))
+
+
+class CooldownView(DailyQueue):
+    """Use the daily checks on a plain monitor store or a read-only CLI snapshot."""
+
+    def __init__(self, store):
+        self.connection = store.connection
+        self.get_job = store.get_job
 
 
 def stopped(store, job_id):

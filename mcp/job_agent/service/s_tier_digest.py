@@ -14,7 +14,7 @@ from job_agent.platforms.salutation import prefix
 from job_agent.platforms.spec import PLATFORM_LABELS
 from job_agent.service.fit_replay import application_hold_ids, review_candidates
 from job_agent.store.scoring import scores
-from job_agent.store.manual import owned_ids, stopped
+from job_agent.store.manual import CooldownView, owned_ids, stopped
 from job_agent.textfmt import clip
 
 TOPIC = 's_tier_digest'
@@ -154,8 +154,12 @@ def manual_pending(store, config, job, held):
     if not job or job['deleted_at'] or job['legacy_status'] in SENT or str(job['id']) in held:
         return False
     platform = config.engine.platforms.get(job['platform'])
-    return (platform and platform.enabled and _job_link(job['url']) and not screen(job, config.engine)
-            and not stopped(store, job['id']))
+    if not platform or not platform.enabled or not _job_link(job['url']) or screen(job, config.engine):
+        return False
+    from job_agent.engine.models import Job
+    identity = Job(job['platform'], job['platform_job_id'], job['url'])
+    return not stopped(store, job['id']) and not CooldownView(store).duplicate_for(
+        identity, config.engine.cooldown)
 
 
 def _manual_card(job, score, config, count):
