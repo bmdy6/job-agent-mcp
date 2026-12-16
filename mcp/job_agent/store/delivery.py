@@ -177,6 +177,9 @@ class SQLiteDeliveryStore(DailyQueue, Store):
     def reserve_effect(self, job, settings, attempted_at):
         """Atomically reserve identity across platforms before any external effect."""
         with self.transaction():
+            from job_agent.store.manual import owned
+            if owned(self, self.identity(job)['id']):
+                return False
             # Parallel daily execution never replays a known application, even
             # when an older daily identity cooldown has expired or the queue is absent.
             from job_agent.engine.cooldown import CONFIRMED_APPLICATION_REASONS
@@ -192,6 +195,9 @@ class SQLiteDeliveryStore(DailyQueue, Store):
             return True
 
     def history_blocked(self, job_id):
+        from job_agent.store.manual import owned
+        if owned(self, job_id):
+            return True
         marker=self.connection.execute("SELECT MAX(id) FROM deliveries WHERE job_id=? AND kind='readonly_retry'",(job_id,)).fetchone()[0] or 0
         return bool(self.connection.execute("SELECT 1 FROM deliveries WHERE job_id=? AND (kind='reconcile' OR status='sent' OR (status IN ('unverified','skipped') AND id>?)) LIMIT 1",(job_id,marker)).fetchone())
 

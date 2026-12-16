@@ -1,5 +1,6 @@
 """Scheduled Telegram shortlists for manual applications."""
 from datetime import datetime
+import json
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
@@ -13,6 +14,7 @@ from job_agent.platforms.salutation import prefix
 from job_agent.platforms.spec import PLATFORM_LABELS
 from job_agent.service.fit_replay import application_hold_ids, review_candidates
 from job_agent.store.scoring import scores
+from job_agent.store.manual import owned_ids, stopped
 from job_agent.textfmt import clip
 
 TOPIC = 's_tier_digest'
@@ -28,6 +30,7 @@ def select_digest_candidates(store, config, *, limit=None):
     jobs = store.list_jobs()
     pushed = {row[0] for row in store.connection.execute(
         "SELECT job_id FROM source_history WHERE source_key GLOB ?", (JOB_KEY + '*',))}
+    pushed.update(owned_ids(store))
     held = application_hold_ids(store)
     native = scores(store)
     candidates = []
@@ -98,9 +101,15 @@ def _digest_parts(body):
     return [*parts, current]
 
 
+def _telegram_channels(config):
+    from job_agent.service.deliver import notification_channels
+    return [key for key, channel in notification_channels(config).items()
+            if channel.type == 'telegram' and allowed(config.notify, channel, TOPIC)]
+
+
 def run_scheduled_digest(store, config, *, now=None, dry_run=False):
     """Reserve a nonempty slot and its jobs when the outbox intents commit."""
-    from job_agent.service.deliver import drain_daily_notifications, notification_channels
+    from job_agent.service.deliver import drain_daily_notifications
 
     stamp = _local_time(config, now)
     settings = config.notify.s_tier_digest
@@ -114,8 +123,7 @@ def run_scheduled_digest(store, config, *, now=None, dry_run=False):
         candidates = select_digest_candidates(store, config)
         return render_digest(candidates, config, now=stamp) if candidates else None
 
-    channels = [key for key, channel in notification_channels(config).items()
-                if channel.type == 'telegram' and allowed(config.notify, channel, TOPIC)]
+    channels = _telegram_channels(config)
     if not channels:
         return None
     rendered = None
@@ -136,3 +144,114 @@ def run_scheduled_digest(store, config, *, now=None, dry_run=False):
                 [(key, job_id, TOPIC, stamp.isoformat()) for key, job_id in markers])
     drain_daily_notifications(store, config, run_id=slot)
     return rendered
+
+
+MANUAL = 'manual_application'
+MANUAL_PREFIX = 'daily:' + MANUAL + ':'
+
+
+def manual_pending(store, config, job, held):
+    if not job or job['deleted_at'] or job['legacy_status'] in SENT or str(job['id']) in held:
+        return False
+    platform = config.engine.platforms.get(job['platform'])
+    return (platform and platform.enabled and _job_link(job['url']) and not screen(job, config.engine)
+            and not stopped(store, job['id']))
+
+
+def _manual_card(job, score, config, count):
+    from job_agent.platforms.greeting import prepare_greeting
+    platform = job['platform']
+    options = config.engine.platforms[platform]
+    # Local copy only, even when generation is enabled for automatic deliveries.
+    base = options.greeting or config.engine.default_greeting or config.engine.short_greeting
+    base = prepare_greeting(platform, base, options.greeting_newline_separator,
+                            paragraph_separator=options.greeting_paragraph_separator,
+                            greeting_mode=options.greeting_mode)
+    greeting = prefix(base or '我对这个岗位感兴趣，方便聊聊吗？', job, config.greetings.salutation,
+                      max_length=options.greeting_max_length)
+    if utf16_length(greeting) > 1600:
+        greeting = prefix('我对这个岗位感兴趣，方便聊聊吗？', job, config.greetings.salutation)
+    label = PLATFORM_LABELS.get(platform, platform)
+    title = ('待本人投递' if not count else f'本人投递提醒 {count}/3') + f" · #{job['id']}"
+    body = (f"{label} · {clip(job['company'], 32) or '公司未提供'} | {clip(job['title'], 42) or '岗位未提供'}\n"
+            f"{clip(job['salary'], 20) or '薪资待确认'} · {clip(job['city'], 32)} · {score:g} 分\n"
+            f"{_job_link(job['url'])}\n\n```\n{greeting}\n```")
+    return title, body
+
+
+def _history(store, ident):
+    return store.connection.execute(
+        """SELECT status,error,sent_at,receipt FROM notifications
+           WHERE dedupe_key GLOB ? ORDER BY id""", (f'{MANUAL_PREFIX}{ident}:*',)).fetchall()
+
+
+def _attempts(history):
+    # Reserve before transport. A timeout or crash may already have delivered the card.
+    return sum(json.loads(row['receipt']).get('manual_attempts', 0) for row in history)
+
+
+def _due(config, stamp):
+    return any(stamp.strftime('%H:%M') >= t for t in config.ops.reply_times)
+
+
+def pending_cards(store, config):
+    held = application_hold_ids(store, manual=True)
+    for ident, detail in store.connection.execute(
+            "SELECT job_id,detail FROM source_history WHERE action='manual_application'"):
+        job = store.get_job(ident)
+        if manual_pending(store, config, job, held):
+            yield job, json.loads(detail)['tier_score'], _history(store, ident)
+
+
+def preview_pending(store, config):
+    for job, score, history in pending_cards(store, config):
+        title, body = _manual_card(job, score, config, 0)
+        if any(r['status'] != 'sent' for r in history):
+            title += ' · 待补发，请核对原通知渠道'
+        yield title + '\n' + body
+
+
+def run_manual_digest(store, config, *, now=None):
+    """One frozen card per job and destination. Only real sends start the reminder clock."""
+    from job_agent.service.deliver import drain_daily_notifications
+    if not config.tiering.manual_application.enabled or not (channels := _telegram_channels(config)):
+        return
+    stamp = _local_time(config, now)
+    # One owner, one card even if several Telegram channels are enabled.
+    channel = channels[0]
+    with store.transaction():
+        for job, score, history in pending_cards(store, config):
+            if any(r['status'] != 'sent' for r in history) or _attempts(history) >= 4:
+                continue
+            sent = [row for row in history if not row['error'] and row['sent_at']]
+            if sent:
+                last = datetime.fromisoformat(sent[-1]['sent_at'].replace('Z', '+00:00'))
+                if not _due(config, stamp) or _local_time(config, last).date() >= stamp.date():
+                    continue
+            title, body = _manual_card(job, score, config, len(sent))
+            key = f"{MANUAL_PREFIX}{job['id']}:{stamp.date()}:{channel}"
+            store.enqueue_notification(key, channel, title, body, kind='daily', topic=TOPIC)
+    drain_daily_notifications(store, config, run_id=MANUAL)
+
+
+def claim_manual_send(store, config, entry):
+    """Under the sender lock, recheck evidence and reserve the day before I/O."""
+    from job_agent.store.database import now
+    ident = int(entry['dedupe_key'][len(MANUAL_PREFIX):].split(':', 1)[0])
+    held = application_hold_ids(store, manual=True, job_id=ident)
+    if not manual_pending(store, config, store.get_job(ident), held):
+        store.notification_result(entry['id'], True, 'manual_application_stopped')
+        return False
+    stamp = _local_time(config, datetime.fromisoformat(now()))
+    history = _history(store, ident)
+    if _attempts(history) >= 4:
+        store.notification_result(entry['id'], True, 'manual_attempts_exhausted')
+        return False
+    if any(r['sent_at'] and not r['error'] for r in history) and not _due(config, stamp):
+        return False
+    today = stamp.date().isoformat()
+    if any(json.loads(r['receipt']).get('manual_attempt_day', '') >= today for r in history):
+        return False
+    attempts = json.loads(entry['receipt']).get('manual_attempts', 0)
+    store.notification_receipt(entry['id'], {'manual_attempt_day': today, 'manual_attempts': attempts + 1})
+    return True

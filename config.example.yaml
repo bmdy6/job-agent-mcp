@@ -107,6 +107,11 @@ followup:
 tiering:
   enabled: false
   s_tier_min_score: 80.0
+  # Before quota and S-tier tailoring. Held jobs stay manual even after disabling.
+  manual_application:
+    enabled: false
+    cities: [苏州, 昆山, 太仓, 常熟, 张家港]
+    min_tier_score: 90.0 # includes enabled tier bonuses, regardless of salary sweet spot
   city_bonuses: {} # e.g. {苏州: 25.0, 上海: 10.0}
   salary_sweet_spot: {min_k: 8.0, max_k: 15.0, bonus: 20.0}
   foreign_companies: [] # configured company-name/attribute keywords, not guesses

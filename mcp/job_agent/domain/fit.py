@@ -24,6 +24,23 @@ class FitPolicy(BaseModel):
     review_jd_terms: list[str] = Field(default_factory=list)
 
 
+def city_root(city):
+    address = unicodedata.normalize('NFKC', city or '').casefold().strip()
+    if re.search(r'[/、,;|或+]', address):
+        return ''
+    return re.split(r'[\s·・\-—(]', address, maxsplit=1)[0].removesuffix('市')
+
+
+def city_sites(city):
+    root = city_root(city)
+    sites = {root} if root else set()
+    if root == '苏州':
+        parts = re.split(r'[\s·・\-—(]+', unicodedata.normalize('NFKC', city).strip())
+        if len(parts) > 1 and parts[1].removesuffix('市') in {'昆山', '太仓', '常熟', '张家港'}:
+            sites.add(parts[1].removesuffix('市'))
+    return sites
+
+
 def city_block(city, title, jd, allowed):
     """Require an explicit city, never infer it from employer or search origin."""
     if not allowed:
@@ -34,15 +51,15 @@ def city_block(city, title, jd, allowed):
         return 'unknown_city'
     if re.search(r'[/、,;|或+]', address):
         return 'ambiguous_city'
-    root = re.split(r'[\s·\-—(]', address, maxsplit=1)[0].removesuffix('市')
-    if root not in names:
+    sites = city_sites(address) & names
+    if not sites or city_root(address) not in names:
         return 'outside_city'
-    # Hold conflicting or ambiguous explicit worksite declarations for review.
+    # Only explicitly allowed sites on this listing can clear a worksite check.
     for part in (title, jd):
         text = unicodedata.normalize('NFKC', part).casefold()
         for match in re.finditer(r'(?:工作地点|工作地址|上班地址|办公地点|工作城市|工作地|(?<![a-z])base(?![a-z]))\s*[:为在]?\s*([^\n。;]{1,60})', text):
             place = match[1].strip()
-            if not place.startswith(root) or re.search(r'[/、或]', place):
+            if not place.startswith(tuple(sites)) or re.search(r'[/、或]', place):
                 return 'location_conflict'
     return None
 

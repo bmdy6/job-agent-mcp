@@ -4,6 +4,14 @@ from job_agent.domain.job_facts import extract_facts, salary_band
 from job_agent.platforms.signals import activity
 
 
+def manual_match(job, settings, tier_score):
+    from job_agent.domain.fit import city_sites
+    policy = settings.manual_application
+    return (policy.enabled and tier_score >= policy.min_tier_score
+            and not city_sites(job.get('city')).isdisjoint(
+                name.strip().casefold().removesuffix('市') for name in policy.cities))
+
+
 def evaluate(job, settings, *, base_score=None):
     base = base_score if base_score is not None else job.get('legacy_score', 0)
     base = float(base or 0)

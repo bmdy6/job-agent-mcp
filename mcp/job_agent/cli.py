@@ -78,7 +78,12 @@ def main(argv=None):
     daily.add_argument('--collection-page-limit', type=int, choices=range(1,21), help='Temporary lower collection page ceiling for acceptance')
     daily.add_argument('--max-per-platform', type=int, help='Acceptance-only cap, 1..3 jobs per platform')
     digest = sub.add_parser('digest', help='Preview the Telegram shortlist for manual applications')
-    digest.add_subparsers(dest='digest_action', required=True).add_parser('preview', help='Read-only; no notification is sent')
+    digest_sub = digest.add_subparsers(dest='digest_action', required=True)
+    digest_sub.add_parser('preview', help='Read-only; no notification is sent')
+    digest_sub.add_parser('pending', help='List outstanding manual cards locally without sending')
+    mark = digest_sub.add_parser('mark', help='Record a manual application decision locally')
+    mark.add_argument('job_id', type=int)
+    mark.add_argument('decision', choices=['applied', 'skip'])
     audit = sub.add_parser('verify-receipt', help='Read the original site for one uncertain application; never submits or rewrites history')
     audit.add_argument('--job-id', type=int, required=True, help='Owned database row ID of the uncertain attempt')
     reconcile = sub.add_parser('reconcile', help='Read-only original-site reconciliation; writes a review artifact only')
@@ -135,12 +140,28 @@ def main(argv=None):
     from job_agent.tailor_graph.cli import add_parser as add_tailor_parser
     add_tailor_parser(sub)
     args = parser.parse_args(argv)
+    if args.command == 'digest' and args.digest_action == 'mark':
+        from job_agent.store import Store
+        from job_agent.store.manual import mark as record_decision
+        try:
+            with Store() as store:
+                record_decision(store, args.job_id, args.decision)
+            print(f'#{args.job_id} ' + ('已投递' if args.decision == 'applied' else '已跳过'))
+            return 0
+        except Exception:
+            import sys
+            print('未记录，请核对人工投递编号、已有决定和数据库。', file=sys.stderr)
+            return 1
     if args.command == 'digest':
         from job_agent.service.s_tier_digest import render_digest, select_digest_candidates
         from job_agent.store.readonly import snapshot
         try:
             config = load_config()
             with snapshot() as store:
+                if args.digest_action == 'pending':
+                    from job_agent.service.s_tier_digest import preview_pending
+                    print('\n\n'.join(preview_pending(store, config)) or '暂无待本人投递的岗位。')
+                    return 0
                 candidates = select_digest_candidates(store, config)
             title, body = render_digest(candidates, config)
             print(title + '\n\n' + body if body else title)
