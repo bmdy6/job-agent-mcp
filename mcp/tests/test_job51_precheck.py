@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from job_agent.engine.adapters import FakeAdapter
 
 from job_agent.browser.base import FakeBrowser, FakePage, FakeSpace, PageTimeout
@@ -17,6 +17,7 @@ from job_agent.engine.spaces import FakeTaskSpaces
 from job_agent.platforms.availability import JobUnavailable
 from job_agent.platforms.job51 import pages
 from job_agent.platforms.job51.apply import Job51Adapter
+from job_agent.platforms.job51.search import Job51JobSource
 from job_agent.store import SQLiteDeliveryStore
 
 
@@ -56,16 +57,20 @@ class Job51PrecheckTests(unittest.TestCase):
     def test_collection_hydration_waits_fifteen_seconds_and_keeps_guards(self):
         harness = r'''
 let waits=0;
+globalThis.performance={now:()=>waits*250};
 globalThis.setTimeout=(resolve,ms)=>{if(ms!==250)throw Error('poll interval');waits++;resolve();};
 globalThis.location={href:'https://we.51job.com/pc/search',pathname:'/pc/search'};
 const search={$options:{name:'PCSearch'},joblist:[],isLoading:false,searchParams:{pageNum:1}};
 const detail={$options:{name:'ApplyjobBtn'},detailData:{jobId:'12345'}};
 globalThis.document={body:{innerText:''},
  querySelector:selector=>selector==='#app'?{__vue__:{$store:{state:{commonStore:{accountId:1}}}}}:
-   selector==='.job_msg > div'&&waits>=READY_AT?{innerText:'示例岗位描述'}:null,
- querySelectorAll:selector=>selector==='*'&&waits>=READY_AT?[{__vue__:search},{__vue__:detail}]:[]};
-const data=await SCRIPT;
-console.log(JSON.stringify({waits,data}));
+   selector==='.job_msg > div'?{innerText:waits>=READY_AT?'示例岗位描述':' '}:null,
+ querySelectorAll:selector=>selector==='*'?[{__vue__:detail},...(waits>=READY_AT?[{__vue__:search}]:[])]:[]};
+const read=()=>SCRIPT;
+let data=await read();
+const firstWaits=waits;
+if(data.pending)data=await read();
+console.log(JSON.stringify({waits,firstWaits,data}));
 '''
         for script in (pages.SEARCH_JS, pages.DETAIL_JS):
             for ready_at, expected_waits, ready in ((45,45,True),(100,60,False)):
@@ -73,6 +78,8 @@ console.log(JSON.stringify({waits,data}));
                     code=harness.replace('READY_AT',str(ready_at)).replace('SCRIPT',script)
                     result=json.loads(subprocess.check_output(['node','--input-type=module'],input=code,text=True,timeout=5))
                     self.assertEqual(result['waits'],expected_waits)
+                    if script == pages.DETAIL_JS:
+                        self.assertLessEqual(result['firstWaits'], 30)
                     self.assertEqual(result['data']['ready'],ready)
                     if ready:
                         pages.collection_guard(result['data'])
@@ -86,6 +93,42 @@ console.log(JSON.stringify({waits,data}));
                 result=json.loads(subprocess.check_output(['node','--input-type=module'],input=code,text=True,timeout=5))
                 self.assertEqual(result['waits'],0)
                 with self.assertRaises(error):pages.collection_guard(result['data'])
+
+        throttled = harness.replace('waits*250', 'waits*1000').replace('READY_AT', '100')
+        result = json.loads(subprocess.check_output(['node', '--input-type=module'], text=True,
+                            input=throttled.replace('SCRIPT', pages.DETAIL_JS), timeout=5))
+        self.assertEqual((result['firstWaits'], result['waits']), (8, 16))
+        self.assertTrue(result['data']['pending'])
+
+    def test_detail_continues_only_pending_reads_on_the_same_page(self):
+        pending = dict(ready=False, loggedIn=True, pending=True)
+        ready = dict(ready=True, loggedIn=True, id='12345', jd='示例岗位描述')
+        listing = SimpleNamespace(platform='51job', platform_job_id='12345',
+                                  url='https://jobs.51job.com/all/12345.html')
+        for states, error in (
+            ([pending, ready], None),
+            ([pending, pending], PageTimeout),
+            ([pending, dict(pending, loggedIn=None)], PageTimeout),
+            ([pending, dict(pending, loggedIn=False)], pages.CollectionLoginRequired),
+            ([pending, dict(risk=True)], pages.CollectionRiskControl),
+            ([dict(pending, risk=True)], pages.CollectionRiskControl),
+            ([dict(login=True)], pages.CollectionLoginRequired),
+            ([None], pages.CollectionError),
+            ([pending, dict(ready, id='999')], pages.CollectionError),
+            ([PageTimeout('transport')], PageTimeout),
+        ):
+            with self.subTest(states=states):
+                page = FakePage('p2')
+                page.evaluate = Mock(side_effect=[*states, {}])
+                space = FakeSpace('test', pages=[page])
+                if error:
+                    with self.assertRaises(error):
+                        Job51JobSource().detail(space, listing)
+                else:
+                    self.assertEqual(Job51JobSource().detail(space, listing), ready['jd'])
+                self.assertEqual(page.evaluate.call_count, len(states) + int(error is None))
+                self.assertEqual([a[0] for a in page.actions], ['goto'])
+                self.assertTrue(page.closed)
 
     def test_visible_waf_is_risk_before_waiting_for_missing_apply(self):
         page = WafPage()

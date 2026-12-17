@@ -120,16 +120,22 @@ class CollectionRepository:
         return self.store.get_job(job_id)
 
     def pending_details(self, platform, *, include_filtered=False, limit=600):
-        """Rebuild unfinished JD reads from durable listings after budget/exit."""
+        """Rebuild unfinished JD reads from durable listings after budget/exit.
+
+        A small set of eligible 51job timeouts can trip the breaker before
+        filtered refreshes every round. Retry those backlog entries next day.
+        """
         from job_agent.platforms.base import JobListing
         rows = self.db.execute("""SELECT j.* FROM jobs j
             JOIN collection_filters f ON f.job_id=j.id
             LEFT JOIN source_history retry ON retry.source_key='collection:detail_retry:' || j.id
             WHERE j.platform=? AND j.deleted_at IS NULL AND j.jd=''
                 AND (? OR f.reasons='[]')
+                AND (j.platform<>'51job' OR retry.detail IS NOT 'page_timeout'
+                     OR substr(retry.occurred_at,1,10)<>?)
             ORDER BY (f.reasons='[]') DESC, (retry.occurred_at IS NULL) DESC,
                      retry.occurred_at ASC, j.id DESC LIMIT ?""",
-            (platform, include_filtered, limit))
+            (platform, include_filtered, self.day(), limit))
         return [JobListing(**{key:row[key] for key in
             ('platform','platform_job_id','url','company','title','city','salary',
              'hr_name','hr_title','hr_id','hr_activity','hr_activity_raw','experience','education')})
