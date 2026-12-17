@@ -69,3 +69,36 @@ class DictMessageTests(unittest.TestCase):
                 with self.subTest(stamp=stamp, sender=sender):
                     with self.assertRaises(pages.Unverified):
                         self.events({'jobCardMsg': {}}, sender, stamp)
+
+    def test_rich_text_list_single_and_multiple_segments(self):
+        single = {'richTextMsg': {'richTextList': [
+            {'text': '  请了解岗位详情  ', 'color': '蓝色', 'router': '详情页'},
+        ]}}
+        self.assertEqual(self.events(single)[0].body, '请了解岗位详情')
+
+        multi = {'richTextMsg': {'richTextList': [
+            {'text': '  欢迎了解', 'color': None},
+            {'text': '研发岗位', 'color': '蓝色'},
+            {'text': None},
+            {'color': '黑色'},
+            {'text': '，可预约沟通。  '},
+        ]}}
+        self.assertEqual(self.events(multi)[0].body, '欢迎了解研发岗位，可预约沟通。')
+
+    def test_rich_text_direct_text_keeps_precedence(self):
+        content = {'richTextMsg': {'text': '原有正文', 'richTextList': []}}
+        self.assertEqual(self.events(content)[0].body, '原有正文')
+
+    def test_invalid_rich_text_list_rejected_without_fallback(self):
+        for bad in (
+            {'richTextMsg': {'richTextList': []}},
+            {'richTextMsg': {'richTextList': None}},
+            {'richTextMsg': {'richTextList': '正文'}},
+            {'richTextMsg': {'richTextList': [{'text': '   '}]}},
+            {'richTextMsg': {'richTextList': [None]}},
+            {'richTextMsg': {'richTextList': [{'text': 123}]}},
+            {'richTextMsg': {'richTextList': []}, 'imageMsg': {}},
+        ):
+            with self.subTest(bad=bad):
+                with self.assertRaises(pages.Unverified):
+                    self.events(bad)

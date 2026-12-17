@@ -11,7 +11,16 @@ class RatePolicy(BaseModel):
     rest_every: tuple[int,int] = (8,15)
     rest_seconds: tuple[float,float] = (300.0,900.0)
     allowed_hours: tuple[str,str] = ('09:00','21:00')
+    allowed_windows: list[tuple[str,str]] = Field(default_factory=list)
     timezone: str = 'Asia/Shanghai'
+
+    @staticmethod
+    def _validate_window(window):
+        for value in window:
+            if len(value)!=5 or value[2]!=':' or not 0<=int(value[:2])<=23 or not 0<=int(value[3:])<=59:
+                raise ValueError('Allowed hours require HH:MM')
+        if window[0]==window[1]:
+            raise ValueError('Allowed hours must form a nonempty window')
 
     @model_validator(mode='after')
     def ranges(self):
@@ -23,14 +32,13 @@ class RatePolicy(BaseModel):
                 raise ValueError('Rate ranges must be finite, nonnegative and ordered')
         if self.rest_every[0]<1:
             raise ValueError('Rest frequency must be positive')
-        for value in self.allowed_hours:
-            if len(value)!=5 or value[2]!=':' or not 0<=int(value[:2])<=23 or not 0<=int(value[3:])<=59:
-                raise ValueError('Allowed hours require HH:MM')
-        if self.allowed_hours[0]==self.allowed_hours[1]:
-            raise ValueError('Allowed hours must form a nonempty window')
+        self._validate_window(self.allowed_hours)
+        for window in self.allowed_windows:
+            self._validate_window(window)
         return self
 
     def allowed(self, now):
         current=datetime.fromtimestamp(now,ZoneInfo(self.timezone)).strftime('%H:%M')
-        start,end=self.allowed_hours
-        return start<=current<end if start<end else current>=start or current<end
+        windows=self.allowed_windows or [self.allowed_hours]
+        return any(start<=current<end if start<end else current>=start or current<end
+                   for start,end in windows)

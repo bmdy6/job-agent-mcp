@@ -401,6 +401,19 @@ def setup_checks(*, live_probe=False, platforms=None):
             'passed' if checks['platform_sessions']['ok'] else 'failed')
     budget_warnings=config.collect.budget_warnings()
     checks['collection_budget']={'ok':not budget_warnings,'required':False,'warnings':budget_warnings}
+    fit_warnings=[]
+    c_fit=config.collect.filters.fit
+    e_fit=config.engine.fit
+    if c_fit is not None or e_fit is not None:
+        if c_fit is None or e_fit is None:
+            fit_warnings.append('collect.filters.fit 与 engine.fit 仅配置了一侧，可能导致采集与投递筛选不一致')
+        else:
+            for field in ('allowed_cities','require_weekends','exclude_from_years'):
+                cv,ev=getattr(c_fit,field),getattr(e_fit,field)
+                if cv!=ev:
+                    fit_warnings.append(f'fit.{field} 漂移：collect={cv!r} != engine={ev!r}')
+    if fit_warnings:
+        checks['fit_sync']={'ok':False,'required':False,'warnings':fit_warnings}
     from job_agent.service.scoring import setup_checks as scoring_checks
     checks.update(scoring_checks())
     daily=daily_status()
