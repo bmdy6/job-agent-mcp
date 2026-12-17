@@ -332,10 +332,20 @@ DETAIL_JS = r'''(async () => { /* collect.job51.detail */ const read=()=>{
  const risk=challenge.some(e=>/验证|访问异常|操作频繁/.test(e.innerText)||e.matches('.geetest_panel,.nc-container,[class*="captcha"],iframe')) || /^(安全验证|访问异常|访问过于频繁|请完成安全验证|人机验证)/.test(text.trim()) || /captcha|\/verify/.test(location.pathname);
  const login=/passport|\/login/.test(location.href)||!![...document.querySelectorAll('iframe[src*="passport"],.login-dialog')].find(visible);
 
- const e=document.querySelector('.job_msg > div');
+ const jd=document.querySelector('.job_msg > div')?.innerText;
  const v=[...document.querySelectorAll('*')].map(e=>e.__vue__).find(v=>v?.$options?.name==='ApplyjobBtn');
- return {ready:!!e&&!!v?.detailData?.jobId,loggedIn:!!document.querySelector('#app')?.__vue__?.$store?.state?.commonStore?.accountId,login,risk,id:String(v?.detailData?.jobId||''),jd:e?.innerText};
-}; let d; for(let i=0;i<60;i++){d=read(); if(d.risk||d.login||(d.ready&&d.loggedIn))return d; await new Promise(r=>setTimeout(r,250));} return d; })()'''
+ const common=document.querySelector('#app')?.__vue__?.$store?.state?.commonStore;
+ return {ready:!!jd?.trim()&&!!v?.detailData?.jobId,loggedIn:common ? !!common.accountId : null,
+         login,risk,id:String(v?.detailData?.jobId||''),jd};
+};
+// Ego limits one evaluate to 15s. Background tabs can throttle each timer.
+const until=performance.now()+7500;
+for(let i=0;;i++){
+ const d=read();
+ if(d.risk||d.login||(d.ready&&d.loggedIn))return d;
+ if(i===30||performance.now()>=until)return {...d,pending:true};
+ await new Promise(r=>setTimeout(r,250));
+} })()'''
 
 def pagination_js(page):
     """Use the site's observed read-only pagination handler; URL pageNum is ignored."""

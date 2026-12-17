@@ -1,9 +1,13 @@
-from contextlib import closing
-from job_agent.platforms.hr import detail as with_hr, listing_hr
 """Read-only 51job source. Scheduling/rate limits belong to collect/."""
+from contextlib import closing
+import logging
 import random
 import time
+from job_agent.browser.base import PageTimeout
+from job_agent.platforms.hr import detail as with_hr, listing_hr
 from job_agent.platforms.job51 import pages
+
+log = logging.getLogger(__name__)
 
 class Job51JobSource:
     platform = '51job'
@@ -49,6 +53,16 @@ class Job51JobSource:
         with closing(space.new_page()) as page:
             page.goto(url, wait_ms=15000)
             if hasattr(page,'read_detail'): page.read_detail()
-            return with_hr(page, self.platform, pages.parse_detail(page.evaluate(pages.DETAIL_JS),listing))
+            for _ in range(2):
+                data = page.evaluate(pages.DETAIL_JS)
+                if (not isinstance(data, dict) or data.get('pending') is not True
+                        or data.get('risk') or data.get('login')):
+                    break
+            else:
+                if data.get('loggedIn') is not False:
+                    log.info('51job detail hydration expired account_ready=%s has_id=%s has_jd=%s',
+                             bool(data.get('loggedIn')), bool(data.get('id')), bool(str(data.get('jd') or '').strip()))
+                    raise PageTimeout('51job 详情正文或岗位状态未就绪')
+            return with_hr(page, self.platform, pages.parse_detail(data, listing))
 
 JobSource = Job51JobSource

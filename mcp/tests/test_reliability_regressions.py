@@ -95,6 +95,32 @@ class DetailRecovery(CollectTest):
         self.assertEqual(source.details, eligible[:2])
         self.assertEqual(stats['details'], 2)
 
+    def test_51job_timeouts_do_not_trip_the_breaker_again_on_every_refresh(self):
+        self.settings.refresh_daily = True
+        self.settings.platforms['51job'] = self.settings.platforms['boss'].model_copy(deep=True)
+        source = Source('51job')
+        source.search = lambda *args: []
+        for key in ('1', '2', '3', '4', '5'):
+            self.repo.ingest(JobListing('51job', key, '', 'Example', '工程师'),
+                             ['title_excluded'] if key in {'1', '2'} else [])
+
+        def detail(space, listing):
+            source.details.append(listing.platform_job_id)
+            if listing.platform_job_id in {'3', '4', '5'}:
+                raise PageTimeout('slow')
+            return 'JD'
+        source.detail = detail
+        first = self.run_collect([source])['platforms']['51job']
+        self.assertEqual(first['details_selected'], 5)
+        self.assertEqual(first['detail_abort_reason'], 'consecutive_detail_errors')
+        self.assertEqual(source.details, ['5', '4', '3'])
+        second = self.run_collect([source])['platforms']['51job']
+        self.assertEqual(second['details'], 2)
+        self.assertEqual(source.details[3:], ['2', '1'])
+        self.assertEqual(self.store.get_job(3)['jd'], '')
+        self.clock[0] += 86400
+        self.assertEqual({j.platform_job_id for j in self.repo.pending_details('51job')}, {'3', '4', '5'})
+
     def test_page_errors_rotate_backlog_and_preserve_jobs(self):
         from job_agent.browser.base import BrowserError
         for i in range(1, 6):
