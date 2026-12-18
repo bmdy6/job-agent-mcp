@@ -64,6 +64,7 @@ class DailyQueue:
     def _cooldown_history(self, settings, at):
         # Frozen identities survive collection edits. Legacy confirmed applications
         # may lack an identity row or queue snapshot: fall back to their saved job.
+        cutoff = at - max(settings.days, settings.company_days) * 86400
         return self.connection.execute('''SELECT
             d.job_id, COALESCE(i.platform,j.platform) AS platform,
             COALESCE(i.company,j.company) AS company, COALESCE(i.title,j.title) AS title,
@@ -72,8 +73,13 @@ class DailyQueue:
             FROM deliveries d JOIN jobs j ON j.id=d.job_id
             LEFT JOIN delivery_identities i ON i.delivery_id=d.id
             WHERE (d.status='sent' OR d.reason_code IN (?,?))
-            AND COALESCE(i.attempted_at,CAST(strftime('%s',d.created_at) AS REAL))>?''',
-            (*CONFIRMED_APPLICATION_REASONS, at-max(settings.days,settings.company_days)*86400))
+            AND COALESCE(i.attempted_at,CAST(strftime('%s',d.created_at) AS REAL))>?
+            UNION ALL
+            SELECT job_id, json_extract(detail,'$.platform'), json_extract(detail,'$.company'),
+                   json_extract(detail,'$.title'), '', '', CAST(strftime('%s',occurred_at) AS REAL)
+            FROM source_history WHERE source_key GLOB 'manual_application:decision:*'
+                AND action='job_agent_application_event' AND CAST(strftime('%s',occurred_at) AS REAL)>?''',
+            (*CONFIRMED_APPLICATION_REASONS, cutoff, cutoff))
 
     def duplicate_for(self, job, settings=None, clock=None, *, company_only=False):
         settings = settings or CooldownSettings.model_validate((self._run_config or {}).get('cooldown', {}))
@@ -102,7 +108,7 @@ class DailyQueue:
         return False
 
     def daily_candidates(self, settings, *, cutoff, clock=None, max_per_platform=None, blocked=(),
-                         planning_exclusions=None, candidate_counts=None, tiering=None, tailor_candidates=None):
+                         planning_exclusions=None, candidate_counts=None, tiering=None, tailor_candidates=None, manual_candidates=None):
         from job_agent.engine.models import Job
         at = time.time() if clock is None else clock
         day = datetime.fromtimestamp(at,ZoneInfo(settings.timezone)).date()
@@ -126,6 +132,8 @@ class DailyQueue:
                 counts=planning_exclusions.setdefault(platform,{})
                 counts[reason]=counts.get(reason,0)+1
 
+        from job_agent.store.manual import owned_ids
+        manual = owned_ids(self)
         bound = self.tailor_bound_ids()
         eligible=[]
         for row in self.connection.execute('''SELECT j.*,q.status AS queue_status,q.reason_code,q.attempted_at,q.error_detail AS queue_error_detail
@@ -133,6 +141,9 @@ class DailyQueue:
                 WHERE j.deleted_at IS NULL AND j.url<>'' AND NOT EXISTS (
                     SELECT 1 FROM source_history h WHERE h.job_id=j.id AND h.action='monitor_inbound_job') '''):
             j=dict(row); p=j['platform']; status=j['queue_status']
+            if j['id'] in manual:
+                exclude(p, 'manual_application')
+                continue
             if j['id'] in bound:
                 exclude(p, 'tailor_human_review')
                 continue
@@ -190,6 +201,21 @@ class DailyQueue:
         from job_agent.engine.job_ranking import eligible_activity
         old=[j for j in old if eligible_activity(j,settings)]
         new=[j for j in new if eligible_activity(j,settings)]
+        if tiering is not None and tiering.manual_application.enabled:
+            from job_agent.engine.tiering import evaluate, manual_match
+
+            def automatic(group):
+                for job in group:
+                    tier = evaluate(job, tiering, base_score=native.get(job['id'], {}).get('score'))
+                    if not manual_match(job, tiering, tier['tier_score']):
+                        job.update(tier)
+                        yield job
+                        continue
+                    exclude(job['platform'], 'manual_application')
+                    if manual_candidates is not None:
+                        manual_candidates.append(dict(job, **tier))
+
+            old, new = list(automatic(old)), list(automatic(new))
         if candidate_counts is not None:
             from collections import Counter
             candidate_counts.update(Counter(j["platform"] for j in old+new))
@@ -198,7 +224,8 @@ class DailyQueue:
             def tier_group(group):
                 ordinary = []
                 for job in group:
-                    job.update(evaluate(job, tiering, base_score=native.get(job['id'], {}).get('score', job.get('legacy_score') or 0)))
+                    if 'tier_score' not in job:
+                        job.update(evaluate(job, tiering, base_score=native.get(job['id'], {}).get('score')))
                     if job['tier'] == 'S':
                         if len((job.get('jd') or '').strip()) < 40:
                             exclude(job['platform'], 'missing_jd')
@@ -208,7 +235,10 @@ class DailyQueue:
                             tailor_candidates.append(job)
                     else:
                         ordinary.append(job)
-                return sorted(ordinary, key=lambda job: (-job['tier_score'], job['id']))
+                from job_agent.domain.fit import city_root
+                priority = {city_root(city) for city in settings.city_priority} if tiering.manual_application.enabled else set()
+                return sorted(ordinary, key=lambda job: (city_root(job['city']) not in priority,
+                                                          -job['tier_score'], job['id']))
             groups = (tier_group(old), tier_group(new))
             old, new = groups
         else:
@@ -237,7 +267,8 @@ class DailyQueue:
 
     def daily_rebindable(self, row, job, config):
         from job_agent.runtime_policy import describe
-        if self.tailor_bound(self.identity(job)['id']):
+        from job_agent.store.manual import owned
+        if owned(self, self.identity(job)['id']) or self.tailor_bound(self.identity(job)['id']):
             return False
         if row and not describe(row['reason_code']).known:
             return False

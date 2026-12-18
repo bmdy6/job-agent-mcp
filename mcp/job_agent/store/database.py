@@ -470,7 +470,7 @@ class Store(RuntimeState, Notifications):
         from job_agent.store.monitoring import eligible_job_ids
         eligible = eligible_job_ids(self.list_deliveries())
         eligible.update(r[0] for r in self.connection.execute(
-            "SELECT job_id FROM source_history WHERE action='monitor_inbound_job'"))
+            "SELECT job_id FROM source_history WHERE action IN ('monitor_inbound_job','manual_application')"))
         return [j for j in self.list_jobs(include_deleted=True) if j['id'] in eligible]
 
     def track_inbound_job(self, *, platform, platform_job_id, company='', title=''):
