@@ -57,14 +57,27 @@ class SearchBTests(unittest.TestCase):
             lp.clean_job_url('https://www.liepin.com/a/anything.shtml')
 
     def test_51job_company_microsite_does_not_drop_regular_jobs(self):
+        for microsite in (
+            'https://mahle.51job.com/jobdetail.html',
+            'https://bosch.51job.com/pc/job/12345.html',
+            'https://campus.51job.com/corp/detail.html',
+        ):
+            with self.subTest(microsite=microsite):
+                data = fixture('job51', 'list')
+                data['items'][0]['url'] = microsite
+                jobs = jp.parse_search(data, SearchQuery('AI', '苏州'))
+                self.assertEqual(len(jobs), 1)
+                self.assertEqual(jobs[0].platform_job_id, data['items'][1]['id'])
         data = fixture('job51', 'list')
         data['items'][0]['url'] = 'https://mahle.51job.com/jobdetail.html'
-        jobs = jp.parse_search(data, SearchQuery('AI', '苏州'))
-        self.assertEqual(len(jobs), 1)
-        self.assertEqual(jobs[0].platform_job_id, data['items'][1]['id'])
         data['items'] = data['items'][:1]
         with self.assertRaises(BrowserError):
             jp.parse_search(data, SearchQuery('AI', '苏州'))
+        # Non-51job external hosts must still be rejected, never skipped.
+        bad = fixture('job51', 'list')
+        bad['items'][0]['url'] = 'https://jobs.51job.com.evil/1.html'
+        with self.assertRaises(BrowserError):
+            jp.parse_search(bad, SearchQuery('AI', '苏州'))
 
     def test_registry(self):
         from job_agent.platforms.registry import SOURCES,create_sources
