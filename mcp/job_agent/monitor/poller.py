@@ -249,7 +249,7 @@ class Monitor:
                         policy=self.config.engine.platforms[source.platform].rate_policy()
                         # MonitorHours also permits 24:00. It has already been
                         # validated; RatePolicy.allowed compares clock endpoints.
-                        policy=policy.model_copy(update={'allowed_hours':options.allowed_hours, 'daily_limit':None})
+                        policy=policy.model_copy(update={'allowed_hours':options.allowed_hours, 'allowed_windows':[], 'daily_limit':None})
                         self.limiter.acquire(source.platform,'monitor',policy,block=False)
                     phase = 'fetch'
                     cursor = ConversationCursor(self.store, source.platform, options.backfill_hours)
