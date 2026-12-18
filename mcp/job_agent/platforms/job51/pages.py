@@ -277,11 +277,11 @@ def parse_search(data, query):
             raise CollectionError('岗位缺少稳定 ID、链接、标题或公司')
         if not row['id'].isdigit():
             raise CollectionError('岗位 ID 不可识别')
-        # Known official company microsite has an unsupported detail renderer.
+        # Known official company microsites on *.51job.com use custom detail renderers.
         parts = urlsplit(row['url'])
-        if (parts.scheme == 'https' and parts.hostname == 'mahle.51job.com'
-                and not parts.username and not parts.password
-                and parts.path == '/jobdetail.html'):
+        host = (parts.hostname or '').lower()
+        if (parts.scheme == 'https' and host.endswith('.51job.com') and host not in JOB_HOSTS
+                and not parts.username and not parts.password):
             continue
         url = clean_job_url(row['url'])
         if row['id'] in seen:
