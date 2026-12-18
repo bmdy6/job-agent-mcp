@@ -55,6 +55,20 @@ class GoldenHoursTests(unittest.TestCase):
         self.assertIsNotNone(resume_iso)
         self.assertTrue(resume_iso.startswith('2026-12-17T14:00:00'))
 
+    def test_monitor_policy_clears_delivery_allowed_windows(self):
+        delivery_policy = RatePolicy(
+            allowed_hours=('09:00', '21:00'),
+            allowed_windows=[('09:30', '12:00'), ('14:00', '16:00')],
+        )
+        # Lunch trough is blocked for delivery...
+        self.assertFalse(delivery_policy.allowed(_ts(13, 0)))
+        # ...but monitor poller clears allowed_windows and uses monitor allowed_hours.
+        monitor_policy = delivery_policy.model_copy(
+            update={'allowed_hours': ('08:00', '24:00'), 'allowed_windows': [], 'daily_limit': None}
+        )
+        self.assertTrue(monitor_policy.allowed(_ts(13, 0)))
+        self.assertTrue(monitor_policy.allowed(_ts(22, 30)))
+
 
 class FitSyncSetupCheckTests(unittest.TestCase):
     def _run_checks(self, cfg: Settings):
