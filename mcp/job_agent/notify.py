@@ -155,6 +155,20 @@ class TelegramAdapter:
         token = quote((self.resolve_secret or secret)(self.config.bot_token_env), safe=':')
         body = bounded(title, text, url, 4096, 'utf-16-le')
         payload = {'chat_id': self.config.chat_id, 'link_preview_options': {'is_disabled': True}}
+        if getattr(self, 'links', None):
+            import html
+            lines = []
+            for line in body.split('\n'):
+                safe = html.escape(line)
+                target = self.links.get(line)
+                if target:
+                    safe = f'<a href="{html.escape(target, quote=True)}">{safe}</a>'
+                lines.append(safe)
+            result = post(f'https://api.telegram.org/bot{token}/sendMessage',
+                          {**payload, 'text': '\n'.join(lines), 'parse_mode': 'HTML'})
+            if result.get('ok') is not True:
+                raise SendError(result.get('error_code', 'api_error'))
+            return
         if FENCE in body:
             try:
                 result = post(f'https://api.telegram.org/bot{token}/sendMessage',
@@ -231,7 +245,7 @@ def channel_identity(config, *, resolve_secret=None):
     return hashlib.sha256(json.dumps([fields, destination], sort_keys=True).encode()).hexdigest()
 
 
-def send_one(config, title, text, url=None, retries=2, *, durable=True, queue_only=False, keep_failed=False, dedupe_key=None, topic=None, notify_settings=None, outbox_store=None, resolve_secret=None):
+def send_one(config, title, text, url=None, retries=2, *, durable=True, queue_only=False, keep_failed=False, dedupe_key=None, topic=None, notify_settings=None, outbox_store=None, resolve_secret=None, telegram_links=None):
     """Send or queue a message. A supplied outbox store must hold the sender lock."""
     from job_agent.notification_topics import classify, allowed, suppress, entry_topic
     topic = topic or classify('user', title, text)
@@ -242,6 +256,10 @@ def send_one(config, title, text, url=None, retries=2, *, durable=True, queue_on
         text += '\n\n运行编号：'+ident[:8]
     adapter_type = TelegramAdapter if isinstance(config, TelegramSettings) else WebhookAdapter
     adapter = adapter_type(config, resolve_secret)
+    if telegram_links:
+        if durable or not isinstance(adapter, TelegramAdapter):
+            raise ValueError('Linked Telegram digests require their own receipt')
+        adapter.links = telegram_links
     deadline = time.monotonic() + SEND_BUDGET_SECONDS
     token = _SEND_DEADLINE.set(deadline)
     try:

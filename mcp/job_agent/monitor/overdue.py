@@ -70,6 +70,20 @@ def candidates(rows, live, now):
             yield stamp, row
 
 
+def digest_text(rows):
+    """Bind each displayed row to its own validated BOSS conversation."""
+    lines, links = [], {}
+    for index, (_, _, label, url) in enumerate(sorted(rows)[:30], 1):
+        line = f"{index}. {' '.join(label.split())}"
+        lines.append(line)
+        if re.fullmatch(r'https://www[.]zhipin[.]com/web/geek/chat[?]id=[A-Za-z0-9_~-]{1,160}&source=0', url or ''):
+            links[line] = url
+    if len(rows) > 30:
+        lines.append(f'另有 {len(rows)-30} 条，查看聊天列表')
+        links[lines[-1]] = 'https://www.zhipin.com/web/geek/chat'
+    return '\n'.join(lines), links
+
+
 def remind(store, config, cursor):
     if not config.notify.enabled:
         return 0, 0
@@ -85,7 +99,7 @@ def remind(store, config, cursor):
             continue
         label = LABELS[category]
         lines.append((category != 'interview', -stamp.timestamp(),
-                      f"{stamp:%m-%d %H:%M} {label} · {job['company'][:22]}"))
+                      f"{stamp:%m-%d %H:%M} {label} · {job['company'][:22]}", row.get('chat_url') or ''))
         if row['message_id'].partition(':')[0] in getattr(cursor, 'known_inbound', cursor.live_inbound):
             known_lines.append(lines[-1])
     if not lines:
@@ -99,9 +113,8 @@ def remind(store, config, cursor):
             if not selected:
                 continue
             title = f'BOSS 待回复 · {len(selected)} 条'
-            body = '\n'.join(line for _, _, line in sorted(selected)[:8])
-            if len(selected) > 8:
-                body += f'\n另有 {len(selected)-8} 条，请查看聊天列表'
+            body, links = digest_text(selected)
+            link_options = {'telegram_links': links} if channel.type == 'telegram' and links else {}
             key = f'boss-overdue:{now.date()}:{name}'
             if store.notification_sent(key):
                 continue
@@ -109,7 +122,7 @@ def remind(store, config, cursor):
                 ident = store.enqueue_notification(key, name, title, body, kind='boss_overdue', topic='reply')
                 store.refresh_notification(key, title, body)
             result = notify.send_one(channel, title, body, durable=False, topic='reply',
-                                     notify_settings=config.notify)
+                                     notify_settings=config.notify, **link_options)
             store.notification_result(ident, result['success'], result.get('error_code', ''))
             if result['success']:
                 sent += 1
