@@ -259,6 +259,11 @@ class Monitor:
                     activated = notification_policy.get('activated_at')
                     if isinstance(activated, (int, float)):
                         cursor.since = min(cursor.since, activated - options.backfill_hours * 3600)
+                    if source.platform == 'boss':
+                        from datetime import datetime
+                        from zoneinfo import ZoneInfo
+                        day = datetime.now(ZoneInfo(self.config.engine.timezone)).date().isoformat()
+                        cursor.daily_scan = self.state.get('boss', {}).get('scan_day') != day
                     events = source.fetch(space, since=cursor.since, cursor=cursor)
                     row.update(cursor.stats())
                     row['fetched'] = len(events)
@@ -268,6 +273,11 @@ class Monitor:
                                          or row['filtered_conversations'] else
                                          '已读取会话但无事件' if row['selected'] else '无新消息')
                     phase = 'ingest'
+                    if hasattr(cursor, 'live_inbound'):
+                        # Newly discovered history follows the ordinary first-notice path.
+                        known = {r['message_id'] for r in self.store.list_replies() if r['platform'] == 'boss'}
+                        cursor.live_inbound = {c: m for c, m in cursor.live_inbound.items()
+                                               if f'{c}:{m}' in known}
                     row['added'] = ingest(self.store, source.platform, events, cursor=cursor)
                     row['ingested_events'] = row['added']
                     result['added'] += row['added']
@@ -275,6 +285,14 @@ class Monitor:
                     from job_agent.service.reply_classification import classify_pending
                     row['classification'] = classify_pending(self.store,self.config,model_limit=model_budget,platform=source.platform)
                     model_budget-=row['classification']['model_calls']
+                    if source.platform == 'boss' and hasattr(cursor, 'live_inbound'):
+                        from job_agent.monitor.overdue import remind
+                        phase = 'overdue'
+                        sent, failed = remind(self.store, self.config, cursor)
+                        result['sent'] += sent
+                        result['failed'] += failed
+                        if not failed:
+                            self.state.setdefault('boss', {})['scan_day'] = day
                     if self.config.tailor.enabled and self.config.tailor.trigger_on_resume_request:
                         from job_agent.service.tailor import resume_requests
                         row['tailor'] = resume_requests(self.store, self.config, platform=source.platform)

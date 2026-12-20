@@ -1,10 +1,29 @@
 """Read existing sessions only; latest loaded messages, not a full-history export."""
 import logging
+import time
 from job_agent.browser.base import PageTimeout
 from job_agent.platforms.boss import pages
 from job_agent.platforms.boss.reconciliation import select_existing_session
 
 log = logging.getLogger(__name__)
+
+
+def expand_list(page, rows, pause=lambda: time.sleep(1.2)):
+    """The virtual list exposes a loaded prefix, including when complete=True."""
+    for _ in range(12):
+        if len(rows) % 100 or not rows:
+            break
+        if not page.evaluate("""()=>{const e=document.querySelector('.user-list-content');
+            if(!e)return false; e.scrollTop=e.scrollHeight;return true}"""):
+            break
+        pause()
+        pages.guard(page.evaluate(pages.STATE_JS))
+        listing = page.evaluate(pages.LIST_JS)
+        pages.guard(listing)
+        if not listing.get('complete') or len(listing['rows']) <= len(rows):
+            break
+        rows = listing['rows']
+    return rows
 
 
 class BossReplySource:
@@ -26,11 +45,18 @@ class BossReplySource:
             pages.guard(listing)
             if listing.get('complete') is False or not isinstance(listing.get('rows'), list) or not listing['rows']:
                 raise pages.PlatformStateError('聊天列表结构为空或未加载')
+            if getattr(cursor, 'daily_scan', False):
+                listing['rows'] = expand_list(page, listing['rows'])
+                cursor.live_inbound = {str(r['uniqueId']): str(r['lastMsgId']) for r in listing['rows']
+                                       if r.get('lastIsSelf') is False and r.get('uniqueId')}
             result, seen = [], set()
             for index, row in enumerate(listing['rows']):
                 if not row.get('encryptJobId'):
                     continue
                 summary = pages.conversation_summary(row) if cursor is not None else None
+                # Bound historical detail reads. Leave deferred cursors untouched.
+                if index >= 100 and cursor is not None and cursor.selected >= 8:
+                    continue
                 if cursor is not None and not cursor.select(summary):
                     continue
                 # BOSS includes empty, already-established conversations with
