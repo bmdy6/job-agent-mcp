@@ -276,7 +276,7 @@ class Monitor:
                     if hasattr(cursor, 'live_inbound'):
                         # Newly discovered history follows the ordinary first-notice path.
                         known = {r['message_id'] for r in self.store.list_replies() if r['platform'] == 'boss'}
-                        cursor.live_inbound = {c: m for c, m in cursor.live_inbound.items()
+                        cursor.known_inbound = {c: m for c, m in cursor.live_inbound.items()
                                                if f'{c}:{m}' in known}
                     row['added'] = ingest(self.store, source.platform, events, cursor=cursor)
                     row['ingested_events'] = row['added']
