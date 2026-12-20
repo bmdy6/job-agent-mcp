@@ -2,11 +2,13 @@
 import json
 import logging
 import time
+from zoneinfo import ZoneInfo
 from functools import cache
 from datetime import datetime
 import job_agent.notify as notify
 from job_agent.notification_topics import allowed, suppress
 from job_agent.monitor.repository import sent_jobs
+from job_agent.monitor.overdue import actionable, concise, current_messages
 from job_agent.monitor.receipts import digest
 from job_agent.monitor.job_context import job_context_rows
 from job_agent.monitor.notification_groups import prepare_group, GroupError
@@ -80,12 +82,15 @@ def poll_replies(store, config, *, wait_for_classification=False):
             continue
         eligible_replies.append((reply, job, stamp, category, is_status))
 
-    tasks = list(_reply_groups(store, eligible_replies, channels, config.notify))
+    today = datetime.now(ZoneInfo(config.engine.timezone))
+    tasks = list(_reply_groups(store, eligible_replies, channels, config.notify, today))
     if not tasks:
         return result
     drafts, reviews = {}, {}
     # Slow preparation must not block daily summaries or other outbox senders.
-    for group, _, prior in tasks:
+    for group, destination, prior in tasks:
+        if channels[destination].type == 'telegram' and concise(config.notify.telegram_topics):
+            continue
         reply, job, _, category, is_status = group[0]
         merged = len(group) > 1
         if merged:
@@ -95,7 +100,6 @@ def poll_replies(store, config, *, wait_for_classification=False):
             from job_agent.service.draft_reply import suggest
             draft_key = tuple(item[0]['id'] for item in group)
             if draft_key not in drafts:
-                from zoneinfo import ZoneInfo
                 draft_input = {**group[-1][0], 'body': _merged_body(group, ZoneInfo(config.engine.timezone))} if merged else reply
                 drafts[draft_key] = suggest(store,draft_input,config,job=job,category=category)
         if category == 'resume_request' and config.tailor.enabled and job['id'] not in reviews:
@@ -104,7 +108,7 @@ def poll_replies(store, config, *, wait_for_classification=False):
 
     with notification_sender(time.monotonic()+50, store):
         # Another sender may have frozen or completed groups during preparation.
-        for group, name, prior in _reply_groups(store, eligible_replies, channels, config.notify):
+        for group, name, prior in _reply_groups(store, eligible_replies, channels, config.notify, today):
             reply, job, stamp, category, is_status = group[0]
             identity = (job['platform'], reply['message_id'])
             key = 'reply:' + digest(*identity)
@@ -114,7 +118,6 @@ def poll_replies(store, config, *, wait_for_classification=False):
                 category = min((item[3] for item in group), key=lambda value: priority.get(value, 3))
             body = reply['body']
             if merged:
-                from zoneinfo import ZoneInfo
                 zone = ZoneInfo(config.engine.timezone)
                 body = _merged_body(group, zone)
             if not is_status and not prior and category != 'rejection':
@@ -135,7 +138,6 @@ def poll_replies(store, config, *, wait_for_classification=False):
                 label += f'（合并 {len(group)} 条）'
             title = f"{label} · {job['company']} · {job['title']}"
             link = reply.get('chat_url') or links.get(json.dumps(list(identity))) or job['url'] or ''
-            from zoneinfo import ZoneInfo
             when = stamp.astimezone(ZoneInfo(config.engine.timezone)).strftime('%m-%d %H:%M')
             from job_agent.platforms.spec import PLATFORM_LABELS
             rows = [('平台', PLATFORM_LABELS.get(job['platform'], job['platform']))]
@@ -177,6 +179,10 @@ def poll_replies(store, config, *, wait_for_classification=False):
                 text_prefix += '\n'
             else:
                 text_prefix += '\nHR 回复：\n'
+            if channels[name].type == 'telegram' and concise(config.notify.telegram_topics):
+                title = f"{label} · {job['company'][:24]} · {job['title'][:26]}"
+                text_prefix = f"{when} · {fields['平台']}\n"
+                body = ' '.join(reply['body'].split())[:120] if not is_status else '请查看平台邀约'
             # Fingerprint and transmit using the same destination, even if the
             # environment or the secrets file rotates between network attempts.
             channel = channels[name].model_copy()
@@ -237,9 +243,11 @@ def poll_replies(store, config, *, wait_for_classification=False):
     return result
 
 
-def _reply_groups(store, eligible, channels, notify_settings):
+def _reply_groups(store, eligible, channels, notify_settings, today=None):
     """Plan per-channel bursts; persisted groups retain their original retry path."""
     for name in channels:
+        compact = channels[name].type == 'telegram' and concise(notify_settings.telegram_topics)
+        current = current_messages(store.list_replies()) if compact else set()
         notifications = [row for row in store.notifications(channel=name) if row['kind'] == 'reply']
         owned = set()
         by_prefix = {}
@@ -258,6 +266,13 @@ def _reply_groups(store, eligible, channels, notify_settings):
             reply, job, stamp, category, is_status = item
             prefix = 'reply:reply:' + digest(job['platform'], reply['message_id'])
             prior = by_prefix.get(prefix, [])
+            if compact and not (prior and all(r['status'] == 'sent' for r in prior)):
+                if (job['platform'], reply['message_id']) not in current:
+                    continue
+                if job['platform'] == 'boss' and today and stamp.astimezone(today.tzinfo).date() < today.date():
+                    continue  # Historical items belong only in the verified daily digest.
+                if not actionable(category, reply['body']):
+                    continue
             if prior:
                 tasks.append(([item], name, prior))
             elif prefix + ':0:' + name in owned:
