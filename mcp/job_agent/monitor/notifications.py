@@ -8,7 +8,7 @@ from datetime import datetime
 import job_agent.notify as notify
 from job_agent.notification_topics import allowed, suppress
 from job_agent.monitor.repository import sent_jobs
-from job_agent.monitor.overdue import actionable, concise, current_messages
+from job_agent.monitor.overdue import actionable, concise, current_messages, engaged_job_ids, relevant_job
 from job_agent.monitor.receipts import digest
 from job_agent.monitor.job_context import job_context_rows
 from job_agent.monitor.notification_groups import prepare_group, GroupError
@@ -42,12 +42,17 @@ def poll_replies(store, config, *, wait_for_classification=False):
     links = store.monitor_state().get('_links', {})
     seen = set()
     eligible_replies = []
-    for reply in store.list_replies():
+    all_replies = store.list_replies()
+    engaged = engaged_job_ids(store, all_replies)
+    for reply in all_replies:
         job = jobs.get(reply['job_id'])
         if not job or reply['direction'] != 'inbound':
             continue
         options = config.engine.monitor.for_platform(job['platform'])
         if not config.engine.monitor.enabled(job['platform']):
+            result['suppressed'] += 1
+            continue
+        if not relevant_job(job, config, engaged=job['id'] in engaged):
             result['suppressed'] += 1
             continue
         identity = (job['platform'], reply['message_id'])

@@ -280,7 +280,7 @@ def parse_search(data, query):
         # Known official company microsites on *.51job.com use custom detail renderers.
         parts = urlsplit(row['url'])
         host = (parts.hostname or '').lower()
-        if (parts.scheme == 'https' and host.endswith('.51job.com') and host not in JOB_HOSTS
+        if (parts.scheme in {'http', 'https'} and host.endswith('.51job.com') and host not in JOB_HOSTS
                 and not parts.username and not parts.password):
             continue
         url = clean_job_url(row['url'])

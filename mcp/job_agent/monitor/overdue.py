@@ -9,7 +9,55 @@ from job_agent.notification_topics import allowed
 from job_agent.store.notifications import notification_sender
 
 LABELS = {'interview': '面试', 'question': '提问', 'resume_request': '简历'}
-CLOSED = re.compile('很遗憾|暂无合适|不合适|不匹配|未能通过|简历收到|简历已收到|收到.{0,3}简历|暂不考虑|不符合|已入库')
+CLOSED = re.compile(
+    '很遗憾|暂无合适|不合适|不匹配|未能通过|简历收到|简历已收到|收到.{0,3}简历|暂不考虑|不符合|已入库'
+    '|初筛通过后.{0,12}(?:电话|联系|邀约|沟通)'
+)
+OVERDUE_MAX_AGE_DAYS = 7
+INTERVIEW_OVERDUE_MAX_AGE_DAYS = 14
+
+
+def engaged_job_ids(store, replies):
+    """Jobs the user applied to or already replied to."""
+    from job_agent.store.monitoring import eligible_job_ids
+    engaged = eligible_job_ids(store.list_deliveries())
+    engaged.update(row['job_id'] for row in replies if row.get('direction') == 'outbound')
+    return engaged
+
+
+def relevant_job(job, config, *, engaged=False):
+    """Suppress cold-inbound recruiter spam that violates configured job filters."""
+    if engaged:
+        return True
+    filters = getattr(getattr(config, 'collect', None), 'filters', None)
+    if filters is None:
+        return True
+    from job_agent.domain.eligibility import eligibility_reasons
+    from job_agent.domain.fit import city_block
+    from job_agent.domain.job_facts import compact
+    if eligibility_reasons(
+        job,
+        salary_min_k=None,
+        title_include=filters.title_include,
+        title_exclude=filters.title_exclude,
+        company_exclude=filters.company_exclude,
+        blocked_companies=filters.blocked_companies,
+    ):
+        return False
+    policy = getattr(filters, 'fit', None)
+    if policy is not None:
+        company = job.get('company') or ''
+        title = job.get('title') or ''
+        jd = job.get('jd') or ''
+        city = job.get('city') or ''
+        if any(compact(t) and compact(t) in compact(company) for t in policy.excluded_employers):
+            return False
+        text = compact(title + ' ' + jd)
+        if any(compact(t) and compact(t) in text for t in policy.excluded_terms):
+            return False
+        if city.strip() and policy.allowed_cities and city_block(city, '', '', policy.allowed_cities):
+            return False
+    return True
 
 
 def concise(topics):
@@ -90,26 +138,34 @@ def remind(store, config, cursor):
     now = datetime.now(ZoneInfo(config.engine.timezone))
     options = config.engine.monitor.for_platform('boss')
     jobs = {j['id']: j for j in store.list_monitor_jobs()}
-    lines = []
+    replies = store.list_replies()
+    engaged = engaged_job_ids(store, replies)
+    fresh_lines = []
     known_lines = []
-    for stamp, row in candidates(store.list_replies(), cursor.live_inbound, now):
+    for stamp, row in candidates(replies, cursor.live_inbound, now):
         job = jobs.get(row['job_id'])
         category = row['classification']
         if not job or not options.notify.allows(category):
             continue
+        if not relevant_job(job, config, engaged=job['id'] in engaged):
+            continue
         label = LABELS[category]
-        lines.append((category != 'interview', -stamp.timestamp(),
-                      f"{stamp:%m-%d %H:%M} {label} · {job['company'][:22]}", row.get('chat_url') or ''))
+        title_part = f" · {job['title'][:18]}" if (job.get('title') or '').strip() else ''
+        entry = (category != 'interview', -stamp.timestamp(),
+                 f"{stamp:%m-%d %H:%M} {label} · {job['company'][:18]}{title_part}", row.get('chat_url') or '')
+        max_age = INTERVIEW_OVERDUE_MAX_AGE_DAYS if category == 'interview' else OVERDUE_MAX_AGE_DAYS
+        if (now.date() - stamp.date()).days <= max_age:
+            fresh_lines.append(entry)
         if row['message_id'].partition(':')[0] in getattr(cursor, 'known_inbound', cursor.live_inbound):
-            known_lines.append(lines[-1])
-    if not lines:
+            known_lines.append(entry)
+    if not fresh_lines and not known_lines:
         return 0, 0
     sent = failed = 0
     with notification_sender(time.monotonic()+50, store):
         for name, channel in config.notify.channels.items():
             if not channel.enabled or not allowed(config.notify, channel, 'reply'):
                 continue
-            selected = lines if channel.type == 'telegram' and concise(config.notify.telegram_topics) else known_lines
+            selected = fresh_lines if channel.type == 'telegram' and concise(config.notify.telegram_topics) else known_lines
             if not selected:
                 continue
             title = f'BOSS 待回复 · {len(selected)} 条'

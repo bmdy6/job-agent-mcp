@@ -253,7 +253,8 @@ class DailyQueue:
             return False
         if row['status']=='skipped' and row['reason_code']=='agency_identity_unverified':
             from job_agent.platforms.boss.identity import agency_quarantined
-            if agency_quarantined(self.identity(job),row['error_detail']):
+            detail = row['error_detail'] if 'error_detail' in row.keys() else ''
+            if agency_quarantined(self.identity(job), detail):
                 return False
         if row['status'] in {'unverified'}:
             return False

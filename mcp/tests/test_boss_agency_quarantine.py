@@ -132,3 +132,16 @@ class AgencyQuarantineTest(unittest.TestCase):
         self.assertEqual(result['delivery']['boss']['sent'],1)
         self.assertEqual(result['delivery']['boss']['reasons']['agency_identity_unverified'],1)
         self.assertEqual(len(self.db.attempt_times('boss')),2)
+
+    def test_confirm_batch_daily_handles_agency_quarantined_row_without_index_error(self):
+        high = self.job('agency-rebind', legacy_score=99)
+        job = self.quarantine(high)
+        settings = self.cfg.engine.model_dump()
+        token = self.db.create_batch([job], {'boss': '您好'}, '', settings)
+        with self.assertRaises(ValueError):
+            self.db.confirm_batch(token, config=settings, daily=True)
+        # Once the company identity changes, confirm_batch rebinds cleanly without IndexError.
+        self.db.connection.execute("UPDATE jobs SET company='changed company' WHERE id=?", (high,))
+        token2 = self.db.create_batch([job], {'boss': '您好'}, '', settings)
+        self.db.confirm_batch(token2, config=settings, daily=True)
+        self.assertEqual(self.db.get_batch(token2)['status'], 'confirmed')
