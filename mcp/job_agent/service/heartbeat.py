@@ -140,6 +140,13 @@ def run_once(config, home, *, send, now=None):
         state = store.latest_run('heartbeat') or {}
         from job_agent.service.deliver import drain_notifications
         drain_notifications(store, config)
+        if config.notify.evening_report.enabled:
+            try:
+                from job_agent.service.evening_report import send_evening_report
+                send_evening_report(store, config, now=now, scheduled=True)
+            except Exception:
+                import logging
+                logging.getLogger(__name__).warning('evening_report failed during heartbeat')
     current = problems(config, home, now)
     alerted, recovered = [], []
     for key, message in current.items():
