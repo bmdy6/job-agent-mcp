@@ -157,6 +157,13 @@ class STierDigestSettings(ConfigModel):
     min_tier_score: float = Field(default=50.0, allow_inf_nan=False)
 
 
+class EveningReportSettings(ConfigModel):
+    enabled: bool = False
+    hour: int = Field(default=21, ge=0, le=23, strict=True)
+    minute: int = Field(default=0, ge=0, le=59, strict=True)
+    max_items: int = Field(default=40, ge=5, le=100, strict=True)
+
+
 class NotifySettings(ConfigModel):
     enabled: bool = False
     interval_minutes: int = Field(default=5, ge=1, le=1440, strict=True)
@@ -169,6 +176,7 @@ class NotifySettings(ConfigModel):
         default_factory=lambda: ['reply','reply_reminder','delivery_summary','user_action','alert','ops','daily_other','s_tier_digest'])
     delivery_summary: bool = True
     s_tier_digest: STierDigestSettings = Field(default_factory=STierDigestSettings)
+    evening_report: EveningReportSettings = Field(default_factory=EveningReportSettings)
     ai: DraftSettings = Field(default_factory=DraftSettings)
     channels: dict[str, Annotated[TelegramSettings | WebhookSettings, Field(discriminator='type')]] = Field(default_factory=dict)
 

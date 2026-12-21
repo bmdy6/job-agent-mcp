@@ -29,6 +29,12 @@ class DailyQueue:
             WHERE job_id=? AND status='pending' AND reason_code='freshness_unknown'""",
             (job_id,)).fetchone()[0] == 1
 
+    def not_started_retry_exhausted(self, job_id):
+        """Stop repeating jobs that consistently cannot start (e.g. questionnaire popups)."""
+        return self.connection.execute("""SELECT COUNT(*)>=3 FROM deliveries
+            WHERE job_id=? AND status='skipped' AND reason_code='not_started'""",
+            (job_id,)).fetchone()[0] == 1
+
     def attempt_times(self, platform):
         return [r[0] for r in self.connection.execute("""SELECT a.attempted_at FROM delivery_attempts a
             JOIN jobs j ON j.id=a.job_id WHERE j.platform=?""",(platform,))]
@@ -169,6 +175,9 @@ class DailyQueue:
             if status=='pending' and j['reason_code']=='freshness_unknown' and self.freshness_retry_exhausted(j['id']):
                 exclude(p,'freshness_retry_exhausted')
                 continue
+            if status=='skipped' and j['reason_code']=='not_started' and self.not_started_retry_exhausted(j['id']):
+                exclude(p,'not_started_retry_exhausted')
+                continue
             job=Job(p,j['platform_job_id'],j['url'])
             # Company scope does not require HR enrichment. The legacy role/HR
             # policy still defers unknown recruiter identities to the final check.
@@ -250,6 +259,8 @@ class DailyQueue:
         if row['status']=='pending' and row['reason_code']=='freshness_unknown' and self.freshness_retry_exhausted(self.identity(job)['id']):
             return False
         if row['status']=='failed' and row['reason_code']=='precheck_error' and self.precheck_retry_exhausted(self.identity(job)['id']):
+            return False
+        if row['status']=='skipped' and row['reason_code']=='not_started' and self.not_started_retry_exhausted(self.identity(job)['id']):
             return False
         if row['status']=='skipped' and row['reason_code']=='agency_identity_unverified':
             from job_agent.platforms.boss.identity import agency_quarantined

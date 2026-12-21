@@ -79,6 +79,9 @@ def main(argv=None):
     daily.add_argument('--max-per-platform', type=int, help='Acceptance-only cap, 1..3 jobs per platform')
     digest = sub.add_parser('digest', help='Preview the Telegram shortlist for manual applications')
     digest.add_subparsers(dest='digest_action', required=True).add_parser('preview', help='Read-only; no notification is sent')
+    evening = sub.add_parser('evening-report', help='Preview or push the daily evening Telegram job summary')
+    evening.add_argument('--send', action='store_true', help='Send to configured enabled channels')
+    evening.add_argument('--force', action='store_true', help='Allow re-sending even if already sent today')
     audit = sub.add_parser('verify-receipt', help='Read the original site for one uncertain application; never submits or rewrites history')
     audit.add_argument('--job-id', type=int, required=True, help='Owned database row ID of the uncertain attempt')
     reconcile = sub.add_parser('reconcile', help='Read-only original-site reconciliation; writes a review artifact only')
@@ -135,6 +138,27 @@ def main(argv=None):
     from job_agent.tailor_graph.cli import add_parser as add_tailor_parser
     add_tailor_parser(sub)
     args = parser.parse_args(argv)
+    if args.command == 'evening-report':
+        from job_agent.config import job_agent_home
+        from job_agent.service.evening_report import collect_daily_snapshot, render_evening_report, send_evening_report
+        from job_agent.store import Store
+        from job_agent.store.readonly import snapshot as ro_snapshot
+        try:
+            config = load_config()
+            if args.send:
+                with Store(job_agent_home() / 'jobs.sqlite3') as store:
+                    res = send_evening_report(store, config, force=args.force, scheduled=False)
+                print(json.dumps({k: v for k, v in res.items() if k != 'body'}, ensure_ascii=False))
+                return 0 if res.get('failed', 0) == 0 else 1
+            with ro_snapshot() as store:
+                snap = collect_daily_snapshot(store, config)
+            title, body = render_evening_report(snap, config)
+            print(title + '\n\n' + body)
+            return 0
+        except Exception:
+            import sys
+            print('无法生成晚间汇总，请检查本地配置和数据库。', file=sys.stderr)
+            return 1
     if args.command == 'digest':
         from job_agent.service.s_tier_digest import render_digest, select_digest_candidates
         from job_agent.store.readonly import snapshot
