@@ -72,6 +72,7 @@ def queue_summary(store, result, config, title, text, *, topic=None):
 
 def send_summary(store, result, config, title, text, *, topic=None):
     import time
+    from job_agent.notification_topics import allowed
     from job_agent.store.notifications import notification_sender
     with notification_sender(time.monotonic()+50, store):
         queued = queue_summary(store, result, config, title, text, topic=topic)
@@ -81,8 +82,12 @@ def send_summary(store, result, config, title, text, *, topic=None):
         for name in previous:
             pending_config.notify.channels[name].enabled = False
         sent = send(pending_config, title, text) if not queued or len(previous)<len(queued) else []
+        resolved_topic = 'delivery_summary' if topic == 'delivery' else classify('daily', title, text)
         for channel,ident in queued.items():
-            store.notification_result(ident,channel.split(':',2)[1] in sent)
+            name = channel.split(':',2)[1]
+            ch_cfg = config.notify.channels.get(name)
+            suppressed = ch_cfg is not None and not allowed(config.notify, ch_cfg, resolved_topic)
+            store.notification_result(ident, name in sent, 'telegram_topic_suppressed' if suppressed and name in sent else '')
         return previous + sent
 
 

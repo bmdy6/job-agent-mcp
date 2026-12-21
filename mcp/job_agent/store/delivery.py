@@ -289,7 +289,7 @@ class SQLiteDeliveryStore(DailyQueue, Store):
                 raise ValueError('exclude_ids must leave at least one previewed job')
             for job in batch_jobs:
                 job_id = job_ids[job.platform,job.job_id]
-                row = self.connection.execute('SELECT status,batch_id,attempted_at,reason_code FROM delivery_queue WHERE job_id=?', (job_id,)).fetchone()
+                row = self.connection.execute('SELECT status,batch_id,attempted_at,reason_code,error_detail FROM delivery_queue WHERE job_id=?', (job_id,)).fetchone()
                 from job_agent.runtime_policy import describe
                 if row and not describe(row['reason_code']).known:
                     raise ValueError('Unknown delivery reason requires diagnosis')

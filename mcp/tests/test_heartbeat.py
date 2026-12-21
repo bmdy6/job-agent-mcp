@@ -113,3 +113,32 @@ class ResumeHeartbeatTest(HeartbeatTest):
         self.assertNotIn('daily_stale',heartbeat.problems(self.config,self.home,datetime(2026,11,27,22).timestamp()))
         report['status']='completed';write_state_file(path, json.dumps(report))
         self.assertNotIn('daily_stale',heartbeat.problems(self.config,self.home,now))
+
+    def test_disabled_monitor_platforms_do_not_alert(self):
+        now = datetime(2026, 12, 21, 10, 0).timestamp()
+        self.config.daily.enabled = False
+        self.config.engine.monitor.platforms = ['boss', 'zhilian', '51job', 'nowcoder']
+        write_state_file(self.home / 'monitor-runtime.json', json.dumps({
+            'state': 'running',
+            'last_success_at': now - 30,
+            'result': {'failed': 0},
+            'platforms': {
+                'boss': {'count': 0, 'last_success_at': now - 30, 'stage': 'complete', 'reason_code': 'ok'},
+                'liepin': {'count': 261, 'last_success_at': now - 86400 * 10, 'stage': 'session_preflight', 'reason_code': 'login_required'},
+                'maimai': {'count': 640, 'last_success_at': now - 86400 * 10, 'stage': 'session_preflight', 'reason_code': 'page_timeout'},
+            },
+        }))
+        self.assertEqual(heartbeat.problems(self.config, self.home, now), {})
+        # An enabled failing platform still raises a heartbeat alert.
+        write_state_file(self.home / 'monitor-runtime.json', json.dumps({
+            'state': 'running',
+            'last_success_at': now - 30,
+            'result': {'failed': 1},
+            'platforms': {
+                'boss': {'count': 5, 'last_success_at': now - 86400, 'stage': 'fetch', 'reason_code': 'page_timeout'},
+                'liepin': {'count': 261, 'last_success_at': now - 86400 * 10, 'stage': 'session_preflight', 'reason_code': 'login_required'},
+            },
+        }))
+        found = heartbeat.problems(self.config, self.home, now)
+        self.assertIn('monitor_boss', found)
+        self.assertNotIn('monitor_liepin', found)

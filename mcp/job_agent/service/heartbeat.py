@@ -93,12 +93,16 @@ def problems(config, home, now=None):
             found['monitor_state'] = detail('监听', runtime.get('current_step','poll'),
                 runtime.get('reason_code') or runtime.get('state'), last)
         elif opened is not None and now-max(baseline, opened) > limit:
-            failure=max(runtime.get('platforms',{}).values(),key=lambda r:r.get('last_failure_at',0),default={})
+            active_rows = [row for platform, row in runtime.get('platforms', {}).items()
+                           if platform not in PLATFORMS or monitor.enabled(platform)]
+            failure = max(active_rows, key=lambda r: r.get('last_failure_at', 0), default={})
             if failure.get('reason_code') in (None, 'ok'):
                 # No platform failed: the loop itself went quiet. Never report "ok" as a cause.
                 failure = {'stage': 'poll', 'reason_code': 'no_successful_poll'}
             found['monitor_stale'] = detail('监听', failure.get('stage','poll'), failure['reason_code'], last, tz)
         for platform, row in runtime.get('platforms',{}).items():
+            if platform in PLATFORMS and not monitor.enabled(platform):
+                continue
             since = awake(monitor.for_platform(platform).allowed_hours) if platform in PLATFORMS else opened
             if since is None:
                 continue
