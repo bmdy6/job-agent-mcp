@@ -116,13 +116,14 @@ def should_notify_delivery(report, previous):
 
 
 def _notify_digest(config, *, store=None):
-    if not config.notify.s_tier_digest.enabled:
+    if not (config.notify.s_tier_digest.enabled or config.tiering.manual_application.enabled):
         return
     from contextlib import nullcontext
-    from job_agent.service.s_tier_digest import run_scheduled_digest
+    from job_agent.service.s_tier_digest import run_manual_digest, run_scheduled_digest
     from job_agent.store import Store
     try:
         with (nullcontext(store) if store is not None else Store()) as db:
+            run_manual_digest(db, config)
             run_scheduled_digest(db, config)
     except Exception as error:
         report_error(error, stage='s_tier_digest', config=config, alert=False)
@@ -380,11 +381,16 @@ def _daily_once(*, result, previous, config=None, max_per_platform=None, collect
                     tailor_seen = set()
                     for stage in (('parallel',) if parallel else ('old','new')):
                         tailor_jobs = []
-                        tier_options = ({'tiering': config.tiering, 'tailor_candidates': tailor_jobs}
-                                        if config.tiering.enabled else {})
+                        manual_jobs = []
+                        tier_options = ({'tiering': config.tiering, 'tailor_candidates': tailor_jobs,
+                                         'manual_candidates': manual_jobs}
+                                        if config.tiering.enabled or config.tiering.manual_application.enabled else {})
                         selected=store.daily_candidates(config.engine,cutoff=cutoff,max_per_platform=max_per_platform,blocked=blocked,
                             planning_exclusions=result['planning_exclusions'] if stage!='new' else None,
                             candidate_counts=result['candidate_counts'] if stage!='new' else None, **tier_options)
+                        if manual_jobs:
+                            from job_agent.store.manual import assign
+                            assign(store, manual_jobs)
                         if tailor_jobs:
                             from job_agent.service.tailor import route_jobs
                             fresh = [j for j in tailor_jobs if j['id'] not in tailor_seen]

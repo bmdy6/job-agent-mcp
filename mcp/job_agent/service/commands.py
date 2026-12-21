@@ -78,7 +78,7 @@ def today(store, config, at, current_mode):
         if enabled:
             from job_agent.engine.resume_contract import resume_block_reason
             blocked = [p for p, cfg in config.engine.platforms.items() if resume_block_reason(p, cfg)]
-            selected = store.daily_candidates(config.engine, cutoff=cutoff, clock=at, blocked=blocked)
+            selected = store.daily_candidates(config.engine, cutoff=cutoff, clock=at, blocked=blocked, tiering=config.tiering)
     ids = [j['id'] for j in selected]
     # Only short company/title labels cross Telegram. Never include message/JD
     # fields; remove links and known HR names even if copied into a job label.

@@ -21,7 +21,15 @@ class SalarySweetSpot(StrictModel):
         return self
 
 
+class ManualApplicationSettings(StrictModel):
+    enabled: bool = Field(default=False, strict=True)
+    cities: list[Annotated[str, Field(pattern=r'\S')]] = Field(
+        default_factory=lambda: ['苏州', '昆山', '太仓', '常熟', '张家港'], min_length=1)
+    min_tier_score: Weight = 90.0
+
+
 class TieringSettings(StrictModel):
+    manual_application: ManualApplicationSettings = Field(default_factory=ManualApplicationSettings)
     enabled: bool = Field(default=False, strict=True)
     s_tier_min_score: Weight = 80.0
     city_bonuses: dict[str, Weight] = Field(default_factory=dict)

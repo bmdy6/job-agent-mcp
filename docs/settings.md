@@ -281,3 +281,21 @@ live availability and authorization still apply. Missing match scores are
 null, with zero contribution to tier totals. Legacy zero has no independent
 proof of scoring and is treated as missing. The daily worker consumes saved
 scores only. Keep the report private.
+
+## 高分岗位由本人投递
+
+`tiering.manual_application` 默认关闭。以下命令先预览，检查后加 `--confirm --reason '启用本人投递'` 才写入。
+
+```sh
+job-agent settings show tiering.manual_application
+job-agent settings set tiering.manual_application.enabled true \
+  tiering.manual_application.cities '["苏州","昆山","太仓","常熟","张家港"]' \
+  tiering.manual_application.min_tier_score 90
+```
+
+`cities` 默认如上，至少填一个非空城市名。按岗位城市根匹配，支持「昆山市」「苏州·昆山」等明确地点。「上海·苏州路」不属于苏州，多城市和冲突地点仍受筛选约束。
+`min_tier_score` 默认 90，含等号，范围 0–1000。与精选清单共用评分逻辑，优先使用本地原生评分，缺失时沿用历史分。只有 `tiering.enabled` 为真时才计入城市等加分。城市加分取匹配项中的最高值。人工分流无需满足 S 级薪资区间。
+
+采集过滤用 `collect.filters.fit`，存量岗位投递过滤用 `engine.fit`。两个位置都要核对 `allowed_cities`、`require_weekends` 和 `max_floor_k`。关闭双休硬筛会允许明确单休和双休未知的岗位，双休加分仍按已有规则计算。`collect.cities` 只填各平台支持的搜索入口。默认编码支持苏州、上海、无锡，未提供四个县级市的独立搜索编码。苏州结果中能否覆盖所有县级市取决于原站。
+
+daily 在原有筛选、历史保护、冷静期和活跃度检查后，先分出本人投递，再处理 S 级定制和自动队列额度。开启此分流后，分层排序也会在各新旧岗位组内优先排入 `engine.city_priority` 中的城市，再按分数排序。命中记录保存在现有 `source_history`，以本地岗位编号去重。降分、换城市、停止提醒或关闭开关都不会解除已有人工归属。关闭开关后停止新增分流及推送。回滚至不识别此标记的版本前，先暂停自动投递和跟进，保留数据库并核对所有人工岗位。旧版配置还需移除新字段。详见[通知及处理方式](notifications.md#本人投递卡片)。

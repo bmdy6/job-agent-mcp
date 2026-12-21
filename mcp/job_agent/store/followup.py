@@ -28,6 +28,9 @@ def schedule(store, row, options, first_at):
 
 
 def eligible(store, job_id, options, engine, at, *, batch_token=None):
+    from job_agent.store.manual import owned
+    if owned(store, job_id):
+        return None
     row = store.get_job(job_id)
     if not row or row['deleted_at'] or not row['url']:
         return None
