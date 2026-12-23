@@ -1,8 +1,8 @@
 # job-agent
 
-Anti-ban macOS job-search MCP with redacted dashboard, fail-closed receipts, and 40 tools for Codex and Claude Code.
+Anti-ban macOS job-search MCP with zero-LLM deterministic delivery, modular 1-page resume tailoring, redacted dashboard, and 40 tools for Codex and Claude Code.
 
-[简体中文](README.zh-CN.md) · [Quickstart](docs/en/quickstart.md) · [86-line Config](config.example.yaml) · [Tool reference](docs/en/usage.md)
+[简体中文](README.zh-CN.md) · [Quickstart](docs/en/quickstart.md) · [Config example](config.example.yaml) · [Modular resume template](truth-blocks.example.yaml) · [Tool reference](docs/en/usage.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/dashboard-dark.png">
@@ -11,7 +11,7 @@ Anti-ban macOS job-search MCP with redacted dashboard, fail-closed receipts, and
 
 Offline redacted dashboard rendered by `job-agent dashboard --redact` from synthetic demo data; no live applications or model calls. [Source and reproduction](docs/images/SOURCES.md).
 
-## Quick start
+## Quick start (5 minutes to local ready)
 
 Built for **macOS + [Ego Lite](https://lite.ego.app/) + Codex / Claude Code** with Python 3.10+, Git and uv. These commands run local setup and diagnostics only.
 
@@ -23,15 +23,20 @@ export JOB_AGENT_HOME="$(mktemp -d)"
 uv run --project mcp --frozen job-agent init && uv run --project mcp --frozen job-agent doctor --pretty
 ```
 
-Register one entry from `$JOB_AGENT_HOME/mcp-clients.json` with Codex or Claude Code and sign in on [Ego Lite](https://lite.ego.app/); see [Quickstart](docs/en/quickstart.md). Keep private paths out of Git.
-
 Try the offline demo: `uv run --project mcp --frozen python examples/offline-demo.py`. These commands use synthetic data. They do not start a browser, call a paid API, or send notifications.
 
-## Core design: anti-ban & low-maintenance
+**Turn it into your own daily setup in 4 steps:**
+1. **Pick a persistent data folder** (e.g. `export JOB_AGENT_HOME="$HOME/.job-agent"`), run `job-agent init`, and copy starter settings from [examples/mac-starter.yaml](examples/mac-starter.yaml) or [config.example.yaml](config.example.yaml) (never commit `$JOB_AGENT_HOME` to Git).
+2. **Add your resume & modular blocks**: save your Markdown resume and optionally copy [truth-blocks.example.yaml](truth-blocks.example.yaml) to `$JOB_AGENT_HOME/truth-blocks.yaml` to build 1-page general/tailored PDFs with `job-agent tailor build --preset general --out-dir "$JOB_AGENT_HOME/out"`.
+3. **Register MCP in Codex or Claude Code**: copy one entry from `$JOB_AGENT_HOME/mcp-clients.json` (see [direct registration](docs/en/usage.md#register-with-codex--claude-code) and [Quickstart](docs/en/quickstart.md)).
+4. **Enable one platform at a time**: sign in on [Ego Lite](https://lite.ego.app/), run `job-agent doctor --live-probe --platform boss`, then turn on collection, delivery, or reply monitoring only after verification.
 
-- **Zero-LLM collection and delivery.** Scraping, rule filtering, human-paced delivery and receipt checks run in deterministic Python—never letting an LLM blindly click live pages; models are optional for JD scoring or reply drafts.
-- **Human pacing, fail-closed receipts and circuit breakers.** Per-platform delays and rest windows (conservative pacing on 51job); uncertain outcomes stay `unverified` without auto-resend; repeated failures trip a per-platform circuit breaker without blocking other platforms.
-- **Low-maintenance unattended operation.** Three-layer config builds city codes into defaults so [config.example.yaml](config.example.yaml) stays 86 lines; supports `weekend_daily_limit: 0`, 30-minute `login_paused` auto-probes, and burst-merged Telegram intent cards.
+## Core design: anti-ban, modular & low-maintenance
+
+- **Zero-LLM collection, filtering and delivery.** Scraping, rule filtering (shared city allowlist, title/salary/company gates), human-paced delivery and original-site receipt checks run in deterministic Python—never letting an LLM blindly click live pages; models are optional for JD scoring, reply drafts, or S-tier tailoring.
+- **Human pacing, fail-closed receipts and circuit breakers.** Per-platform golden-hour windows, rate limits and rest cycles (conservative pacing on 51job); uncertain outcomes stay `unverified` without auto-resend; risk/redirect pauses use half-open exponential backoff (`2h → 4h → 8h → 24h`) without blocking other platforms.
+- **Modular 1-page resume blocks & human review gate.** Manage verified experiences, skills and city availability rules in one YAML truth source ([truth-blocks.example.yaml](truth-blocks.example.yaml)); opt-in vertical skills (e.g. voice engineering) stay isolated from generic resumes and activate only when matched by a target JD. Exports A4 PDF with `pypdf` 1-page enforcement, `pdftoppm` PNG preview and SHA-256 tamper verification.
+- **Low-maintenance unattended operation.** Three-layer config with built-in city codes ([config.example.yaml](config.example.yaml)), `weekend_daily_limit: 0`, 21:00 daily Telegram evening report, burst-merged HR intent cards with direct chat links, and atomic runtime deployment/rollback.
 
 ## Why MCP? 40 built-in tools at a glance
 
@@ -68,7 +73,9 @@ flowchart LR
     D --> E[Deterministic Python worker + paced Ego Lite]
     E --> F[Fail-closed original-site receipt check]
     F --> C
-    C --> G[Telegram intent cards / Redacted dashboard]
+    T[truth-blocks.yaml] --> M[Modular 1-page PDF + PNG preview]
+    M --> D
+    C --> G[Telegram intent cards / 21:00 report / Redacted dashboard]
 ```
 
 Export a public redacted snapshot with `job-agent dashboard --redact --out demo.html` to hide companies, titles, messages and links. See [Architecture](docs/en/architecture.md) and [中文架构说明](docs/architecture.md).
@@ -78,18 +85,18 @@ Export a public redacted snapshot with `job-agent dashboard --redact --out demo.
 | Need | Start here |
 | --- | --- |
 | Install, Ego Lite & MCP registration | [Quickstart](docs/en/quickstart.md), [direct registration](docs/en/usage.md#register-with-codex--claude-code), [minimal starter](examples/mac-starter.yaml) |
-| Config, 40 tools & skills | [86-line config](config.example.yaml), [Tool reference](docs/en/usage.md), [skills](skills/README.md) |
-| Architecture, daily runs & monitor | [Architecture](docs/en/architecture.md), [Daily behavior](docs/en/daily.md), [monitoring](docs/en/monitor.md) |
+| Config, 40 tools & skills | [Config example](config.example.yaml), [Modular resume blocks](truth-blocks.example.yaml), [Tool reference](docs/en/usage.md), [skills](skills/README.md) |
+| Architecture, tailoring & monitor | [Architecture](docs/en/architecture.md), [Tiering & tailoring](docs/tailor.md), [Daily behavior](docs/en/daily.md), [monitoring](docs/en/monitor.md) |
 | Deploy, rollback & privacy recovery | [Deployment](docs/en/deploy.md), [settings](docs/en/settings.md), [Privacy & three-ledger recovery](docs/privacy.md) |
 
 ## FAQ
 
 **Why macOS + Ego Lite only?** This project optimizes for anti-ban reliability and low maintenance on one verified stack rather than chasing broad compatibility layers. Live browser flows and `launchd` require macOS + Ego Lite; Linux is CI-verified for local MCP queries and the [offline demo](docs/en/offline.md); native Windows is unsupported (POSIX locks required).
 
-**Does collection or delivery consume LLM tokens?** No. Core collection, rule filtering, paced delivery, receipt checks and rule-based reply classification use zero LLM calls; model APIs are optional for JD scoring or draft replies.
+**Does collection or delivery consume LLM tokens?** No. Core collection, rule filtering, paced delivery, receipt checks and rule-based reply classification use zero LLM calls; model APIs are optional for JD scoring, S-tier tailoring, or draft replies.
 
-**What notification channels are built in?** Built-in Telegram (intent badges, salary/weekend extraction, burst merge) and webhooks (including WeCom). Personal WeChat requires an external gateway.
+**What notification channels are built in?** Built-in Telegram (intent badges, salary/weekend extraction, burst merge, direct chat links, 21:00 daily evening report) and webhooks (including WeCom). Personal WeChat requires an external gateway.
 
 ## Contributing, Security & License
 
-See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and the [MIT License](LICENSE). Run tests on isolated data ([test guide](docs/en/usage.md#tests)) and never commit resumes, secrets, private chats or databases.
+See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and the [MIT License](LICENSE). Run the offline test and property-based test suite on isolated data ([test guide](docs/en/usage.md#tests)) and never commit resumes, secrets, private chats or databases.

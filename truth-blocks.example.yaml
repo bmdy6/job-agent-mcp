@@ -1,0 +1,121 @@
+# Example modular resume truth blocks (synthetic data only).
+# Copy to $JOB_AGENT_HOME/truth-blocks.yaml, replace with your verified facts,
+# and set tailor.truth_sources.truth_blocks_path in config.yaml.
+version: 3
+updated: "2026-12-23"
+
+profile:
+  name: "示例候选人"
+  phone: ""
+  email: ""
+  homepage: "example.dev"
+  github: "github.com/example"
+  education:
+    school: "示例大学"
+    major: "计算机科学与技术 · 本科"
+    period: "2022.09 - 2026.06"
+    details: "<b>CET-4</b> · <b>GPA 3.5</b>"
+
+# Optional city-specific availability badges; no city names are hardcoded in Python.
+city_availability_rules:
+  - cities: ["苏州", "工业园区", "无锡"]
+    meta_line1: "本地可立即到岗，可随时线下面试"
+  - cities: ["上海"]
+    meta_line1: "可快速到岗，支持线下面试"
+
+presets:
+  general:
+    role: "求职意向：AI 应用开发工程师"
+    meta_line1: "约 1 年 AI 应用开发经验 · 可立即到岗，可线下面试"
+    projects:
+      - id: sample-project
+        mode: auto
+        blocks: [proj-tracing, proj-dialogue]
+    work:
+      - id: sample-company
+        blocks: [work-rag, work-agent]
+    open_source: []
+    skills: [skill-agent, skill-rag, skill-backend]
+    max_skills: 3
+
+  voice:
+    role: "求职意向：AI 软件开发工程师（实时语音 / Agent）"
+    meta_line1: "实时语音交互与 Agent 应用开发 · 可立即到岗"
+    projects:
+      - id: sample-project
+        mode: voice
+        blocks: [proj-voice, proj-tracing, proj-dialogue]
+    work:
+      - id: sample-company
+        blocks: [work-agent, work-rag]
+    open_source: []
+    skills: [skill-voice, skill-agent, skill-backend]
+    max_skills: 3
+
+projects:
+  sample-project:
+    name: "实时交互 AI 助手"
+    sub_general: "项目合作 · 实时交互与多轮问答"
+    sub_voice: "项目合作 · 流式语音交互"
+    pill_general: "2026.10 - 至今 · 在做"
+    pill_voice: "2026.10 - 至今 · 在做"
+    blocks:
+      proj-voice:
+        label: "流式语音与打断"
+        tags: [语音, asr, tts, 实时语音]
+        opt_in_only: true
+        html: "对接<b>流式 ASR / TTS</b>，实现首段就绪分段播报与插话打断清理。"
+      proj-tracing:
+        label: "全链路追踪与排障"
+        tags: [通用, 评测, 可观测, 追踪]
+        html: "搭建单轮问答<b>浏览器到服务端全链路追踪</b>，按阶段定位耗时与异常并复测闭环。"
+      proj-dialogue:
+        label: "多轮上下文与降级"
+        tags: [通用, agent, rag, 稳定性]
+        html: "修复追问丢上下文问题，详情失败时<b>保留已展示首答</b>并补充固定回归用例。"
+
+work:
+  sample-company:
+    company: "示例科技有限公司"
+    role: "AI 应用开发工程师"
+    period: "2026.07 - 2026.11"
+    blocks:
+      work-rag:
+        name: "内部知识库与 MCP 服务"
+        sub: "主导开发 · 检索底座"
+        pill: "多库融合 · 原文行号溯源"
+        tags: [通用, rag, mcp, 检索, 后端]
+        html: "实现结构化分块与 <b>BM25 + 向量 RRF 融合检索</b>、权限过滤与原文行号定位，提供 CLI / API / MCP 入口。"
+      work-agent:
+        name: "多渠道对话助手与路由"
+        sub: "长期记忆 · 轻量路由"
+        pill: "响应显著提速"
+        tags: [通用, agent, 记忆, 路由, 对话]
+        html: "构建<b>两层长期记忆</b>（结构化画像 + 摘要），引入轻量前置路由与主备模型回退，降低延迟与成本。"
+
+open_source:
+  sample-oss:
+    name: "sample-mcp"
+    sub: "开源 MCP 工具示例"
+    pill: "完整测试 · 离线可复现"
+    tags: [mcp, 自动化, 工程化]
+    html: "采用确定性状态机与严格回执校验，提供本地离线演示与属性测试。"
+
+skills:
+  skill-agent:
+    label: "大模型与 Agent"
+    tags: [通用, agent, langgraph, mcp]
+    html: "熟练使用主流模型 API、Function Calling、结构化输出、<b>LangGraph、MCP 协议</b>与上下文工程。"
+  skill-rag:
+    label: "RAG 与评测"
+    tags: [通用, rag, 检索, 评测, 可观测]
+    html: "熟练掌握结构化分块、<b>BM25 + 向量混合检索</b>、全链路追踪与固定评测集回归。"
+  skill-backend:
+    label: "后端与工程"
+    tags: [通用, 后端, 工程化]
+    html: "熟练使用 <b>Python（asyncio、FastAPI）、PostgreSQL、Redis、Docker</b>，熟悉限流、重试与降级。"
+  skill-voice:
+    label: "语音工程"
+    tags: [语音, asr, tts, 实时语音]
+    opt_in_only: true
+    html: "具备<b>流式 ASR / TTS 对接</b>、停顿检测、分段播报与用户插话打断管理经验。"

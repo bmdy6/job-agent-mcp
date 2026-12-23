@@ -455,5 +455,15 @@ class ModularTailorIntegrationTests(unittest.TestCase):
         self.assertTrue(Path(payload['preview_png']).exists())
 
 
+    def test_public_truth_blocks_example_validates_and_composes(self):
+        example = Path(__file__).resolve().parents[2] / 'truth-blocks.example.yaml'
+        doc = TruthBlocksDocument.model_validate(yaml.safe_load(example.read_text(encoding='utf-8')))
+        composed = compose_resume(doc, preset='general', city='苏州')
+        self.assertIn('本地可立即到岗', composed.html)
+        self.assertNotIn('语音工程', composed.html)
+        composed_voice = compose_resume(doc, preset='general', jd='负责流式 ASR 语音交互')
+        self.assertIn('语音工程', composed_voice.html)
+
+
 if __name__ == '__main__':
     unittest.main()
