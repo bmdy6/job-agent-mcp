@@ -119,9 +119,12 @@ tailor:
   truth_sources:
     master_resume_path: "" # required explicit UTF-8 Markdown/text file
     resume_template_html: "" # optional original HTML; supports $JOB_AGENT_HOME, preserves layout
+    truth_blocks_path: "" # optional modular truth-blocks YAML for 1-page component assembly
     knowledge_profile_paths: [] # explicit Markdown/text/YAML documents only
     greeting_facts_path: "" # optional YAML facts or Markdown/text
   max_revisions: 2 # initial attempt plus at most two critic-driven rewrites
   require_human_approval: true # false still cannot bypass the S-job approval gate
   trigger_on_resume_request: true
+  single_page_required: false # when true, pypdf verifies exported target.pdf has exactly 1 page
+  export_preview_png: false # when true, render target-preview.png alongside target.pdf via pdftoppm
   output_dir: $JOB_AGENT_HOME/tailored

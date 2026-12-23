@@ -35,6 +35,7 @@ class TieringSettings(StrictModel):
 class TruthSources(StrictModel):
     master_resume_path: str = ''
     resume_template_html: str = ''
+    truth_blocks_path: str = ''
     knowledge_profile_paths: list[str] = Field(default_factory=list)
     greeting_facts_path: str = ''
 
@@ -45,4 +46,6 @@ class TailorSettings(StrictModel):
     max_revisions: int = Field(default=2, ge=0, le=10, strict=True)
     require_human_approval: bool = Field(default=True, strict=True)
     trigger_on_resume_request: bool = Field(default=True, strict=True)
+    single_page_required: bool = Field(default=False, strict=True)
+    export_preview_png: bool = Field(default=False, strict=True)
     output_dir: str = '$JOB_AGENT_HOME/tailored'

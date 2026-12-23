@@ -14,6 +14,14 @@ def add_parser(sub):
     mode.add_argument('--confirm', metavar='TOKEN')
     delivery.add_argument('--database', help='Explicit isolated database required for dry-run')
     delivery.add_argument('--notify', action='store_true', help='Live confirmation only')
+    build = actions.add_parser('build', help='Assemble one-page resume HTML/PDF/PNG from modular truth blocks')
+    build.add_argument('--preset', default='general')
+    build.add_argument('--out-dir', required=True)
+    build.add_argument('--name', default='resume')
+    build.add_argument('--city', default='')
+    build.add_argument('--jd-file', default='')
+    build.add_argument('--no-preview', action='store_true')
+    build.add_argument('--allow-multipage', action='store_true')
     for name in ('approve', 'reject'):
         action = actions.add_parser(name)
         action.add_argument('id')
@@ -41,6 +49,48 @@ def run(args):
                     if not store.get_batch(args.confirm)['greetings'].get('_tailor'):
                         raise ValueError('Tailor batch required')
                     print(confirm(store, config, args.confirm, notify=args.notify))
+            return 0
+        if args.tailor_action == 'build':
+            from pathlib import Path
+            from job_agent.domain.resume_blocks import compose_resume, extract_avatar_data_uri
+            from job_agent.service.settings import atomic_write
+            from job_agent.tailor_graph.artifacts import export_pdf_and_preview
+            from job_agent.tailor_graph.truth import load_truth_blocks, resume_template
+            sources = config.tailor.truth_sources
+            doc, _ = load_truth_blocks(sources, config.scoring.max_input_chars)
+            if doc is None:
+                raise ValueError('truth_blocks_not_configured')
+            template = resume_template(sources, config.scoring.max_input_chars)
+            jd_text = Path(args.jd_file).expanduser().read_text(encoding='utf-8') if args.jd_file else ''
+            composed = compose_resume(
+                doc,
+                preset=args.preset,
+                jd=jd_text,
+                city=args.city,
+                avatar_uri=extract_avatar_data_uri(template),
+            )
+            out_dir = Path(args.out_dir).expanduser().resolve()
+            out_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            md_path = out_dir / f'{args.name}.md'
+            html_path = out_dir / f'{args.name}.html'
+            atomic_write(md_path, composed.markdown.encode('utf-8'))
+            atomic_write(html_path, composed.html.encode('utf-8'))
+            pdf, pages, png = export_pdf_and_preview(
+                html_path,
+                export_preview=not args.no_preview,
+                single_page_required=not args.allow_multipage,
+            )
+            print(json.dumps({
+                'ok': True,
+                'preset': composed.preset,
+                'selected_skills': list(composed.selected_skills),
+                'selected_block_ids': list(composed.selected_block_ids),
+                'markdown': str(md_path),
+                'html': str(html_path),
+                'pdf': str(html_path.with_suffix('.pdf')) if pdf is not None else '',
+                'pdf_pages': pages,
+                'preview_png': str(out_dir / f'{args.name}-preview.png') if png is not None else '',
+            }, ensure_ascii=False))
             return 0
         if args.tailor_action == 'run':
             with snapshot() as store:

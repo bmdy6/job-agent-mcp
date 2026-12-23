@@ -1,6 +1,7 @@
 """Original resume templates with local permutations and grounded greeting prose."""
 import hashlib
 import html
+import io
 import logging
 import os
 import re
@@ -12,7 +13,9 @@ from job_agent.platforms.salutation import prefix
 from job_agent.platforms.greeting import utf16_length
 from job_agent.service.settings import atomic_write
 from job_agent.service.model_requests import ProviderRejected, ProviderUnknown
-from job_agent.tailor_graph.truth import private_text, redact, resolve_path, read_document, resume_template, HTMLBlocks
+from job_agent.tailor_graph.truth import (
+    private_text, redact, resolve_path, read_document, resume_template, load_truth_blocks, HTMLBlocks
+)
 
 
 RECRUITER_VOICE = ('注意到您在', '看到您在', '期待您能', '期待您加入', '期待您的加入', '欢迎您加入',
@@ -118,7 +121,7 @@ def render(selection, facts, job, config, *, client=None, feedback=None, previou
                      if not f.get('heading_level') and len(f['text']) <= 80
                      and not re.search(r'求职意向|技能|姓名|[：:、；;\n]', f['text'])
                      and not recruiter_voice(f['text'])), '')
-    body = '我想应聘贵公司的岗位。' + (f'我的相关经历是：{evidence}。' if evidence else '希望进一步了解岗位要求。') + '希望有机会进一步沟通。'
+    body = '我想应聘这个岗位。' + (f'我之前做过：{evidence}。' if evidence else '想进一步了解岗位方向。') + '方便的话可以聊聊。'
     if client:
         try:
             draft = client('draft_greeting', {'facts': selected['greeting_fact_ids'], 'job': job,
@@ -138,6 +141,27 @@ def render(selection, facts, job, config, *, client=None, feedback=None, previou
         errors.append('Greeting salutation invalid')
     if private_text(greeting):
         errors.append('Private data is not permitted in artifacts')
+    blocks_doc, _ = load_truth_blocks(sources, config.scoring.max_input_chars)
+    if blocks_doc is not None:
+        from job_agent.domain.resume_blocks import compose_resume, extract_avatar_data_uri
+        preset_name = 'general' if 'general' in blocks_doc.presets else next(iter(blocks_doc.presets))
+        composed = compose_resume(
+            blocks_doc,
+            preset=preset_name,
+            jd=job.get('jd') or '',
+            city=job.get('city') or '',
+            avatar_uri=extract_avatar_data_uri(template),
+        )
+        return {
+            'markdown': composed.markdown,
+            'html': composed.html,
+            'greeting': greeting,
+            'composed': {
+                'preset': composed.preset,
+                'selected_skills': list(composed.selected_skills),
+                'selected_block_ids': list(composed.selected_block_ids),
+            },
+        }, errors
     document = ('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>定向简历</title>'
                 '<style>@page { size: A4; margin: 14mm; }'
                 'body{max-width:182mm;margin:2rem auto;color:rgb(34,34,34);overflow-wrap:anywhere;'
@@ -188,7 +212,64 @@ def _export_pdf(html_path):
         return None
 
 
-def write_artifacts(root, ident, rendered):
+def count_pdf_pages(pdf_bytes: bytes) -> int:
+    if not isinstance(pdf_bytes, (bytes, bytearray)) or not pdf_bytes.startswith(b'%PDF-'):
+        raise ValueError('invalid_pdf')
+    from pypdf import PdfReader
+    try:
+        return len(PdfReader(io.BytesIO(pdf_bytes)).pages)
+    except Exception as exc:
+        raise ValueError('invalid_pdf') from exc
+
+
+def _render_preview_png(pdf_path: Path, png_path: Path) -> bytes | None:
+    if png_path.is_symlink():
+        raise ValueError('artifact_symlink')
+    pdftoppm = shutil.which(os.environ.get('JOB_AGENT_PDFTOPPM_BIN') or 'pdftoppm')
+    if not pdftoppm:
+        return None
+    try:
+        with tempfile.TemporaryDirectory(prefix='.png-', dir=pdf_path.parent) as tmp:
+            prefix_path = Path(tmp) / 'page'
+            subprocess.run(
+                [pdftoppm, '-png', '-r', '180', '-f', '1', '-l', '1', str(pdf_path), str(prefix_path)],
+                check=True, timeout=30, stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            rendered = sorted(Path(tmp).glob('page-*.png'))
+            if not rendered:
+                return None
+            content = rendered[0].read_bytes()
+            if not content.startswith(b'\x89PNG\r\n\x1a\n'):
+                raise ValueError('invalid_png')
+            atomic_write(png_path, content)
+            return content
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        logging.getLogger(__name__).warning('Preview PNG export failed (%s); PDF retained', type(exc).__name__)
+        return None
+
+
+def export_pdf_and_preview(html_path: Path, *, export_preview: bool = True, single_page_required: bool = False):
+    """Shared HTML -> PDF -> page-count -> PNG preview pipeline."""
+    pdf_bytes = _export_pdf(html_path)
+    if pdf_bytes is None:
+        return None, None, None
+    pages = None
+    try:
+        pages = count_pdf_pages(pdf_bytes)
+    except ValueError:
+        if single_page_required:
+            raise
+    if single_page_required and pages != 1:
+        raise ValueError(f'pdf_exceeds_single_page:{pages}')
+    png_bytes = None
+    if export_preview:
+        png_path = html_path.parent / (html_path.stem + '-preview.png')
+        png_bytes = _render_preview_png(html_path.with_suffix('.pdf'), png_path)
+    return pdf_bytes, pages, png_bytes
+
+
+def write_artifacts(root, ident, rendered, *, single_page_required: bool = False, export_preview_png: bool = True):
     folder = Path(root)/ident
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     if folder.is_symlink():
@@ -202,10 +283,17 @@ def write_artifacts(root, ident, rendered):
         atomic_write(path, content)
         paths[kind] = str(path)
         hashes[kind] = hashlib.sha256(content).hexdigest()
-    pdf = _export_pdf(folder/'target.html')
+    pdf, _pages, png = export_pdf_and_preview(
+        folder/'target.html',
+        export_preview=export_preview_png,
+        single_page_required=single_page_required,
+    )
     if pdf is not None:
         paths['pdf'] = str(folder/'target.pdf')
         hashes['pdf'] = hashlib.sha256(pdf).hexdigest()
+    if png is not None:
+        paths['preview_png'] = str(folder/'target-preview.png')
+        hashes['preview_png'] = hashlib.sha256(png).hexdigest()
     return paths, hashes
 
 
