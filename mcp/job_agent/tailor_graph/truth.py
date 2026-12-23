@@ -49,6 +49,21 @@ def resume_template(sources, max_chars):
     return ''
 
 
+def load_truth_blocks(sources, max_chars):
+    if not getattr(sources, 'truth_blocks_path', ''):
+        return None, ''
+    path = resolve_path(sources.truth_blocks_path)
+    if path.name.startswith('.') or path.suffix.lower() not in {'.yaml', '.yml'}:
+        raise ValueError('truth_blocks_requires_yaml')
+    raw = read_document(path, max_chars)
+    try:
+        loaded = yaml.safe_load(raw)
+    except yaml.YAMLError:
+        raise ValueError('truth_blocks_yaml_invalid') from None
+    from job_agent.domain.resume_blocks import TruthBlocksDocument
+    return TruthBlocksDocument.model_validate(loaded), hashlib.sha256(raw.encode()).hexdigest()
+
+
 class HTMLBlocks(HTMLParser):
     """Locate original element spans without ever serializing or normalizing HTML."""
     def __init__(self, source):
@@ -145,6 +160,9 @@ def load_truth(settings, max_chars):
     template = resume_template(sources, max_chars)
     if template:
         fingerprints.append(hashlib.sha256(template.encode()).hexdigest())
+    blocks_doc, blocks_hash = load_truth_blocks(sources, max_chars)
+    if blocks_hash:
+        fingerprints.append(blocks_hash)
     if not facts:
         raise ValueError('truth_has_no_safe_facts')
     return facts, fingerprints

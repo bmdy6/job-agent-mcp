@@ -174,7 +174,8 @@ def flattened(changes):
     def visit(path, value):
         parts = path_parts(path)
         if any(protected(p) for p in parts) and path not in {
-                'tailor.truth_sources.master_resume_path', 'tailor.truth_sources.resume_template_html', 'tailor.truth_sources.knowledge_profile_paths',
+                'tailor.truth_sources.master_resume_path', 'tailor.truth_sources.resume_template_html',
+                'tailor.truth_sources.truth_blocks_path', 'tailor.truth_sources.knowledge_profile_paths',
                 'tailor.truth_sources.greeting_facts_path', 'tailor.output_dir'}:
             raise ValueError('Credential and path fields cannot be modified')
         if len(parts)==2 and parts[0]=='prompts' and value:

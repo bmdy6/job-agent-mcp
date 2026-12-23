@@ -8,6 +8,7 @@ job-agent settings set tailor.truth_sources.master_resume_path '"$JOB_AGENT_HOME
 job-agent settings set tailor.truth_sources.knowledge_profile_paths '["$JOB_AGENT_HOME/profile.md"]' --confirm
 job-agent settings set tailor.enabled true --confirm
 job-agent tailor run --job-id 123
+job-agent tailor build --preset general --out-dir "$JOB_AGENT_HOME/resumes/out" --name resume
 job-agent tailor list
 job-agent tailor approve RUN_ID
 job-agent tailor deliver --id RUN_ID --database /absolute/path/to/jobs.sqlite3

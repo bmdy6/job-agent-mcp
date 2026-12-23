@@ -14,7 +14,8 @@ def project_run(ident, state):
         match_points=preview.get('match_points', tier.get('match_points', [])),
         matched_facts=preview.get('matched_facts', 0), gaps_count=len(preview.get('gaps', [])),
         greeting_length=len(preview.get('greeting', '')), pdf_path=preview.get('artifacts', {}).get('pdf', ''),
-        pdf_sha256=state.get('artifact_hashes', {}).get('pdf', ''))
+        pdf_sha256=state.get('artifact_hashes', {}).get('pdf', ''),
+        preview_png=preview.get('artifacts', {}).get('preview_png', ''))
 
 
 def delivery_item(store, config, ident, state):

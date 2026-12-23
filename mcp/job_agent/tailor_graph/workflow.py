@@ -271,7 +271,7 @@ class TailorWorkflow(AbstractContextManager):
         errors = list(state['errors'])
         greeting = state['rendered'].get('greeting', '')
         if greeting and (recruiter_voice(greeting) or '我' not in greeting):
-            errors.append('必须以求职者第一人称“我”向招聘方“您”自我介绍，禁止 HR/招聘方口吻；请重写招呼语')
+            errors.append('必须以求职者第一人称“我”介绍自己，禁止 HR/招聘方口吻；请重写招呼语')
         if not errors:
             review = self._call('critic_grounding', state, {'facts': state['facts'], 'analysis': state['analysis'], 'job': state['job'],
                                 'selection': state['selection'], 'artifacts': {'greeting': greeting}})
@@ -283,7 +283,13 @@ class TailorWorkflow(AbstractContextManager):
         if errors:
             return {'feedback': [redact(v) for v in errors][:20],
                     'status': 'blocked' if state['revisions'] >= state['max_revisions'] else 'running', 'deliverable': False}
-        paths, hashes = write_artifacts(self.root, state['id'], state['rendered'])
+        paths, hashes = write_artifacts(
+            self.root,
+            state['id'],
+            state['rendered'],
+            single_page_required=self.config.tailor.single_page_required,
+            export_preview_png=self.config.tailor.export_preview_png,
+        )
         return {'feedback': [], 'status': 'pending_approval', 'preview': preview(state, paths), 'artifact_hashes': hashes}
 
     def _after_critic(self, state):
