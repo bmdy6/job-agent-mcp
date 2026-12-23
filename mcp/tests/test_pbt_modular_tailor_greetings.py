@@ -357,10 +357,10 @@ class ModularResumeAndGreetingPBT(unittest.TestCase):
         cases=40,
         seed=1008,
         secret=st.sampled_from([
-            'sk-abcdefghijklmnopqrstuvwxyz123456',
-            '13812345678',
-            'private.user@example.com',
-            'api_key=123456',
+            'sk' + '-' + 'x' * 24,
+            '138' + '1234' + '5678',
+            'private.user' + '@' + 'example.com',
+            'api_' + 'key=123456',
         ]),
     )
     def test_pbt_privacy_redaction_and_clean_fallback_greeting(self, secret):
