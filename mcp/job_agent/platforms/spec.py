@@ -28,6 +28,7 @@ class PlatformSpec:
     reply_source: bool = True
     session_url: str = ''
     session_hosts: tuple[str, ...] = ()
+    chat_hosts: tuple[str, ...] = ()
     session_projection: str = ''
     greeting_newline: str = 'reject'
     greeting_paragraphs: bool = False
@@ -93,6 +94,7 @@ SPECS: dict[str, PlatformSpec] = {
         adapter_class='Job51Adapter',
         session_url='https://www.51job.com/resume/center',
         session_hosts=('www.51job.com', 'we.51job.com'),
+        chat_hosts=('i.51job.com', 'www.51job.com', 'we.51job.com'),
         session_projection=r'''logged_in=!!document.querySelector('#app')?.__vue__?.$store?.state?.commonStore?.accountId || /退出登录/.test(text);''',
         label='51job',
         module_dir='job51',
@@ -137,6 +139,21 @@ def spec_for(platform: str) -> PlatformSpec:
     if platform not in SPECS:
         raise ValueError(f'Unknown platform: {platform}')
     return SPECS[platform]
+
+
+def is_trusted_chat_url(platform: str, url: str) -> bool:
+    """Validate that a stored chat link belongs to the platform's trusted HTTPS host."""
+    if not url or not isinstance(url, str) or len(url) > 512 or any(ch.isspace() for ch in url):
+        return False
+    spec = SPECS.get(platform)
+    if spec is None:
+        return False
+    from urllib.parse import urlsplit
+    parsed = urlsplit(url)
+    allowed_hosts = spec.chat_hosts or spec.session_hosts
+    if parsed.scheme != 'https' or parsed.username or parsed.password or parsed.fragment:
+        return False
+    return (parsed.hostname or '').lower() in allowed_hosts
 
 
 # Compatibility exports: one identity list, preserving historical tool enum order.

@@ -162,6 +162,8 @@ class EveningReportSettings(ConfigModel):
     hour: int = Field(default=21, ge=0, le=23, strict=True)
     minute: int = Field(default=0, ge=0, le=59, strict=True)
     max_items: int = Field(default=40, ge=5, le=100, strict=True)
+    unreplied_days: int = Field(default=7, ge=1, le=30, strict=True)
+    unreplied_max_items: int = Field(default=15, ge=1, le=40, strict=True)
 
 
 class NotifySettings(ConfigModel):

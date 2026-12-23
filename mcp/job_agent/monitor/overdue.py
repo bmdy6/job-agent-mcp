@@ -10,8 +10,10 @@ from job_agent.store.notifications import notification_sender
 
 LABELS = {'interview': '面试', 'question': '提问', 'resume_request': '简历'}
 CLOSED = re.compile(
-    '很遗憾|暂无合适|不合适|不匹配|未能通过|简历收到|简历已收到|收到.{0,3}简历|暂不考虑|不符合|已入库'
+    '很遗憾|暂无合适|不合适|不(?:太|很|完全|够)?匹配|未能通过|简历收到|简历已收到|收到.{0,3}简历|暂不考虑|不符合|已入库'
+    '|(?:职位|岗位)(?:已)?关闭'
     '|初筛通过后.{0,12}(?:电话|联系|邀约|沟通)'
+    '|(?:先|将做|会做)?(?:初步)?评估.{0,12}(?:简历|后)?[^。！!]*?(?:合适|若合适).{0,18}(?:联系|通知)'
 )
 OVERDUE_MAX_AGE_DAYS = 7
 INTERVIEW_OVERDUE_MAX_AGE_DAYS = 14
@@ -78,6 +80,8 @@ def current_messages(rows):
     """Only the inbound turn after the last outgoing message can require action."""
     latest = {}
     for row in rows:
+        if row.get('id_origin') not in (None, '', 'platform') or row.get('is_excerpt'):
+            continue
         platform = row.get('platform')
         mid = row['message_id']
         thread = (platform, mid.split(':', 1)[0] if platform == 'boss' and ':' in mid else row['job_id'])

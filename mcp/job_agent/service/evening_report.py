@@ -10,8 +10,15 @@ from zoneinfo import ZoneInfo
 
 from job_agent import notify
 from job_agent.engine.cooldown import CONFIRMED_APPLICATION_REASONS
-from job_agent.monitor.overdue import engaged_job_ids, relevant_job
-from job_agent.platforms.spec import PLATFORM_LABELS, PLATFORMS
+from job_agent.monitor.overdue import (
+    INTERVIEW_OVERDUE_MAX_AGE_DAYS,
+    actionable,
+    current_messages,
+    engaged_job_ids,
+    relevant_job,
+)
+from job_agent.platforms.spec import PLATFORM_LABELS, PLATFORMS, is_trusted_chat_url
+from job_agent.service.reply_classification import effective_category
 from job_agent.store.notifications import notification_sender
 from job_agent.textfmt import table
 
@@ -129,6 +136,8 @@ def collect_daily_snapshot(store, config, *, now=None):
     for reply in all_replies:
         if reply.get('direction') != 'inbound':
             continue
+        if reply.get('id_origin') not in (None, '', 'platform') or reply.get('is_excerpt'):
+            continue
         stamp = _local_dt(reply.get('occurred_at'), zone)
         if not stamp or stamp.date() != today:
             continue
@@ -137,7 +146,7 @@ def collect_daily_snapshot(store, config, *, now=None):
             continue
         if not relevant_job(job, config, engaged=job['id'] in engaged):
             continue
-        category = reply.get('classification') or 'other'
+        category = effective_category(reply) or 'other'
         if category == 'rejection':
             continue
         platform = job['platform']
@@ -159,19 +168,73 @@ def collect_daily_snapshot(store, config, *, now=None):
             interview_jobs.add((platform, job['id']))
             bucket['interviews'] += 1
 
+    unreplied_days = config.notify.evening_report.unreplied_days
+    pending_ids = current_messages(all_replies)
+    priority_order = {'interview': 0, 'resume_request': 1, 'question': 2}
+    unreplied_candidates = []
+    for reply in all_replies:
+        if reply.get('direction') != 'inbound':
+            continue
+        if (reply.get('platform'), reply.get('message_id')) not in pending_ids:
+            continue
+        stamp = _local_dt(reply.get('occurred_at'), zone)
+        if not stamp:
+            continue
+        age_days = (today - stamp.date()).days
+        if age_days < 0:
+            continue
+        job = jobs_by_id.get(reply['job_id'])
+        if not job:
+            continue
+        if not relevant_job(job, config, engaged=job['id'] in engaged):
+            continue
+        category = effective_category(reply) or 'other'
+        body_text = reply.get('body') or ''
+        if not actionable(category, body_text):
+            continue
+        max_age = max(unreplied_days, INTERVIEW_OVERDUE_MAX_AGE_DAYS) if category == 'interview' else unreplied_days
+        if age_days > max_age:
+            continue
+        compact_body = ' '.join(body_text.split())
+        snippet = (compact_body[:96] + '…') if len(compact_body) > 97 else compact_body
+        raw_url = (reply.get('chat_url') or '').strip()
+        platform = job['platform']
+        chat_url = raw_url if is_trusted_chat_url(platform, raw_url) else ''
+        unreplied_candidates.append((
+            priority_order.get(category, 3),
+            -stamp.timestamp(),
+            {
+                'job_id': job['id'],
+                'reply_id': reply.get('id'),
+                'time': stamp.strftime('%m-%d %H:%M'),
+                'age_days': age_days,
+                'platform': platform,
+                'company': (job.get('company') or '').strip(),
+                'title': (job.get('title') or '').strip(),
+                'category': category,
+                'snippet': snippet,
+                'chat_url': chat_url,
+            },
+        ))
+    unreplied_candidates.sort(key=lambda item: (item[0], item[1]))
+    unreplied_items = [item[2] for item in unreplied_candidates]
+
     return {
         'date': today.isoformat(),
         'timezone': config.engine.timezone,
         'weekday': local_now.weekday(),
+        'unreplied_days': unreplied_days,
         'platforms': per_platform,
         'applied': applied_list,
         'replies': reply_items,
+        'unreplied': unreplied_items,
         'totals': {
             'sent': len(applied_list),
             'greetings': sum(v['greetings'] for v in per_platform.values()),
             'greeting_unknown': sum(v['greeting_unknown'] for v in per_platform.values()),
             'replies': sum(v['replies'] for v in per_platform.values()),
             'interviews': sum(v['interviews'] for v in per_platform.values()),
+            'unreplied': len(unreplied_items),
             'unverified': len(unverified_ids),
             'skipped': len(skipped_ids),
             'failed': len(failed_ids),
@@ -179,18 +242,25 @@ def collect_daily_snapshot(store, config, *, now=None):
     }
 
 
-def render_evening_report(snapshot, config):
-    """Render concise mobile-friendly Telegram evening summary."""
+def render_evening_report_with_links(snapshot, config):
+    """Render concise mobile-friendly Telegram evening summary plus trusted chat links."""
     totals = snapshot['totals']
     title = f"📊 今日求职汇总 · {snapshot['date']}"
     lines = []
+    links = {}
 
     greeting_text = f"打招呼 {totals['greetings']} 个"
     if totals['greeting_unknown']:
         greeting_text += f"（另 {totals['greeting_unknown']} 个招呼回执待确认）"
-    lines.append(
-        f"总计：投递 {totals['sent']} 家｜{greeting_text}｜有效回复 {totals['replies']} 家｜面试 {totals['interviews']} 个"
-    )
+    summary_parts = [
+        f"投递 {totals['sent']} 家",
+        greeting_text,
+        f"有效回复 {totals['replies']} 家",
+        f"面试 {totals['interviews']} 个",
+    ]
+    if totals.get('unreplied'):
+        summary_parts.append(f"待回复 {totals['unreplied']} 条")
+    lines.append('总计：' + '｜'.join(summary_parts))
     extra_notes = []
     if totals['unverified']:
         extra_notes.append(f"未确认 {totals['unverified']}")
@@ -216,6 +286,30 @@ def render_evening_report(snapshot, config):
     lines.append('')
     lines.extend(table(['平台', '投递', '打招呼', '回复', '面试'], table_rows, numeric=(1, 2, 3, 4)))
 
+    cat_labels = {'interview': '面试', 'resume_request': '要简历', 'question': '提问', 'other': '回复'}
+    unreplied = snapshot.get('unreplied') or []
+    unreplied_max = config.notify.evening_report.unreplied_max_items
+    unreplied_days = snapshot.get('unreplied_days', config.notify.evening_report.unreplied_days)
+    if unreplied:
+        lines.append('')
+        lines.append(f"⏰ 待回复 HR 消息（共 {len(unreplied)} 条，点击直达聊天）：")
+        for idx, item in enumerate(unreplied[:unreplied_max], 1):
+            plat = PLATFORM_LABELS.get(item['platform'], item['platform'])
+            cat = cat_labels.get(item['category'], '回复')
+            company = (item.get('company') or '未知公司')[:18]
+            role = (item.get('title') or '').strip()[:18]
+            role_part = f" · {role}" if role else ''
+            header = f"{idx}. [{plat}/{cat}] {item['time']} · {company}{role_part}"
+            lines.append(header)
+            chat_url = item.get('chat_url') or ''
+            if is_trusted_chat_url(item['platform'], chat_url):
+                links[header] = chat_url
+            snippet = (item.get('snippet') or '').strip()
+            if snippet:
+                lines.append(f"   「{snippet}」")
+        if len(unreplied) > unreplied_max:
+            lines.append(f"另有 {len(unreplied) - unreplied_max} 条待回复，请在本地查看。")
+
     applied = snapshot['applied']
     max_items = config.notify.evening_report.max_items
     lines.append('')
@@ -238,7 +332,6 @@ def render_evening_report(snapshot, config):
 
     replies = snapshot['replies']
     if replies:
-        cat_labels = {'interview': '面试', 'resume_request': '要简历', 'question': '提问', 'other': '回复'}
         lines.append('')
         lines.append(f"今日有效 HR 回复（{len(replies)} 家）：")
         for idx, item in enumerate(replies[:10], 1):
@@ -246,7 +339,13 @@ def render_evening_report(snapshot, config):
             cat = cat_labels.get(item['category'], '回复')
             lines.append(f"{idx}. [{plat}/{cat}] {item['company'][:18]} · {item['title'][:20]}")
 
-    return title, '\n'.join(lines)
+    return title, '\n'.join(lines), links
+
+
+def render_evening_report(snapshot, config):
+    """Render concise mobile-friendly Telegram evening summary."""
+    title, body, _ = render_evening_report_with_links(snapshot, config)
+    return title, body
 
 
 def send_evening_report(store, config, *, now=None, force=False, scheduled=False):
@@ -264,7 +363,7 @@ def send_evening_report(store, config, *, now=None, force=False, scheduled=False
             return {'sent': 0, 'failed': 0, 'skipped': 0, 'reason': 'before_time'}
 
     snapshot = collect_daily_snapshot(store, config, now=ts)
-    title, body = render_evening_report(snapshot, config)
+    title, body, links = render_evening_report_with_links(snapshot, config)
     sent = failed = skipped = 0
     with notification_sender(time.monotonic() + 50, store):
         for name, channel in config.notify.channels.items():
@@ -280,10 +379,11 @@ def send_evening_report(store, config, *, now=None, force=False, scheduled=False
             with store.transaction():
                 ident = store.enqueue_notification(key, name, title, body, kind='evening_report', topic='delivery_summary')
                 store.refresh_notification(key, title, body)
-            result = notify.send_one(channel, title, body, durable=False, topic='delivery_summary')
+            link_options = {'telegram_links': links} if channel.type == 'telegram' and links else {}
+            result = notify.send_one(channel, title, body, durable=False, topic='delivery_summary', **link_options)
             store.notification_result(ident, result['success'], result.get('error_code', ''))
             if result['success']:
                 sent += 1
             else:
                 failed += 1
-    return {'sent': sent, 'failed': failed, 'skipped': skipped, 'title': title, 'body': body}
+    return {'sent': sent, 'failed': failed, 'skipped': skipped, 'title': title, 'body': body, 'links': links}
