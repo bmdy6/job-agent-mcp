@@ -18,7 +18,11 @@ from job_agent.monitor.overdue import (
     relevant_job,
 )
 from job_agent.platforms.spec import PLATFORM_LABELS, PLATFORMS, is_trusted_chat_url
-from job_agent.service.reply_classification import effective_category
+from job_agent.service.reply_classification import (
+    REPLY_PRIORITY,
+    REPLY_SHORT_LABELS,
+    effective_category,
+)
 from job_agent.store.notifications import notification_sender
 from job_agent.textfmt import table
 
@@ -170,7 +174,6 @@ def collect_daily_snapshot(store, config, *, now=None):
 
     unreplied_days = config.notify.evening_report.unreplied_days
     pending_ids = current_messages(all_replies)
-    priority_order = {'interview': 0, 'resume_request': 1, 'question': 2}
     unreplied_candidates = []
     for reply in all_replies:
         if reply.get('direction') != 'inbound':
@@ -201,7 +204,7 @@ def collect_daily_snapshot(store, config, *, now=None):
         platform = job['platform']
         chat_url = raw_url if is_trusted_chat_url(platform, raw_url) else ''
         unreplied_candidates.append((
-            priority_order.get(category, 3),
+            REPLY_PRIORITY.get(category, 3),
             -stamp.timestamp(),
             {
                 'job_id': job['id'],
@@ -286,7 +289,6 @@ def render_evening_report_with_links(snapshot, config):
     lines.append('')
     lines.extend(table(['平台', '投递', '打招呼', '回复', '面试'], table_rows, numeric=(1, 2, 3, 4)))
 
-    cat_labels = {'interview': '面试', 'resume_request': '要简历', 'question': '提问', 'other': '回复'}
     unreplied = snapshot.get('unreplied') or []
     unreplied_max = config.notify.evening_report.unreplied_max_items
     unreplied_days = snapshot.get('unreplied_days', config.notify.evening_report.unreplied_days)
@@ -295,7 +297,7 @@ def render_evening_report_with_links(snapshot, config):
         lines.append(f"⏰ 待回复 HR 消息（共 {len(unreplied)} 条，点击直达聊天）：")
         for idx, item in enumerate(unreplied[:unreplied_max], 1):
             plat = PLATFORM_LABELS.get(item['platform'], item['platform'])
-            cat = cat_labels.get(item['category'], '回复')
+            cat = REPLY_SHORT_LABELS.get(item['category'], '回复')
             company = (item.get('company') or '未知公司')[:18]
             role = (item.get('title') or '').strip()[:18]
             role_part = f" · {role}" if role else ''
@@ -336,7 +338,7 @@ def render_evening_report_with_links(snapshot, config):
         lines.append(f"今日有效 HR 回复（{len(replies)} 家）：")
         for idx, item in enumerate(replies[:10], 1):
             plat = PLATFORM_LABELS.get(item['platform'], item['platform'])
-            cat = cat_labels.get(item['category'], '回复')
+            cat = REPLY_SHORT_LABELS.get(item['category'], '回复')
             lines.append(f"{idx}. [{plat}/{cat}] {item['company'][:18]} · {item['title'][:20]}")
 
     return title, '\n'.join(lines), links

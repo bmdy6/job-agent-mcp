@@ -29,6 +29,7 @@ class PlatformSpec:
     session_url: str = ''
     session_hosts: tuple[str, ...] = ()
     chat_hosts: tuple[str, ...] = ()
+    job_hosts: tuple[str, ...] = ()
     session_projection: str = ''
     greeting_newline: str = 'reject'
     greeting_paragraphs: bool = False
@@ -73,6 +74,7 @@ SPECS: dict[str, PlatformSpec] = {
         adapter_class='LiepinAdapter',
         session_url='https://c.liepin.com/',
         session_hosts=('c.liepin.com',),
+        job_hosts=('www.liepin.com', 'wow.liepin.com'),
         session_projection=r''' {
     logged_in=[...document.querySelectorAll('.header-quick-menu-username')].some(visible) || /退出登录/.test(text);
     // Switch labels refer to the destination account type, never the current one.
@@ -95,6 +97,7 @@ SPECS: dict[str, PlatformSpec] = {
         session_url='https://www.51job.com/resume/center',
         session_hosts=('www.51job.com', 'we.51job.com'),
         chat_hosts=('i.51job.com', 'www.51job.com', 'we.51job.com'),
+        job_hosts=('jobs.51job.com',),
         session_projection=r'''logged_in=!!document.querySelector('#app')?.__vue__?.$store?.state?.commonStore?.accountId || /退出登录/.test(text);''',
         label='51job',
         module_dir='job51',

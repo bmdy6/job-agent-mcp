@@ -53,8 +53,7 @@ def guard(data):
                              str(evidence.get('text', '明确不可用'))[:200])
 
 
-def utf16_length(text):
-    return len(text.encode("utf-16-le")) // 2
+from job_agent.platforms.greeting import utf16_length
 
 
 def applied(data):
@@ -109,7 +108,7 @@ LIST = '[role=listitem]'
 MESSAGE_READY = ".message-item"
 
 # Projections contain no cookies, tokens, securityId or recruiter names.
-STATE_JS = '''() => { /* boss.state */
+STATE_JS = r'''() => { /* boss.state */
  const visible=e=>!!e && !!e.getClientRects().length && getComputedStyle(e).visibility!=='hidden';
  const securityVerification=location.pathname==='/web/passport/zp/verify.html';
  const alerts=[...document.querySelectorAll('[role=dialog], [role=alert], .dialog-wrap, .toast, .verify-wrap')].filter(visible).map(e=>e.innerText).join(' ');

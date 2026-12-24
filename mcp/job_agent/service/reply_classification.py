@@ -10,6 +10,9 @@ from job_agent.service.model_requests import ModelRequest, request_completion, r
 from job_agent.store import signals as sql
 
 CATEGORIES={'interview','resume_request','rejection','question','other'}
+ACTIONABLE_CATEGORIES=('interview','resume_request','question')
+REPLY_PRIORITY={'interview':0,'resume_request':1,'question':2,'other':3,'rejection':4}
+REPLY_SHORT_LABELS={'interview':'面试','resume_request':'要简历','question':'提问','other':'回复','rejection':'拒绝'}
 FORMS={'online','onsite','phone','unknown'}
 
 from job_agent.config.llm import provider_settings

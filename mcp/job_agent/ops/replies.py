@@ -1,10 +1,10 @@
 """User-only pending reply reminders and unique-job funnel; never sends to HR."""
 import json
-from job_agent.service.reply_classification import effective_category
+from job_agent.service.reply_classification import ACTIONABLE_CATEGORIES, effective_category
 from job_agent.service.draft_reply import suggest
 from job_agent.textfmt import table, clip
 
-INTENT = {'question','resume_request','interview'}
+INTENT = set(ACTIONABLE_CATEGORIES)
 
 
 def pending(store, config, *, include_draft=True):

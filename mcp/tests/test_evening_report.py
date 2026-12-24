@@ -377,3 +377,52 @@ class EveningReportTests(unittest.TestCase):
         res = classify(body, self.config.scoring, use_model=False)
         self.assertEqual(res['category'], 'question', msg=body)
         self.assertEqual(effective_category({'body': body, 'classification': 'other'}), 'question', msg=body)
+
+    def test_shared_architecture_invariants_across_modules(self):
+        from job_agent.monitor.notifications import poll_replies
+        from job_agent.monitor.overdue import candidates as overdue_candidates
+        from job_agent.platforms import greeting as greeting_mod
+        from job_agent.platforms.boss import pages as boss_pages
+        from job_agent.platforms.liepin import pages as liepin_pages
+        from job_agent.platforms.zhilian import pages as zhilian_pages
+        from job_agent.platforms.spec import PLATFORMS, SPECS
+
+        # Single canonical utf16_length implementation across all platforms
+        self.assertIs(boss_pages.utf16_length, greeting_mod.utf16_length)
+        self.assertIs(liepin_pages.utf16_length, greeting_mod.utf16_length)
+        self.assertIs(zhilian_pages.utf16_length, greeting_mod.utf16_length)
+
+        # Declarative platform hosts exist for every platform
+        for name in PLATFORMS:
+            spec = SPECS[name]
+            self.assertTrue(spec.session_hosts, msg=f'missing session_hosts for {name}')
+            host = (spec.chat_hosts or spec.session_hosts)[0]
+            self.assertTrue(is_trusted_chat_url(name, f'https://{host}/chat'))
+            self.assertFalse(is_trusted_chat_url(name, f'http://{host}/chat'))
+            self.assertFalse(is_trusted_chat_url(name, 'https://evil.invalid/chat'))
+
+        # Unified effective_category works identically in live Telegram push & morning overdue digest
+        now = datetime.now(self.tz)
+        with Store(self.db_path) as store:
+            jid = store.upsert_job(platform='boss', platform_job_id='arch1', company='统一架构示例', title='AI应用开发')
+            store.record_delivery(jid, status='sent')
+            store.add_reply(
+                jid,
+                message_id='conv_arch:1',
+                direction='inbound',
+                body='能接受单休吗，能随时到岗吗，目前在苏州嘛',
+                occurred_at=(now - timedelta(minutes=15)).isoformat(),
+                chat_url='https://www.zhipin.com/web/geek/chat?id=arch1&source=0',
+            )
+            store.connection.execute("UPDATE replies SET classification='other' WHERE message_id='conv_arch:1'")
+            with patch('job_agent.notify.secret', return_value='fixture'), \
+                    patch('job_agent.notify.send_one', return_value={'success': True}) as send:
+                res = poll_replies(store, self.config)
+            self.assertEqual(res['sent'], 1)
+            self.assertIn('HR 提问', send.call_args.args[1])
+
+            rows = store.list_replies()
+            next_day = now + timedelta(days=1)
+            due = list(overdue_candidates(rows, {'conv_arch': '1'}, next_day))
+            self.assertEqual(len(due), 1)
+            self.assertEqual(due[0][1]['classification'], 'question')

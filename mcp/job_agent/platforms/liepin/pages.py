@@ -130,8 +130,7 @@ def applied(data):
     raise Unverified('猎聘正式申请状态未确认')
 
 
-def utf16_length(text):
-    return len(text.encode('utf-16-le')) // 2
+from job_agent.platforms.greeting import utf16_length
 
 
 def parse_messages(data, *, since=None, job_id='', job_title=''):
