@@ -10,6 +10,9 @@ from job_agent.service.model_requests import ModelRequest, request_completion, r
 from job_agent.store import signals as sql
 
 CATEGORIES={'interview','resume_request','rejection','question','other'}
+ACTIONABLE_CATEGORIES=('interview','resume_request','question')
+REPLY_PRIORITY={'interview':0,'resume_request':1,'question':2,'other':3,'rejection':4}
+REPLY_SHORT_LABELS={'interview':'面试','resume_request':'要简历','question':'提问','other':'回复','rejection':'拒绝'}
 FORMS={'online','onsite','phone','unknown'}
 
 from job_agent.config.llm import provider_settings
@@ -35,7 +38,7 @@ def rule(body):
     # A screening questionnaire can mention rejection criteria; it still asks for a reply.
     if re.search(r'(?:回答|回复|解答|填写).{0,12}(?:以下|下列|几个|问题)|(?:以下|下列|几个).{0,12}问题|回答完.{0,12}(?:附|发|简历)',body):
         return result('question',.96,body)
-    if re.search(r'不[太]?匹配|不太合适|不是很合适|不合适|不符合|暂不考虑|暂不安排面试|不[再]?安排面试|取消面试|婉拒|暂时不招|已招满|祝[您你].*(?:工作|前程)|经验不足|(?:简历|经历|经验).{0,30}(?:招聘要求|岗位要求).{0,8}(?:出入|差距)',body):
+    if re.search(r'不(?:太|很|完全|够)?匹配|不太合适|不是很合适|不合适|不符合|暂不考虑|暂不安排面试|不[再]?安排面试|取消面试|婉拒|暂时不招|已招满|(?:职位|岗位)(?:已)?关闭|祝[您你].*(?:工作|前程)|经验不足|(?:简历|经历|经验).{0,30}(?:招聘要求|岗位要求).{0,8}(?:出入|差距)',body):
         return result('rejection',.95,body)
     if (re.search(r'面试|面谈',body) and re.search(r'邀请|邀约|方便|安排|参加|有空|过来|来公司|到公司|可以.*[吗么？?]',body)
             and not re.search(r'面试流程|负责面试|暂不|不安排|无需面试|合适.{0,8}(?:面试|约面)|(?:评估|筛选|审核|通过).{0,8}(?:后|再)',body)):
@@ -65,11 +68,34 @@ def parse_result(response,body,settings):
         raise ValueError('Invalid classification result') from None
 
 
+def rule_question(body):
+    """Detect direct Chinese/English recruiter questions without requiring trailing punctuation."""
+    text = (body or '').strip()
+    if not text:
+        return False
+    return bool(re.search(
+        r'[?？]|请问|是否|几年|什么时候|能不能|能否|可否|[吗么呢嘛](?:[？?！!。，,、；;\s]|$)',
+        text,
+    ))
+
+
+def effective_category(row):
+    """Derive effective intent from rules first, rescuing missed questions stored as 'other'."""
+    body = row.get('body') or ''
+    found = rule(body)
+    if found:
+        return found['category']
+    stored = row.get('classification')
+    if stored in (None, '', 'other') and rule_question(body):
+        return 'question'
+    return stored
+
+
 def classify(body,settings,*,use_model=False,config=None,run_id=None):
     found=rule(body)
     if found: return found
     if not use_model:
-        return result('question' if re.search(r'[?？]|请问|是否|几年|什么时候|[吗么呢][？?！!。]?$',body) else 'other',.7,body)
+        return result('question' if rule_question(body) else 'other',.7,body)
     if not body.strip() or len(body)>settings.max_input_chars:
         return result('other',0,body,source='fallback',error='invalid_input')
     if config is None:

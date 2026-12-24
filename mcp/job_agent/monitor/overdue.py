@@ -6,12 +6,16 @@ from zoneinfo import ZoneInfo
 
 from job_agent import notify
 from job_agent.notification_topics import allowed
+from job_agent.platforms.spec import is_trusted_chat_url
+from job_agent.service.reply_classification import effective_category
 from job_agent.store.notifications import notification_sender
 
 LABELS = {'interview': '面试', 'question': '提问', 'resume_request': '简历'}
 CLOSED = re.compile(
-    '很遗憾|暂无合适|不合适|不匹配|未能通过|简历收到|简历已收到|收到.{0,3}简历|暂不考虑|不符合|已入库'
+    '很遗憾|暂无合适|不合适|不(?:太|很|完全|够)?匹配|未能通过|简历收到|简历已收到|收到.{0,3}简历|暂不考虑|不符合|已入库'
+    '|(?:职位|岗位)(?:已)?关闭'
     '|初筛通过后.{0,12}(?:电话|联系|邀约|沟通)'
+    '|(?:先|将做|会做)?(?:初步)?评估.{0,12}(?:简历|后)?[^。！!]*?(?:合适|若合适).{0,18}(?:联系|通知)'
 )
 OVERDUE_MAX_AGE_DAYS = 7
 INTERVIEW_OVERDUE_MAX_AGE_DAYS = 14
@@ -78,6 +82,8 @@ def current_messages(rows):
     """Only the inbound turn after the last outgoing message can require action."""
     latest = {}
     for row in rows:
+        if row.get('id_origin') not in (None, '', 'platform') or row.get('is_excerpt'):
+            continue
         platform = row.get('platform')
         mid = row['message_id']
         thread = (platform, mid.split(':', 1)[0] if platform == 'boss' and ':' in mid else row['job_id'])
@@ -114,8 +120,9 @@ def candidates(rows, live, now):
     for (stamp, outgoing, matches), row in latest.values():
         if outgoing or not matches or stamp.date() >= now.date():
             continue
-        if actionable(row.get('classification'), row['body']):
-            yield stamp, row
+        category = effective_category(row)
+        if actionable(category, row['body']):
+            yield stamp, {**row, 'classification': category}
 
 
 def digest_text(rows):
@@ -124,7 +131,10 @@ def digest_text(rows):
     for index, (_, _, label, url) in enumerate(sorted(rows)[:30], 1):
         line = f"{index}. {' '.join(label.split())}"
         lines.append(line)
-        if re.fullmatch(r'https://www[.]zhipin[.]com/web/geek/chat[?]id=[A-Za-z0-9_~-]{1,160}&source=0', url or ''):
+        if is_trusted_chat_url('boss', url or '') and re.fullmatch(
+            r'https://www[.]zhipin[.]com/web/geek/chat[?]id=[A-Za-z0-9_~-]{1,160}&source=0',
+            url or '',
+        ):
             links[line] = url
     if len(rows) > 30:
         lines.append(f'另有 {len(rows)-30} 条，查看聊天列表')

@@ -13,8 +13,9 @@ import sqlite3
 import re
 from urllib.parse import urlsplit
 from job_agent.config import job_agent_home
+from job_agent.platforms.spec import SPECS
 
-HOSTS = {'liepin': {'www.liepin.com','wow.liepin.com'}, '51job': {'jobs.51job.com'}}
+HOSTS = {name: set(spec.job_hosts) for name, spec in SPECS.items() if spec.job_hosts}
 
 
 def _job_key(platform, value):

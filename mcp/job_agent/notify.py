@@ -134,14 +134,28 @@ def strip_fences(text):
     return '\n'.join(line for line in text.split('\n') if line.strip() != FENCE)
 
 
-def telegram_html(text):
-    """Escape everything; fenced blocks become <pre>. A fence cut by truncation is closed."""
+def telegram_html(text, links=None):
+    """Escape everything; fenced blocks become <pre> and matched lines outside fences become <a>."""
     import html
     parts = text.split(FENCE)
     if len(parts) % 2 == 0:
         parts.append('')
-    return ''.join(f'<pre>{html.escape(part.strip(chr(10)), quote=False)}</pre>' if index % 2
-                   else html.escape(part, quote=False) for index, part in enumerate(parts))
+    rendered = []
+    for index, part in enumerate(parts):
+        if index % 2:
+            rendered.append(f'<pre>{html.escape(part.strip(chr(10)), quote=False)}</pre>')
+        elif links:
+            lines = []
+            for line in part.split('\n'):
+                safe = html.escape(line)
+                target = links.get(line)
+                if target:
+                    safe = f'<a href="{html.escape(target, quote=True)}">{safe}</a>'
+                lines.append(safe)
+            rendered.append('\n'.join(lines))
+        else:
+            rendered.append(html.escape(part, quote=False))
+    return ''.join(rendered)
 
 
 class TelegramAdapter:
@@ -155,24 +169,11 @@ class TelegramAdapter:
         token = quote((self.resolve_secret or secret)(self.config.bot_token_env), safe=':')
         body = bounded(title, text, url, 4096, 'utf-16-le')
         payload = {'chat_id': self.config.chat_id, 'link_preview_options': {'is_disabled': True}}
-        if getattr(self, 'links', None):
-            import html
-            lines = []
-            for line in body.split('\n'):
-                safe = html.escape(line)
-                target = self.links.get(line)
-                if target:
-                    safe = f'<a href="{html.escape(target, quote=True)}">{safe}</a>'
-                lines.append(safe)
-            result = post(f'https://api.telegram.org/bot{token}/sendMessage',
-                          {**payload, 'text': '\n'.join(lines), 'parse_mode': 'HTML'})
-            if result.get('ok') is not True:
-                raise SendError(result.get('error_code', 'api_error'))
-            return
-        if FENCE in body:
+        links = getattr(self, 'links', None)
+        if links or FENCE in body:
             try:
                 result = post(f'https://api.telegram.org/bot{token}/sendMessage',
-                              {**payload, 'text': telegram_html(body), 'parse_mode': 'HTML'})
+                              {**payload, 'text': telegram_html(body, links=links), 'parse_mode': 'HTML'})
             except SendError as error:
                 # 400 means Telegram rejected the markup, so nothing was delivered.
                 # Any other failure may have delivered it; never risk a duplicate.
@@ -181,6 +182,8 @@ class TelegramAdapter:
                 result = {}
             if result.get('ok') is True:
                 return
+            if links and FENCE not in body:
+                raise SendError(result.get('error_code', 'api_error'))
             # Formatting must never cost a message: resend as plain text.
             body = strip_fences(body)
         result = post(f'https://api.telegram.org/bot{token}/sendMessage', {**payload, 'text': body})

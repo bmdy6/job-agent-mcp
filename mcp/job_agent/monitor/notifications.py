@@ -12,6 +12,7 @@ from job_agent.monitor.overdue import actionable, concise, current_messages, eng
 from job_agent.monitor.receipts import digest
 from job_agent.monitor.job_context import job_context_rows
 from job_agent.monitor.notification_groups import prepare_group, GroupError
+from job_agent.service.reply_classification import REPLY_PRIORITY, effective_category
 
 log = logging.getLogger(__name__)
 
@@ -78,10 +79,7 @@ def poll_replies(store, config, *, wait_for_classification=False):
         if is_status and status_category is None and not options.notify.status_change:
             result['suppressed'] += 1
             continue
-        category = status_category or reply.get('classification')
-        if not category:
-            from job_agent.service.reply_classification import rule
-            category = (rule(reply['body']) or {}).get('category', 'other')
+        category = status_category or effective_category(reply) or 'other'
         if not options.notify.allows(category):
             result['suppressed'] += 1
             continue
@@ -99,8 +97,7 @@ def poll_replies(store, config, *, wait_for_classification=False):
         reply, job, _, category, is_status = group[0]
         merged = len(group) > 1
         if merged:
-            priority = {'interview': 0, 'resume_request': 1, 'question': 2, 'other': 3, 'rejection': 4}
-            category = min((item[3] for item in group), key=lambda value: priority.get(value, 3))
+            category = min((item[3] for item in group), key=lambda value: REPLY_PRIORITY.get(value, 3))
         if not is_status and not prior and category != 'rejection':
             from job_agent.service.draft_reply import suggest
             draft_key = tuple(item[0]['id'] for item in group)
@@ -119,8 +116,7 @@ def poll_replies(store, config, *, wait_for_classification=False):
             key = 'reply:' + digest(*identity)
             merged = len(group) > 1
             if merged:
-                priority = {'interview': 0, 'resume_request': 1, 'question': 2, 'other': 3, 'rejection': 4}
-                category = min((item[3] for item in group), key=lambda value: priority.get(value, 3))
+                category = min((item[3] for item in group), key=lambda value: REPLY_PRIORITY.get(value, 3))
             body = reply['body']
             if merged:
                 zone = ZoneInfo(config.engine.timezone)
